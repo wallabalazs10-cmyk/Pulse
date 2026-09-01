@@ -218,25 +218,40 @@ async def test_no_prior_text_is_sent_when_there_is_none() -> None:
     assert not any("previous_text" in m for m in socket.sent)
 
 
-@pytest.mark.parametrize(
-    "audio_format",
-    [
-        AudioFormat(encoding=AudioEncoding.PCM_S16LE, sample_rate_hz=16_000, channels=2),
-    ],
-)
-async def test_unsupported_audio_is_refused_before_connecting(
-    audio_format: AudioFormat,
-) -> None:
-    """Reported, not silently resampled."""
+async def test_unsupported_audio_is_refused_before_connecting() -> None:
+    """Reported, not silently resampled.
+
+    MULAW rather than stereo: the contract accepts μ-law as a valid capture
+    format (telephony), but this transcriber does not, so it is the case that
+    actually reaches ``transcribe``. A stereo ``AudioFormat`` cannot be built at
+    all — see the construction test below — so it could never arrive here.
+    """
     socket = FakeSocket([])
     provider, captured = provider_with(socket)
+    audio_format = AudioFormat(
+        encoding=AudioEncoding.MULAW, sample_rate_hz=8_000, channels=1
+    )
 
     with pytest.raises(VoiceUnavailableError) as excinfo:
         async for _ in provider.transcribe(audio_stream(b"a"), audio_format=audio_format):
             pass
 
     assert excinfo.value.unavailability.reason is VoiceUnavailableReason.INVALID_AUDIO
+    # Refused before the handshake: an unusable format must not open a socket.
     assert "url" not in captured
+
+
+def test_stereo_audio_cannot_be_constructed() -> None:
+    """The mono rule is enforced at construction, which is why the provider's
+    own channel check is unreachable defence in depth rather than dead code.
+
+    Accepting stereo would mean silently discarding a channel — quiet data loss
+    that resurfaces later as unexplained accuracy problems.
+    """
+    with pytest.raises(ValueError, match="mono"):
+        AudioFormat(
+            encoding=AudioEncoding.PCM_S16LE, sample_rate_hz=16_000, channels=2
+        )
 
 
 # ---------------------------------------------------------------------------
