@@ -1,0 +1,34 @@
+name: pulse_client
+description: "Pulse AI companion client — Android (primary), Windows (secondary)."
+publish_to: "none"
+version: 0.1.0
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management (ADR 0002). Immutable state, explicit events, and it keeps
+  # business logic out of widgets as required by Repository Blueprint §5.2.
+  flutter_riverpod: ^2.5.1
+
+  # HTTP transport for the Pulse API. No provider SDKs are permitted in the
+  # client: it talks only to the Pulse backend (Repository Blueprint §4).
+  http: ^1.2.0
+
+  # Supabase Auth only. Pulse already uses Supabase for identity (TASK 04), and
+  # the server verifies its tokens via JWKS — so the client needs a way to
+  # obtain one, not a second identity system. This SDK is for sign-in and token
+  # refresh; the client never reads or writes the database through it, which
+  # would bypass every server-side authorization check.
+  supabase_flutter: ^2.5.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,214 @@
+"""Intent schema.
+
+The canonical decomposition is Repository Blueprint §11.1 -- ``Intent`` /
+``ExecutionContext`` / ``Decision`` -- populated with the union of fields from
+MVP Technical Master Specification §7 and Brain v0.2 §16.
+
+**The rule that shapes this module:** model-generated structured output is never
+trusted as authorization (Master §7). An extractor proposes an intent; the
+orchestrator recomputes every security-sensitive field server-side. A proposal
+may *widen* what is required, never narrow it. See
+:meth:`Intent.with_server_authority`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import Final
+from uuid import UUID, uuid4
+
+from app.permissions.capabilities import Capability
+
+#: Bumped when the shape changes incompatibly. Master §7 requires the schema to
+#: be versioned; a trace carrying an old version stays interpretable.
+INTENT_SCHEMA_VERSION: Final = 1
+
+
+class RequestType(StrEnum):
+    """Brain v0.2 §17. A single message may carry several."""
+
+    INFORMATION = "INFORMATION"
+    CONVERSATION = "CONVERSATION"
+    MEMORY_RETRIEVAL = "MEMORY_RETRIEVAL"
+    MEMORY_UPDATE = "MEMORY_UPDATE"
+    VISION_ANALYSIS = "VISION_ANALYSIS"
+    ACTION = "ACTION"
+    AUTOMATION = "AUTOMATION"
+    NAVIGATION = "NAVIGATION"
+    CLARIFICATION = "CLARIFICATION"
+    MIXED = "MIXED"
+
+
+class ResponseMode(StrEnum):
+    TEXT = "TEXT"
+    VOICE = "VOICE"
+    SILENT = "SILENT"
+    """Acknowledged without speaking -- Pulse's default is silence."""
+
+
+class RiskLevel(StrEnum):
+    """Actions Specification v0.1 §3."""
+
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+
+
+class Confidence(StrEnum):
+    """Brain v0.1 §8.
+
+    Bands rather than a float: the corpus deliberately declines to fix numeric
+    thresholds (Brain v0.5 §42 -- calibrate from evaluation data, not
+    intuition). Bands keep the decision rules honest until TASK 13/14 produce
+    calibration data.
+    """
+
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+
+
+class FreshnessRequirement(StrEnum):
+    """Whether an answer may come from model knowledge at all."""
+
+    NONE = "NONE"
+    """Static facts. Model knowledge is acceptable."""
+
+    RECENT = "RECENT"
+    """Changes over days or weeks."""
+
+    LIVE = "LIVE"
+    """Must come from a live source. Never from model knowledge."""
+
+
+@dataclass(frozen=True, slots=True)
+class Entity:
+    """A thing the request refers to."""
+
+    kind: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class TemporalScope:
+    """When the request is about."""
+
+    expression: str | None = None
+    resolved_start: str | None = None
+    resolved_end: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Intent:
+    """A structured understanding of one request.
+
+    Everything here is a *proposal* until the orchestrator applies server
+    authority. Treat ``required_capabilities``, ``required_permissions`` and
+    ``risk_level`` on a raw extractor output as untrusted input.
+    """
+
+    intent_id: UUID = field(default_factory=uuid4)
+    schema_version: int = INTENT_SCHEMA_VERSION
+
+    goal: str = ""
+    request_types: tuple[RequestType, ...] = ()
+    entities: tuple[Entity, ...] = ()
+    temporal_scope: TemporalScope | None = None
+    language: str | None = None
+
+    freshness_requirement: FreshnessRequirement = FreshnessRequirement.NONE
+    required_capabilities: frozenset[str] = frozenset()
+    required_permissions: frozenset[Capability] = frozenset()
+    risk_level: RiskLevel = RiskLevel.LOW
+    confidence: Confidence = Confidence.LOW
+    response_mode: ResponseMode = ResponseMode.TEXT
+
+    def with_server_authority(
+        self,
+        *,
+        required_capabilities: frozenset[str],
+        required_permissions: frozenset[Capability],
+        risk_level: RiskLevel,
+    ) -> Intent:
+        """Return a copy whose security-sensitive fields are server-derived.
+
+        The server-computed values are unioned with whatever the extractor
+        proposed, and the risk level takes the **higher** of the two. A model
+        can therefore make Pulse more careful but never less: dropping a
+        required permission or downgrading a risk level is impossible by
+        construction rather than by review.
+        """
+        return replace(
+            self,
+            required_capabilities=required_capabilities | self.required_capabilities,
+            required_permissions=required_permissions | self.required_permissions,
+            risk_level=max(risk_level, self.risk_level, key=_risk_order),
+        )
+
+    def is_write(self) -> bool:
+        """Whether this request has side effects (Brain v0.6 §52)."""
+        write_types = {
+            RequestType.ACTION,
+            RequestType.AUTOMATION,
+            RequestType.MEMORY_UPDATE,
+        }
+        return bool(write_types.intersection(self.request_types))
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionContext:
+    """Per-request identity and correlation.
+
+    Separate from :class:`Intent` because none of it is ever model-derived:
+    these values come from the authenticated request and the orchestrator.
+    """
+
+    request_id: UUID
+    user_id: UUID
+    conversation_id: UUID | None = None
+    device_id: UUID | None = None
+    approved_permissions: frozenset[Capability] = frozenset()
+    selected_model: str | None = None
+    tool_plan: tuple[str, ...] = ()
+
+    @property
+    def trace_id(self) -> str:
+        """Correlation id propagated through Brain, model and tool calls."""
+        return str(self.request_id)
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """One orchestration step's outcome, recorded for the trace."""
+
+    next_state: str
+    rationale_code: str
+    confidence: Confidence = Confidence.MEDIUM
+    required_action: str | None = None
+
+
+_RISK_ORDER: Final[dict[RiskLevel, int]] = {
+    RiskLevel.LOW: 0,
+    RiskLevel.MEDIUM: 1,
+    RiskLevel.HIGH: 2,
+}
+
+
+def _risk_order(level: RiskLevel) -> int:
+    return _RISK_ORDER[level]
+
+
+__all__ = [
+    "INTENT_SCHEMA_VERSION",
+    "Confidence",
+    "Decision",
+    "Entity",
+    "ExecutionContext",
+    "FreshnessRequirement",
+    "Intent",
+    "RequestType",
+    "ResponseMode",
+    "RiskLevel",
+    "TemporalScope",
+]

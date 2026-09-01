@@ -1,0 +1,225 @@
+"""Pulse API entrypoint.
+
+The Pulse backend is a modular monolith (Repository Blueprint §6.1). Domain
+modules live side by side under ``app/`` with explicit boundaries, and are wired
+together here.
+
+    TASK 01  health route
+    TASK 02  configuration validation at startup
+    TASK 03  database pool lifecycle
+    TASK 04  token verifier lifecycle and authentication routes
+    TASK 05  permission center routes
+    TASK 06  brain skeleton (no routes yet: conversation is TASK 08)
+    TASK 07  model gateway lifecycle
+    TASK 08  conversation routes and the active stream registry
+    TASK 09  voice session lifecycle
+    TASK 10  ElevenLabs speech providers
+    TASK 11  embedding gateway lifecycle and memory schema
+    TASK 12  memory routes
+
+Each later task registers its own router.
+
+Run locally:
+
+    uvicorn app.main:app --reload --port 8000
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.api.middleware import RequestContextMiddleware
+from app.api.routes import (
+    auth,
+    conversations,
+    health,
+    language,
+    memories,
+    permissions,
+    tools,
+    voice,
+)
+from app.common.env_registry import missing_required
+from app.common.config import SERVICE_NAME, SERVICE_VERSION, ConfigurationError, get_settings
+from app.auth.tokens import AccessTokenVerifier
+from app.common.database import Database, DatabaseNotConfiguredError
+from app.conversation.streams import StreamRegistry
+from app.voice.factory import build_stt_provider, build_tts_provider, voice_status
+from app.embedding_gateway.gateway import build_embedding_gateway
+from app.knowledge.gateway import build_knowledge_gateway
+from app.telemetry.logging import configure_logging
+from app.telemetry.metrics import metrics, record_provider_health
+from app.model_gateway.gateway import build_gateway
+
+configure_logging(SERVICE_NAME)
+logger = logging.getLogger(SERVICE_NAME)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Open the database pool on startup and close it on shutdown.
+
+    The pool is optional while the schema is still being built out: a
+    development checkout with no ``DATABASE_URL`` starts normally and serves
+    ``/health``. That keeps a fresh clone runnable with no credentials, which
+    is a TASK 01 guarantee this task must not break.
+
+    In staging and production ``DATABASE_URL`` is required configuration, so a
+    missing pool there is already caught by configuration validation before
+    this runs.
+    """
+    settings = get_settings()
+
+    # Fail fast on a deployment missing what it needs. The registry described
+    # these requirements from TASK 02 onward and nothing enforced them, so a
+    # staging deploy without ANTHROPIC_API_KEY started cleanly and failed on the
+    # first user turn -- the worst moment to find out.
+    import os
+
+    absent = missing_required(settings.app_env, dict(os.environ))
+    if absent:
+        raise RuntimeError(
+            f"Missing required configuration for {settings.app_env}: "
+            f"{', '.join(absent)}"
+        )
+    database = Database(settings)
+
+    try:
+        await database.connect(
+            min_size=settings.db_pool_min_size,
+            max_size=settings.db_pool_max_size,
+        )
+        logger.info("Database pool opened")
+    except DatabaseNotConfiguredError:
+        logger.warning(
+            "DATABASE_URL is not configured; starting without a database pool. "
+            "Routes that require user data will fail until it is set."
+        )
+
+    # One verifier for the process, so the JWKS cache is shared rather than
+    # refetched per request.
+    verifier = AccessTokenVerifier(settings)
+    if not verifier.is_configured:
+        logger.warning(
+            "SUPABASE_JWT_JWKS_URL is not configured; authenticated routes will "
+            "return 503 until it is set."
+        )
+
+    # One gateway per process so the circuit breaker sees every call. Building
+    # it never reaches the network: an unconfigured provider simply reports
+    # NOT_CONFIGURED when used.
+    model_gateway = build_gateway(settings)
+    status = model_gateway.status()
+    if not status.usable:
+        logger.warning(
+            "Model gateway is not usable: %s",
+            status.unavailability.reason.value if status.unavailability else "unknown",
+        )
+
+    app.state.database = database
+    app.state.verifier = verifier
+    # Embeddings. Built here so the circuit breaker sees every call; building
+    # it never reaches the network.
+    embedding_gateway = build_embedding_gateway(settings)
+    embedding_status = embedding_gateway.status()
+    if not embedding_status.usable:
+        logger.warning(
+            "Embedding gateway is not usable: %s",
+            embedding_status.unavailability.reason.value
+            if embedding_status.unavailability
+            else "unknown",
+        )
+
+    app.state.model_gateway = model_gateway
+    app.state.embedding_gateway = embedding_gateway
+
+    # Live information. Building it never reaches the network; an unconfigured
+    # provider reports NOT_CONFIGURED when used.
+    knowledge_gateway = build_knowledge_gateway(settings)
+    app.state.knowledge_gateway = knowledge_gateway
+    knowledge_status = knowledge_gateway.status()
+    logger.info("Knowledge gateway ready", extra={"component": "knowledge"})
+    record_provider_health(
+        provider=str(knowledge_status.get("sources", ["none"])[0]),
+        healthy=bool(knowledge_status.get("configured")),
+        component="knowledge",
+    )
+    # Per process. A cancel arriving at another replica cannot find the
+    # stream -- a known limit of the current single-instance deployment.
+    app.state.stream_registry = StreamRegistry()
+
+    # Speech providers, chosen by configuration. An unconfigured provider
+    # yields the null implementation, which raises rather than returning an
+    # empty transcript or empty audio -- silence means the user said nothing,
+    # and no audio means a wordless reply. Neither claim can honestly be made
+    # about a provider that was never reached.
+    app.state.stt_provider = build_stt_provider(settings)
+    app.state.tts_provider = build_tts_provider(settings)
+    voice = voice_status(settings)
+    logger.info("Voice providers ready", extra={"component": "voice"})
+    record_provider_health(
+        provider=str(voice.get("stt_provider", "none")),
+        healthy=bool(voice.get("stt_configured")),
+        component="voice.stt",
+    )
+    record_provider_health(
+        provider=str(voice.get("tts_provider", "none")),
+        healthy=bool(voice.get("tts_configured")),
+        component="voice.tts",
+    )
+    try:
+        yield
+    finally:
+        await database.disconnect()
+        logger.info("Database pool closed")
+
+
+def create_app() -> FastAPI:
+    """Build the FastAPI application.
+
+    Configuration is resolved here so an invalid environment fails at startup
+    rather than on the first request. ``ConfigurationError`` messages contain
+    variable names only -- never values -- so this is safe to surface in logs
+    and in platform deployment output.
+    """
+    try:
+        settings = get_settings()
+    except ConfigurationError as exc:
+        logger.critical("Startup aborted: %s", exc)
+        raise
+
+    logging.basicConfig(level=settings.log_level)
+    logger.info("Configuration loaded: %s", settings.safe_summary())
+
+    app = FastAPI(
+        title="Pulse API",
+        version=SERVICE_VERSION,
+        summary="Pulse AI companion backend",
+        # API docs are exposed in development only.
+        docs_url="/docs" if settings.is_development else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.is_development else None,
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(RequestContextMiddleware)
+
+    app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(permissions.router)
+    app.include_router(conversations.router)
+    app.include_router(memories.router)
+    app.include_router(language.router)
+    app.include_router(tools.router)
+    app.include_router(voice.router)
+
+    return app
+
+
+app = create_app()
+
+__all__ = ["SERVICE_NAME", "app", "create_app"]

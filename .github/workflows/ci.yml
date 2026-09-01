@@ -1,0 +1,316 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.24.0"
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Backend: format, lint, type check, test
+  # ---------------------------------------------------------------------------
+  api:
+    name: API (lint · types · tests)
+    runs-on: ubuntu-latest
+    # CI is explicitly a development environment and receives no staging or
+    # production credentials. Development requires no secrets to start, so the
+    # full suite runs without any repository secret being exposed to the job.
+    env:
+      APP_ENV: development
+      LOG_LEVEL: INFO
+    defaults:
+      run:
+        working-directory: services/pulse_api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/pulse_api/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Format check (ruff)
+        run: ruff format --check .
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Type check (mypy)
+        run: mypy app tests
+
+      - name: Tests (pytest)
+        run: pytest
+
+      - name: Health endpoint smoke check
+        run: |
+          uvicorn app.main:app --port 8000 &
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health > /tmp/health.json; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/health.json
+          grep -q '"status":"ok"' /tmp/health.json
+
+  # ---------------------------------------------------------------------------
+  # Database: apply migrations to a real PostgreSQL and run the RLS matrix
+  # ---------------------------------------------------------------------------
+  database:
+    name: Database (migrations · RLS matrix)
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: development
+      LOG_LEVEL: INFO
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pulse_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pulse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: services/pulse_api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: services/pulse_api/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Verify the CI test database is reachable
+        run: |
+          python - <<'PY'
+          import asyncio
+          import os
+
+          import asyncpg
+
+          dsn = os.environ["TEST_DATABASE_URL"]  # KeyError if the job env is wrong
+
+
+          async def main() -> None:
+              connection = await asyncpg.connect(dsn=dsn)
+              try:
+                  version = await connection.fetchval("select version()")
+                  print(f"connected: {version}")
+              finally:
+                  await connection.close()
+
+
+          asyncio.run(main())
+          PY
+          # Marker consumed by the structural check below. The default shell is
+          # `bash -e`, so this line is unreachable if the connection failed.
+          echo ok > "$RUNNER_TEMP/db-reachable"
+
+      - name: Database-backed suites (RLS matrix, auth persistence)
+        run: >
+          pytest tests/test_rls_policies.py tests/test_auth_devices_db.py
+          tests/test_permissions_db.py tests/test_conversation_db.py
+          tests/test_memory_schema_db.py tests/test_memory_service_db.py
+          tests/test_memory_retrieval_db.py tests/test_memory_candidates_db.py
+          tests/test_context_engine_db.py tests/test_language_service_db.py tests/test_first_tool_db.py
+          -v --junitxml=rls-report.xml
+
+      - name: Verify the matrix actually executed
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          # 4. The reachability precondition must have succeeded.
+          if not (Path(os.environ["RUNNER_TEMP"]) / "db-reachable").exists():
+              sys.exit("Database reachability precondition did not succeed.")
+
+          # 1. The suite must have run to completion and produced a report.
+          report = Path("rls-report.xml")
+          if not report.exists():
+              sys.exit("No JUnit report: the suite never ran to completion.")
+
+          tests = skipped = failures = errors = 0
+          for suite in ET.parse(report).getroot().iter("testsuite"):
+              tests += int(suite.get("tests", 0))
+              skipped += int(suite.get("skipped", 0))
+              failures += int(suite.get("failures", 0))
+              errors += int(suite.get("errors", 0))
+
+          executed = tests - skipped
+          print(
+              f"collected={tests} executed={executed} skipped={skipped} "
+              f"failures={failures} errors={errors}"
+          )
+
+          problems = []
+          # 5. Any real failure or error fails the job.
+          if failures or errors:
+              problems.append(f"{failures} failure(s) and {errors} error(s).")
+          # 3. and 6. A skipped database test means the suite did not verify
+          #    what it claims to. pytest exits 0 when everything skips, so an
+          #    entirely skipped suite would otherwise be indistinguishable from
+          #    a passing one.
+          if skipped:
+              problems.append(
+                  f"{skipped} database-backed test(s) skipped; the matrix must execute."
+              )
+          # 2. At least one database-backed test must have run. No count floor:
+          #    the suite is free to grow or shrink, but it may never be empty.
+          if executed < 1:
+              problems.append("No database-backed test executed.")
+
+          if problems:
+              sys.exit(" ".join(problems))
+
+          print("Row level security matrix executed against a real database.")
+          PY
+
+  # ---------------------------------------------------------------------------
+  # Client: format, analyze, test  (Android is the primary target)
+  # ---------------------------------------------------------------------------
+  client:
+    name: Client (format · analyze · test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/pulse_client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Generate platform scaffolding
+        run: |
+          flutter create --platforms=android,windows --project-name=pulse_client .
+          # Generated boilerplate references MyApp(), which this project does not
+          # define. This project never authors test/widget_test.dart.
+          rm -f test/widget_test.dart
+
+      - name: Fetch packages
+        run: flutter pub get
+
+      - name: Format check
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Tests
+        run: flutter test
+
+      - name: Verify development build configuration resolves
+        run: |
+          test -f config/development.json
+          cat config/development.json
+
+  # ---------------------------------------------------------------------------
+  # Android build verification (primary target)
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: Build Android (primary)
+    runs-on: ubuntu-latest
+    needs: client
+    defaults:
+      run:
+        working-directory: apps/pulse_client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: |
+          flutter create --platforms=android,windows --project-name=pulse_client .
+          rm -f test/widget_test.dart
+      - run: flutter pub get
+      - run: >
+          flutter build apk --debug
+          --dart-define-from-file=config/development.json
+
+  # ---------------------------------------------------------------------------
+  # Windows build verification (secondary target — build only, not a
+  # functional gate; keeps compilation breakage cheap to detect)
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Build Windows (secondary)
+    runs-on: windows-latest
+    needs: client
+    defaults:
+      run:
+        working-directory: apps/pulse_client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: |
+          flutter create --platforms=android,windows --project-name=pulse_client .
+          rm -f test/widget_test.dart
+      - run: flutter pub get
+      - run: >
+          flutter build windows --debug
+          --dart-define-from-file=config/development.json
+
+  # ---------------------------------------------------------------------------
+  # Security: secret scanning
+  # ---------------------------------------------------------------------------
+  security:
+    name: Security (secret scan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Repository secret scan
+        run: bash scripts/check_secrets.sh
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

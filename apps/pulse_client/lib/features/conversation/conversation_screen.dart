@@ -1,0 +1,275 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../orb/orb_state.dart';
+import '../orb/orb_view.dart';
+import 'conversation_controller.dart';
+import 'conversation_state.dart';
+
+/// The core conversation loop.
+///
+/// Acceptance for TASK 20: usable **without technical controls**. There is no
+/// model picker, no token counter, no retry-with-backoff toggle, no request id
+/// on screen. What a person needs is the Orb, the conversation, and one field
+/// to type in.
+///
+/// Loading and error are distinct states with distinct surfaces: a spinner that
+/// silently becomes a failure teaches people to distrust the spinner.
+class ConversationScreen extends ConsumerStatefulWidget {
+  const ConversationScreen({super.key});
+
+  @override
+  ConsumerState<ConversationScreen> createState() => _ConversationScreenState();
+}
+
+class _ConversationScreenState extends ConsumerState<ConversationScreen> {
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _send() {
+    final String text = _input.text;
+    if (text.trim().isEmpty) {
+      return;
+    }
+    _input.clear();
+    ref.read(conversationControllerProvider.notifier).send(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ConversationState state = ref.watch(conversationControllerProvider);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: <Widget>[
+            _OrbHeader(state: state),
+            Expanded(
+              child: state.turns.isEmpty
+                  ? const _EmptyState()
+                  : _TurnList(turns: state.turns, controller: _scroll),
+            ),
+            if (state.permissionMessage != null)
+              _Banner(
+                message: state.permissionMessage!,
+                // Warm, not alarming: this is a request, not a fault.
+                tone: _BannerTone.request,
+              ),
+            if (state.errorMessage != null)
+              _Banner(
+                message: state.errorMessage!,
+                tone: _BannerTone.problem,
+                onDismiss: () =>
+                    ref.read(conversationControllerProvider.notifier).clearError(),
+              ),
+            _Composer(
+              controller: _input,
+              enabled: state.canSend,
+              onSend: _send,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OrbHeader extends StatelessWidget {
+  const _OrbHeader({required this.state});
+
+  final ConversationState state;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(
+        children: <Widget>[
+          OrbView(state: state.orbState),
+          const SizedBox(height: 12),
+          // The state in words as well as animation. A user who cannot see the
+          // Orb move, or has reduced motion on, still knows what Pulse is
+          // doing -- and so does anyone glancing at the screen.
+          Text(
+            OrbSemantics.label(state.orbState),
+            style: Theme.of(context).textTheme.bodyMedium,
+            // Excluded from semantics: the Orb already announces this, and
+            // announcing it twice is noise for a screen-reader user.
+            semanticsLabel: '',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Text(
+          'Say anything, or type below.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyLarge,
+        ),
+      ),
+    );
+  }
+}
+
+class _TurnList extends StatelessWidget {
+  const _TurnList({required this.turns, required this.controller});
+
+  final List<ConversationTurn> turns;
+  final ScrollController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      controller: controller,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      itemCount: turns.length,
+      itemBuilder: (BuildContext context, int index) {
+        final ConversationTurn turn = turns[index];
+        final bool mine = turn.role == TurnRole.user;
+
+        return Semantics(
+          label: mine ? 'You said' : 'Pulse said',
+          child: Align(
+            alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.all(12),
+              constraints: BoxConstraints(
+                maxWidth: MediaQuery.of(context).size.width * 0.8,
+              ),
+              decoration: BoxDecoration(
+                color: mine
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                turn.text,
+                // A still-arriving reply is visibly unfinished, so a partial
+                // answer is never mistaken for a complete one.
+                style: turn.pending
+                    ? Theme.of(context)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(fontStyle: FontStyle.italic)
+                    : Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+enum _BannerTone { request, problem }
+
+class _Banner extends StatelessWidget {
+  const _Banner({required this.message, required this.tone, this.onDismiss});
+
+  final String message;
+  final _BannerTone tone;
+  final VoidCallback? onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      // Announced when it appears: a user not looking at the screen must still
+      // learn that Pulse is asking for something or that something failed.
+      liveRegion: true,
+      container: true,
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: tone == _BannerTone.request
+              ? const Color(0x33E0A458)
+              : Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                message,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+            if (onDismiss != null)
+              TextButton(
+                onPressed: onDismiss,
+                child: const Text('Dismiss'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Composer extends StatelessWidget {
+  const _Composer({
+    required this.controller,
+    required this.enabled,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final bool enabled;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: TextField(
+              controller: controller,
+              enabled: enabled,
+              onSubmitted: (_) => onSend(),
+              textInputAction: TextInputAction.send,
+              minLines: 1,
+              maxLines: 4,
+              decoration: InputDecoration(
+                hintText: enabled ? 'Type a message' : 'Pulse is busy…',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Semantics(
+            button: true,
+            label: 'Send message',
+            child: IconButton(
+              // 48dp: the minimum comfortable touch target.
+              iconSize: 28,
+              padding: const EdgeInsets.all(10),
+              onPressed: enabled ? onSend : null,
+              icon: const Icon(Icons.arrow_upward),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

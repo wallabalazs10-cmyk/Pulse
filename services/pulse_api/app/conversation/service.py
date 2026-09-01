@@ -1,0 +1,329 @@
+"""The turn pipeline.
+
+One user message becomes: persist the user turn → run the Brain → stream the
+reply → persist the assistant turn. Each stage has a rule that is easy to get
+wrong, so they are stated here rather than left implicit.
+
+**Persistence ordering.** The user turn is written *before* generation starts,
+in its own transaction. The user said it; that fact does not depend on whether
+Pulse manages to answer. If persistence and generation shared a transaction, a
+model outage would erase the user's own message.
+
+**No false COMPLETE.** The assistant turn is persisted only when the stream
+emits ``response_completed``. A stream that errors, is cancelled, or simply
+stops mid-sentence writes **nothing**. History therefore contains no turn that
+misrepresents itself as a finished answer.
+
+The honest consequence, stated rather than hidden: partial output the user saw
+on screen is not stored. The schema has no field to mark a turn as truncated,
+and inventing one silently was not an option (see ``docs/conversation.md`` §6).
+
+**Cancellation.** A cancelled stream is not a failure. The user interrupted,
+which Brain v0.6 §54 treats as a legitimate ending — so no error is recorded
+and no assistant turn is written.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from app.brain.events import BrainEvent, ErrorCode, EventType, error
+from app.brain.intent import ExecutionContext
+from app.brain.orchestrator import BrainOrchestrator, BrainPorts
+from app.common.database import Database
+from app.conversation.completion import TurnCompletion
+from app.conversation.generation import ModelResponseGenerator
+from app.telemetry.metrics import (
+    TIME_TO_FIRST_TOKEN,
+    TURN_DURATION,
+    metrics,
+)
+from app.conversation.repository import (
+    ASSISTANT_ROLE,
+    USER_ROLE,
+    Conversation,
+    ConversationRepository,
+    Turn,
+)
+from app.model_gateway.gateway import ModelGateway
+from app.permissions.service import PermissionCenter
+
+#: How many prior turns are replayed to the model. Bounded deliberately: the
+#: Context Engine (TASK 15) decides what is relevant, and until it exists a
+#: fixed window is honest about being a placeholder rather than pretending to
+#: be memory.
+HISTORY_WINDOW = 20
+
+
+@dataclass(frozen=True, slots=True)
+class TurnRequest:
+    """One inbound user message."""
+
+    conversation_id: UUID
+    text: str
+    language: str | None = None
+    turn_id: UUID | None = None
+    """Client-supplied id. Makes the write idempotent under replay."""
+
+
+@dataclass(frozen=True, slots=True)
+class TurnResult:
+    """A non-streaming turn outcome."""
+
+    user_turn: Turn
+    assistant_turn: Turn | None
+    events: tuple[BrainEvent, ...]
+    completed: bool
+    replayed: bool = False
+
+
+class ConversationService:
+    """Runs turns. Owns ordering, streaming lifecycle and persistence rules."""
+
+    __slots__ = ("_database", "_gateway", "_history_window")
+
+    def __init__(
+        self,
+        database: Database,
+        gateway: ModelGateway,
+        *,
+        history_window: int = HISTORY_WINDOW,
+    ) -> None:
+        self._database = database
+        self._gateway = gateway
+        self._history_window = history_window
+
+    # ------------------------------------------------------------------
+    async def create_conversation(
+        self, user_id: UUID, *, title: str | None = None
+    ) -> Conversation:
+        async with self._database.authenticated_session(user_id) as session:
+            return await ConversationRepository(session).create(title=title)
+
+    async def list_conversations(self, user_id: UUID) -> list[Conversation]:
+        async with self._database.authenticated_session(user_id) as session:
+            return await ConversationRepository(session).list_conversations()
+
+    async def get_conversation(
+        self, user_id: UUID, conversation_id: UUID
+    ) -> Conversation:
+        async with self._database.authenticated_session(user_id) as session:
+            return await ConversationRepository(session).get(conversation_id)
+
+    async def list_turns(self, user_id: UUID, conversation_id: UUID) -> list[Turn]:
+        async with self._database.authenticated_session(user_id) as session:
+            return await ConversationRepository(session).list_turns(conversation_id)
+
+    # ------------------------------------------------------------------
+    # The pipeline
+    # ------------------------------------------------------------------
+    async def stream_turn(
+        self, user_id: UUID, request: TurnRequest, *, request_id: UUID | None = None
+    ) -> AsyncIterator[BrainEvent]:
+        """Run one turn, streaming events as they are produced.
+
+        Ordering, and why:
+
+        1. **Persist the user turn.** Its own transaction, closed before
+           generation begins. A long stream must not hold a database
+           transaction open, and the user's message is a fact regardless of
+           what happens next.
+        2. **Read history** in the same transaction, so the model sees exactly
+           what was stored.
+        3. **Run the Brain**, which decides and streams.
+        4. **Persist the assistant turn** only on ``response_completed``, in a
+           fresh transaction.
+        """
+        context = ExecutionContext(
+            request_id=request_id or uuid4(),
+            user_id=user_id,
+            conversation_id=request.conversation_id,
+        )
+
+        # -- 1 and 2: persist the user turn, read history, then let go of the
+        # transaction. Nothing below this block holds a database connection.
+        async with self._database.authenticated_session(user_id) as session:
+            repository = ConversationRepository(session)
+
+            if request.turn_id is not None:
+                existing = await repository.find_turn(request.turn_id)
+                if existing is not None:
+                    # Replay. The turn is already recorded; re-running the
+                    # model would bill twice and could contradict what the user
+                    # already saw.
+                    yield error(
+                        context.trace_id,
+                        ErrorCode.VALIDATION_ERROR,
+                        "That message was already sent.",
+                        turn_id=str(existing.id),
+                    )
+                    return
+
+            await repository.append_turn(
+                conversation_id=request.conversation_id,
+                role=USER_ROLE,
+                content=request.text,
+                language=request.language,
+                turn_id=request.turn_id,
+            )
+            # Only the window, and from the correct end. Fetching ascending
+            # and slicing the tail returned the oldest-of-the-first-hundred
+            # once a conversation passed the limit, so the model stopped
+            # seeing anything recent.
+            history = await repository.list_recent_turns(
+                request.conversation_id, limit=self._history_window or 1
+            )
+
+        window = history if self._history_window else []
+
+        # -- 3: orchestrate. The Brain owns every decision; the generator only
+        # turns an approved intent into words.
+        brain = self._build_brain(user_id, window)
+        completion = TurnCompletion()
+
+        started = time.monotonic()
+        first_token_recorded = False
+
+        try:
+            async for event in brain.stream(request.text, context):
+                completion.observe(event)
+
+                if not first_token_recorded and event.type is EventType.TEXT_DELTA:
+                    # Measured at the first token the user could actually see,
+                    # not at the first event: response_started arrives before
+                    # any content and would flatter the number.
+                    metrics.observe(
+                        TIME_TO_FIRST_TOKEN,
+                        (time.monotonic() - started) * 1000,
+                    )
+                    first_token_recorded = True
+
+                yield event
+            completion.close()
+        except (asyncio.CancelledError, GeneratorExit):
+            # The client disconnected or the user interrupted. Cancellation is
+            # recorded rather than swallowed, so the persistence check below is
+            # skipped by the raise -- and no completion is ever fabricated.
+            completion.cancel()
+            raise
+
+        # -- 4: persist only a genuinely finished answer.
+        #
+        # One question, asked once. `may_persist` requires a genuine
+        # completion, no preceding failure, and actual content -- so partial,
+        # errored, cancelled and empty responses all leave nothing behind.
+        metrics.observe(
+            TURN_DURATION,
+            (time.monotonic() - started) * 1000,
+            outcome=completion.phase.value,
+        )
+
+        if not completion.may_persist:
+            return
+
+        async with self._database.authenticated_session(user_id) as session:
+            repository = ConversationRepository(session)
+            assistant_turn_id = completion.assistant_turn_id(context.request_id)
+
+            # Idempotent by primary key: a duplicated or retried request derives
+            # the same id and the second write is refused rather than producing
+            # two replies to one question.
+            if await repository.find_turn(assistant_turn_id) is not None:
+                return
+
+            await repository.append_turn(
+                conversation_id=request.conversation_id,
+                role=ASSISTANT_ROLE,
+                content=completion.content,
+                language=request.language,
+                turn_id=assistant_turn_id,
+            )
+
+    async def run_turn(
+        self, user_id: UUID, request: TurnRequest, *, request_id: UUID | None = None
+    ) -> TurnResult:
+        """Non-streaming variant, for clients that want one response.
+
+        Shares the streaming path rather than duplicating the rules, so the
+        persistence and completion guarantees cannot drift between the two.
+        """
+        events: list[BrainEvent] = []
+        async for event in self.stream_turn(user_id, request, request_id=request_id):
+            events.append(event)
+
+        # Replayed through the same tracker rather than scanned for a
+        # completion event. Scanning would report success for a stream that
+        # errored and *then* completed, which is exactly the case the tracker
+        # exists to reject -- and the two answers must not differ between the
+        # streaming and non-streaming paths.
+        completion = TurnCompletion()
+        for event in events:
+            completion.observe(event)
+        completion.close()
+        completed = completion.may_persist
+        replayed = any(
+            event.type is EventType.ERROR and "turn_id" in event.payload
+            for event in events
+        )
+
+        async with self._database.authenticated_session(user_id) as session:
+            turns = await ConversationRepository(session).list_turns(
+                request.conversation_id
+            )
+
+        user_turns = [turn for turn in turns if turn.role == USER_ROLE]
+        assistant_turns = [turn for turn in turns if turn.role == ASSISTANT_ROLE]
+
+        return TurnResult(
+            user_turn=user_turns[-1],
+            assistant_turn=assistant_turns[-1] if completed and assistant_turns else None,
+            events=tuple(events),
+            completed=completed,
+            replayed=replayed,
+        )
+
+    # ------------------------------------------------------------------
+    def _build_brain(self, user_id: UUID, history: list[Turn]) -> BrainOrchestrator:
+        """Construct an orchestrator for one turn.
+
+        The permission center needs a session, and a long stream must not hold
+        one. So permission checks run against a short-lived session opened per
+        check rather than one held for the stream's lifetime.
+        """
+        return BrainOrchestrator(
+            _SessionScopedPermissions(self._database, user_id),  # type: ignore[arg-type]
+            BrainPorts(
+                response=ModelResponseGenerator(self._gateway, history=history),
+            ),
+        )
+
+
+class _SessionScopedPermissions:
+    """Permission checks that open their own short-lived session.
+
+    A streaming turn can last tens of seconds. Holding a database transaction
+    open for its duration would pin a pooled connection and, under
+    transaction-mode pooling, block other work for no benefit. Permission state
+    is read at decision time, which is what the Brain needs, and the connection
+    is returned immediately.
+    """
+
+    __slots__ = ("_database", "_user_id")
+
+    def __init__(self, database: Database, user_id: UUID) -> None:
+        self._database = database
+        self._user_id = user_id
+
+    async def check(self, capability: object, scope: object = None) -> object:
+        async with self._database.authenticated_session(self._user_id) as session:
+            center = PermissionCenter(session)
+            if scope is None:
+                return await center.check(capability)  # type: ignore[arg-type]
+            return await center.check(capability, scope)  # type: ignore[arg-type]
+
+
+__all__ = ["HISTORY_WINDOW", "ConversationService", "TurnRequest", "TurnResult"]

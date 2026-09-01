@@ -1,0 +1,69 @@
+# ---------------------------------------------------------------------------
+# Secrets — never commit real credentials
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+secrets/
+service-account*.json
+
+# Client build configuration for deployed environments (created from
+# the committed .example files). development.json is local-only and safe.
+apps/pulse_client/config/staging.json
+apps/pulse_client/config/production.json
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+# JUnit report produced by the CI database job
+rls-report.xml
+*.egg-info/
+dist/
+build/
+
+# ---------------------------------------------------------------------------
+# Flutter / Dart
+# ---------------------------------------------------------------------------
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.iml
+.pub-cache/
+.pub/
+
+# Generated platform scaffolding (recreated by scripts/bootstrap_client.sh)
+apps/pulse_client/android/
+apps/pulse_client/windows/
+apps/pulse_client/ios/
+apps/pulse_client/macos/
+apps/pulse_client/linux/
+apps/pulse_client/web/
+
+# Android signing
+key.properties
+local.properties
+
+# ---------------------------------------------------------------------------
+# Editors / OS
+# ---------------------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

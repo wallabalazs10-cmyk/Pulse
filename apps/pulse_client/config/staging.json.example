@@ -1,0 +1,4 @@
+{
+  "PULSE_ENV": "staging",
+  "PULSE_API_BASE_URL": "https://your-staging-api.example.com"
+}

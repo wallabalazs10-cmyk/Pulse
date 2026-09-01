@@ -1,0 +1,60 @@
+/// Base type for errors surfaced to the presentation layer.
+///
+/// User-facing copy must stay non-technical (UX Bible v0.3 §13). Machine-
+/// readable codes arrive with the API error model in a later task.
+class AppException implements Exception {
+  const AppException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'AppException: $message';
+}
+
+/// The Pulse API could not be reached or returned an unusable response.
+class ApiUnavailableException extends AppException {
+  const ApiUnavailableException(super.message);
+}
+
+/// A capability the user has not granted, or has paused.
+///
+/// Distinct from every other failure because the correct UI is different:
+/// "long-term memory is switched off" must never render as "you have no
+/// memories". Both produce an empty list, and only this type tells them apart.
+class PermissionRequiredException extends AppException {
+  const PermissionRequiredException(super.message, {required this.capability});
+
+  final String capability;
+}
+
+/// The server refused because the capability has no implementation.
+///
+/// Distinct from a transport failure: the correct UI is an explanation
+/// ("Pulse can't do this yet"), not a retry prompt. Without this the user sees
+/// "status 409", which tells them nothing.
+class CapabilityUnavailableException extends AppException {
+  const CapabilityUnavailableException(super.message);
+}
+
+/// Build-time configuration is missing or invalid.
+///
+/// Carries the offending variable *names* only. Client configuration holds no
+/// secrets by design, but the same discipline as the backend applies: an error
+/// never echoes a configured value.
+class ConfigurationException extends AppException {
+  const ConfigurationException(
+    super.message, {
+    this.variables = const <String>[],
+  });
+
+  final List<String> variables;
+
+  @override
+  String toString() {
+    if (variables.isEmpty) {
+      return 'ConfigurationException: $message';
+    }
+    final String names = variables.join(', ');
+    return 'ConfigurationException: $message Variables: $names.';
+  }
+}

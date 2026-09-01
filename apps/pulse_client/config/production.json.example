@@ -1,0 +1,4 @@
+{
+  "PULSE_ENV": "production",
+  "PULSE_API_BASE_URL": "https://your-production-api.example.com"
+}

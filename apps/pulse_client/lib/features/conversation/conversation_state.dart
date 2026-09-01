@@ -1,0 +1,100 @@
+import 'package:flutter/foundation.dart';
+
+import '../orb/orb_state.dart';
+
+/// Who said a line.
+enum TurnRole { user, assistant }
+
+/// One line of conversation as the client holds it.
+@immutable
+class ConversationTurn {
+  const ConversationTurn({
+    required this.role,
+    required this.text,
+    this.pending = false,
+  });
+
+  final TurnRole role;
+  final String text;
+
+  /// Still arriving. Rendered differently so a half-finished reply is never
+  /// mistaken for a complete one.
+  final bool pending;
+
+  ConversationTurn copyWith({String? text, bool? pending}) => ConversationTurn(
+        role: role,
+        text: text ?? this.text,
+        pending: pending ?? this.pending,
+      );
+}
+
+/// What the conversation screen is doing.
+///
+/// The Orb state is **derived** from this rather than set alongside it. Two
+/// fields that must agree eventually disagree, and the one the user sees is the
+/// Orb — so it is computed, never assigned.
+enum ConversationPhase {
+  ready,
+  sending,
+  streaming,
+  awaitingPermission,
+  failed,
+}
+
+@immutable
+class ConversationState {
+  const ConversationState({
+    this.turns = const <ConversationTurn>[],
+    this.phase = ConversationPhase.ready,
+    this.errorMessage,
+    this.permissionMessage,
+    this.conversationId,
+  });
+
+  final List<ConversationTurn> turns;
+  final ConversationPhase phase;
+
+  /// User-safe. Never a stack trace, never a provider message.
+  final String? errorMessage;
+
+  final String? permissionMessage;
+  final String? conversationId;
+
+  /// The Orb state for this phase.
+  ///
+  /// The single mapping from what the app is doing to what the user sees.
+  OrbState get orbState => switch (phase) {
+        ConversationPhase.ready => OrbState.idle,
+        ConversationPhase.sending => OrbState.thinking,
+        ConversationPhase.streaming => OrbState.speaking,
+        ConversationPhase.awaitingPermission => OrbState.permission,
+        ConversationPhase.failed => OrbState.error,
+      };
+
+  /// Whether a new message may be sent.
+  ///
+  /// Blocked while busy, but **not** while failed: a user whose last message
+  /// failed must be able to try again without restarting anything.
+  bool get canSend =>
+      phase == ConversationPhase.ready || phase == ConversationPhase.failed;
+
+  bool get isBusy => orbState.isBusy;
+
+  ConversationState copyWith({
+    List<ConversationTurn>? turns,
+    ConversationPhase? phase,
+    String? errorMessage,
+    String? permissionMessage,
+    String? conversationId,
+    bool clearError = false,
+    bool clearPermission = false,
+  }) =>
+      ConversationState(
+        turns: turns ?? this.turns,
+        phase: phase ?? this.phase,
+        errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+        permissionMessage:
+            clearPermission ? null : permissionMessage ?? this.permissionMessage,
+        conversationId: conversationId ?? this.conversationId,
+      );
+}

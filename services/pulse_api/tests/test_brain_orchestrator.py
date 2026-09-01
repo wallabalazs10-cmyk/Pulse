@@ -1,0 +1,401 @@
+"""Orchestration loop tests (TASK 06).
+
+No database and no model. A fake permission center supplies decisions, and the
+ports are stubs, so the loop's guarantees can be tested directly:
+
+* the permission gate is always passed before capabilities are used;
+* a missing permission produces an explanation, not an error;
+* a model proposal cannot narrow what is required;
+* failure is never reported as success;
+* an unavailable capability stops the run before information is gathered.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from app.brain.events import ErrorCode, EventType
+from app.brain.intent import (
+    Confidence,
+    ExecutionContext,
+    Intent,
+    RequestType,
+    RiskLevel,
+)
+from app.brain.orchestrator import BrainOrchestrator, BrainPorts
+from app.brain.ports import GatheredInformation
+from app.brain.routing import BrainCapability
+from app.brain.states import BrainState
+from app.permissions.capabilities import (
+    Capability,
+    DecisionReason,
+    PermissionDecision,
+    PermissionState,
+    evaluate,
+)
+
+
+class FakePermissions:
+    """Permission center backed by a dict, recording what was checked."""
+
+    def __init__(self, granted: set[Capability] | None = None) -> None:
+        self.granted = granted or set()
+        self.checked: list[Capability] = []
+
+    async def check(self, capability: Capability, scope: Any = None) -> PermissionDecision:
+        self.checked.append(capability)
+        state = PermissionState.ALWAYS if capability in self.granted else None
+        return evaluate(capability, state)
+
+
+class StubExtractor:
+    """Returns a fixed proposal, standing in for the model (TASK 07-08)."""
+
+    def __init__(self, intent: Intent) -> None:
+        self.intent = intent
+
+    async def extract(self, text: str, context: ExecutionContext) -> Intent:
+        return self.intent
+
+
+class RecordingMemory:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def retrieve(
+        self, intent: Intent, context: ExecutionContext
+    ) -> tuple[str, ...]:
+        self.calls += 1
+        return ("a remembered thing",)
+
+
+class RecordingKnowledge:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def query(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
+        self.calls += 1
+        return ("a current fact",)
+
+
+def context() -> ExecutionContext:
+    return ExecutionContext(request_id=uuid4(), user_id=uuid4())
+
+
+# ---------------------------------------------------------------------------
+# The happy path
+# ---------------------------------------------------------------------------
+async def test_a_plain_conversation_completes() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+
+    assert result.succeeded
+    assert result.final_state is BrainState.COMPLETE
+    assert result.intent is not None
+
+
+async def test_the_permission_gate_is_always_visited() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+
+    assert "PERMISSION" in " ".join(result.trace.rationale_codes())
+
+
+async def test_a_completed_run_emits_a_completion_event() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+
+    assert [event.type for event in result.events] == [EventType.RESPONSE_COMPLETED]
+
+
+# ---------------------------------------------------------------------------
+# Permission enforcement
+# ---------------------------------------------------------------------------
+async def test_a_missing_permission_explains_rather_than_fails() -> None:
+    """Brain v0.1 §4: use a permitted alternative or explain what is needed."""
+    permissions = FakePermissions(granted=set())
+    brain = BrainOrchestrator(
+        permissions,  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
+            )
+        ),
+    )
+
+    result = await brain.handle("what did I want to buy?", context())
+
+    assert result.missing_permissions == frozenset({Capability.LONG_TERM_MEMORY})
+    assert result.final_state is BrainState.COMPLETE
+    assert result.user_message is not None
+    assert "LONG_TERM_MEMORY" in result.user_message
+
+
+async def test_a_denied_capability_is_never_gathered() -> None:
+    """Fail closed: the memory port must not be touched without permission."""
+    memory = RecordingMemory()
+    brain = BrainOrchestrator(
+        FakePermissions(granted=set()),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
+            ),
+            memory=memory,  # type: ignore[arg-type]
+        ),
+    )
+
+    await brain.handle("what did I want to buy?", context())
+
+    assert memory.calls == 0
+
+
+async def test_a_granted_capability_is_gathered() -> None:
+    memory = RecordingMemory()
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
+            ),
+            memory=memory,  # type: ignore[arg-type]
+        ),
+    )
+
+    result = await brain.handle("what did I want to buy?", context())
+
+    assert memory.calls == 1
+    assert result.succeeded
+    assert result.information is not None
+    assert result.information.memories == ("a remembered thing",)
+
+
+async def test_a_model_proposal_cannot_bypass_the_permission_check() -> None:
+    """An extractor claiming no permissions are needed must not be believed."""
+    permissions = FakePermissions(granted=set())
+    brain = BrainOrchestrator(
+        permissions,  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(
+                    request_types=(RequestType.MEMORY_RETRIEVAL,),
+                    required_permissions=frozenset(),
+                    risk_level=RiskLevel.LOW,
+                )
+            )
+        ),
+    )
+
+    result = await brain.handle("read my memories", context())
+
+    assert Capability.LONG_TERM_MEMORY in permissions.checked
+    assert result.missing_permissions == frozenset({Capability.LONG_TERM_MEMORY})
+
+
+# ---------------------------------------------------------------------------
+# Unavailable capabilities
+# ---------------------------------------------------------------------------
+async def test_vision_is_refused_before_anything_is_gathered() -> None:
+    """Vision has no implementation; the run must stop, not half-serve."""
+    memory = RecordingMemory()
+    knowledge = RecordingKnowledge()
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(request_types=(RequestType.VISION_ANALYSIS,))
+            ),
+            memory=memory,  # type: ignore[arg-type]
+            knowledge=knowledge,  # type: ignore[arg-type]
+        ),
+    )
+
+    result = await brain.handle("look at this", context())
+
+    assert result.final_state is BrainState.FAILURE
+    assert result.succeeded is False
+    assert memory.calls == 0
+    assert knowledge.calls == 0
+
+
+async def test_an_unavailable_capability_reports_an_error_event() -> None:
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(request_types=(RequestType.VISION_ANALYSIS,))
+            )
+        ),
+    )
+
+    result = await brain.handle("look at this", context())
+
+    codes = [event.payload.get("code") for event in result.events]
+    assert ErrorCode.PROVIDER_UNAVAILABLE.value in codes
+
+
+# ---------------------------------------------------------------------------
+# Writes and confidence
+# ---------------------------------------------------------------------------
+async def test_a_write_stops_for_confirmation() -> None:
+    """Brain v0.6 §52: side effects are not performed without confirmation."""
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(
+                    request_types=(RequestType.MEMORY_UPDATE,),
+                    confidence=Confidence.HIGH,
+                )
+            )
+        ),
+    )
+
+    result = await brain.handle("remember that I like tea", context())
+
+    assert result.final_state is BrainState.CLARIFICATION
+    assert result.succeeded is False
+
+
+async def test_low_confidence_blocks_a_risky_request() -> None:
+    """Brain v0.1 §8: low confidence must prevent risky action."""
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.NOTIFICATIONS}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(
+                    request_types=(RequestType.AUTOMATION,),
+                    confidence=Confidence.LOW,
+                )
+            )
+        ),
+    )
+
+    result = await brain.handle("do something every day", context())
+
+    assert result.succeeded is False
+    assert result.final_state is BrainState.FAILURE
+
+
+async def test_low_confidence_does_not_block_a_low_risk_request() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hi", context())
+
+    assert result.succeeded
+
+
+# ---------------------------------------------------------------------------
+# Failure handling
+# ---------------------------------------------------------------------------
+async def test_an_unexpected_error_becomes_a_failure_not_a_traceback() -> None:
+    class ExplodingExtractor:
+        async def extract(self, text: str, context: ExecutionContext) -> Intent:
+            raise RuntimeError("internal detail that must not reach the user")
+
+    brain = BrainOrchestrator(
+        FakePermissions(),  # type: ignore[arg-type]
+        BrainPorts(intent_extractor=ExplodingExtractor()),  # type: ignore[arg-type]
+    )
+
+    result = await brain.handle("hello", context())
+
+    assert result.final_state is BrainState.FAILURE
+    assert result.succeeded is False
+    assert result.user_message is not None
+    assert "internal detail" not in result.user_message
+
+
+async def test_a_failed_run_never_claims_success() -> None:
+    class ExplodingExtractor:
+        async def extract(self, text: str, context: ExecutionContext) -> Intent:
+            raise RuntimeError("boom")
+
+    brain = BrainOrchestrator(
+        FakePermissions(),  # type: ignore[arg-type]
+        BrainPorts(intent_extractor=ExplodingExtractor()),  # type: ignore[arg-type]
+    )
+
+    result = await brain.handle("hello", context())
+
+    assert EventType.RESPONSE_COMPLETED not in [e.type for e in result.events]
+
+
+# ---------------------------------------------------------------------------
+# Parallelism and the trace
+# ---------------------------------------------------------------------------
+async def test_independent_reads_run_together() -> None:
+    """Brain v0.2 §20: independent read-only operations may run in parallel."""
+    memory, knowledge = RecordingMemory(), RecordingKnowledge()
+    brain = BrainOrchestrator(
+        FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(
+                    request_types=(
+                        RequestType.MEMORY_RETRIEVAL,
+                        RequestType.INFORMATION,
+                    )
+                )
+            ),
+            memory=memory,  # type: ignore[arg-type]
+            knowledge=knowledge,  # type: ignore[arg-type]
+        ),
+    )
+
+    result = await brain.handle("what did I say about the weather?", context())
+
+    assert memory.calls == 1
+    assert knowledge.calls == 1
+    assert result.information is not None
+    assert set(result.information.sources) == {"memory", "knowledge"}
+
+
+async def test_the_trace_records_every_step() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+
+    codes = result.trace.rationale_codes()
+    assert "SERVER_AUTHORITY_APPLIED" in codes
+    assert "CONTEXT_RESOLVED" in codes
+    assert "CAPABILITIES_SELECTED" in codes
+    assert "ASSEMBLE_RESPONSE" in codes
+
+
+async def test_the_trace_holds_no_user_content() -> None:
+    """Brain v0.1 §12: traceable, but privacy-minimised."""
+    secret = "my bank password is hunter2"
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle(secret, context())
+
+    assert "hunter2" not in str(result.trace.as_dict())
+
+
+async def test_the_trace_is_serialisable() -> None:
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+    payload = result.trace.as_dict()
+
+    assert payload["trace_id"]
+    assert isinstance(payload["steps"], list)
+
+
+def test_gathered_information_reports_incompleteness() -> None:
+    assert GatheredInformation().is_complete() is True
+    assert GatheredInformation(unavailable=("memory.read",)).is_complete() is False
+
+
+def test_permission_decision_reasons_are_distinguishable() -> None:
+    assert evaluate(Capability.MICROPHONE, None).reason is DecisionReason.NOT_GRANTED
+    assert (
+        evaluate(Capability.MICROPHONE, PermissionState.PAUSED).reason
+        is DecisionReason.PAUSED
+    )

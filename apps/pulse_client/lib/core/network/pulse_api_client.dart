@@ -1,0 +1,519 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+
+import 'package:http/http.dart' as http;
+
+import '../auth/auth_token_provider.dart';
+import '../config/app_config.dart';
+import '../errors/app_exception.dart';
+import '../../features/memory/memory_models.dart';
+import '../../features/permissions/permission_models.dart';
+import 'health_status.dart';
+
+/// Transport client for the Pulse API.
+///
+/// This is the only place in the client permitted to perform HTTP calls.
+/// Feature code depends on repositories/providers, never on `http` directly
+/// (Repository Blueprint §5.2). No provider SDK and no credential belongs here.
+class PulseApiClient {
+  PulseApiClient({
+    required AppConfig config,
+    AuthTokenProvider tokens = const NoAuthTokenProvider(),
+    http.Client? httpClient,
+  })  : _config = config,
+        _tokens = tokens,
+        _httpClient = httpClient ?? http.Client();
+
+  final AppConfig _config;
+  final AuthTokenProvider _tokens;
+  final http.Client _httpClient;
+
+  static const Duration _timeout = Duration(seconds: 10);
+
+  /// Fetches service health. Used by the Task 01 shell to prove connectivity.
+  Future<HealthStatus> fetchHealth() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/health');
+
+    try {
+      final http.Response response =
+          await _httpClient.get(uri).timeout(_timeout);
+
+      if (response.statusCode != 200) {
+        throw ApiUnavailableException(
+          'Pulse API responded with status ${response.statusCode}.',
+        );
+      }
+
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const ApiUnavailableException(
+          'Pulse API returned an unexpected response shape.',
+        );
+      }
+
+      return HealthStatus.fromJson(decoded);
+    } on AppException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+  }
+
+  /// Starts a conversation and returns its id.
+  Future<String> createConversation() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/conversations');
+
+    try {
+      final http.Response response = await _httpClient
+          .post(uri, headers: await _headers(), body: jsonEncode(<String, Object?>{}))
+          .timeout(_timeout);
+
+      if (response.statusCode != 201) {
+        throw ApiUnavailableException(
+          'Could not start a conversation (status ${response.statusCode}).',
+        );
+      }
+
+      final Object? decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> || decoded['id'] is! String) {
+        throw const ApiUnavailableException(
+          'Pulse API returned an unexpected response shape.',
+        );
+      }
+      return decoded['id'] as String;
+    } on AppException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+  }
+
+  /// Streams a turn as server-sent events.
+  ///
+  /// The client decodes the event contract the Brain defines; it does not
+  /// invent one. A stream that ends without `response_completed` yields no
+  /// completion event, and the controller treats that as a cut-off reply
+  /// rather than a finished one.
+  Stream<ConversationEvent> streamTurn({
+    required String conversationId,
+    required String text,
+  }) async* {
+    final Uri uri = Uri.parse(
+      '${_config.apiBaseUrl}/v1/conversations/$conversationId/turns/stream',
+    );
+
+    final http.Request request = http.Request('POST', uri)
+      ..headers.addAll(<String, String>{
+        ...await _headers(),
+        'accept': 'text/event-stream',
+      })
+      ..body = jsonEncode(<String, Object?>{'text': text});
+
+    late final http.StreamedResponse response;
+    try {
+      response = await _httpClient.send(request).timeout(_timeout);
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+
+    if (response.statusCode != 200) {
+      throw ApiUnavailableException(
+        'Pulse API responded with status ${response.statusCode}.',
+      );
+    }
+
+    String eventName = '';
+    await for (final String line in response.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())) {
+      if (line.startsWith('event:')) {
+        eventName = line.substring(6).trim();
+        continue;
+      }
+      if (!line.startsWith('data:')) {
+        continue;
+      }
+
+      final ConversationEvent? event =
+          ConversationEvent.decode(eventName, line.substring(5).trim());
+      if (event != null) {
+        yield event;
+      }
+    }
+  }
+
+  /// Headers for an outbound request, including the bearer token when signed in.
+  ///
+  /// Fetched per request rather than cached: a token can expire mid-session,
+  /// and a cached header would keep sending the stale one until the app
+  /// restarted.
+  Future<Map<String, String>> _headers() async {
+    final String? token = await _tokens.accessToken();
+    return <String, String>{
+      'content-type': 'application/json',
+      if (token != null && token.isNotEmpty) 'authorization': 'Bearer $token',
+    };
+  }
+
+
+  // --- Memory Center (TASK 21) -------------------------------------------
+
+  /// Lists memories, newest first.
+  Future<List<MemoryItem>> listMemories({String? category}) async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories').replace(
+      queryParameters: category == null ? null : <String, String>{'category': category},
+    );
+    final List<dynamic> rows = await _getList(uri);
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(MemoryItem.fromJson)
+        .toList();
+  }
+
+  /// Searches memories.
+  ///
+  /// The server decides whether this runs semantically or as a filter; the
+  /// client passes the text and renders what comes back. Ranking belongs to the
+  /// server, and re-sorting here would silently override it.
+  Future<List<MemoryItem>> searchMemories(String query) async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories/search')
+        .replace(queryParameters: <String, String>{'q': query});
+    final Map<String, dynamic> body = await _getObject(uri);
+    final Object? results = body['results'];
+    if (results is! List<dynamic>) {
+      return const <MemoryItem>[];
+    }
+    return results
+        .whereType<Map<String, dynamic>>()
+        .map((Map<String, dynamic> entry) =>
+            MemoryItem.fromJson(entry['memory'] as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Edits a memory. Only the fields supplied are changed.
+  Future<MemoryItem> editMemory(
+    String memoryId, {
+    String? title,
+    String? summary,
+    int? importance,
+  }) async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories/$memoryId');
+    final Map<String, Object?> payload = <String, Object?>{
+      if (title != null) 'title': title,
+      if (summary != null) 'summary': summary,
+      if (importance != null) 'importance': importance,
+    };
+    return MemoryItem.fromJson(
+      await _sendObject('PATCH', uri, payload, expected: 200),
+    );
+  }
+
+  /// Deletes one memory. Content is purged server-side.
+  Future<void> deleteMemory(String memoryId) async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories/$memoryId');
+    await _send('DELETE', uri, expected: 204);
+  }
+
+  /// Deletes every memory.
+  Future<int> deleteAllMemories() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories');
+    final Map<String, dynamic> body =
+        await _sendObject('DELETE', uri, null, expected: 200);
+    return body['deleted'] as int? ?? 0;
+  }
+
+  /// Why Pulse holds a memory.
+  Future<MemoryExplanation> explainMemory(String memoryId) async {
+    final Uri uri =
+        Uri.parse('${_config.apiBaseUrl}/v1/memories/$memoryId/explain');
+    return MemoryExplanation.fromJson(await _getObject(uri));
+  }
+
+  /// The memory's edit history.
+  Future<List<MemoryRevision>> memoryRevisions(String memoryId) async {
+    final Uri uri =
+        Uri.parse('${_config.apiBaseUrl}/v1/memories/$memoryId/revisions');
+    final List<dynamic> rows = await _getList(uri);
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(MemoryRevision.fromJson)
+        .toList();
+  }
+
+  // --- Shared request plumbing -------------------------------------------
+
+  Future<List<dynamic>> _getList(Uri uri) async {
+    final Object? decoded = jsonDecode(await _rawGet(uri));
+    if (decoded is! List<dynamic>) {
+      throw const ApiUnavailableException(
+        'Pulse API returned an unexpected response shape.',
+      );
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> _getObject(Uri uri) async {
+    final Object? decoded = jsonDecode(await _rawGet(uri));
+    if (decoded is! Map<String, dynamic>) {
+      throw const ApiUnavailableException(
+        'Pulse API returned an unexpected response shape.',
+      );
+    }
+    return decoded;
+  }
+
+  Future<String> _rawGet(Uri uri) async {
+    try {
+      final http.Response response =
+          await _httpClient.get(uri, headers: await _headers()).timeout(_timeout);
+      _guard(response.statusCode, response.body);
+      return response.body;
+    } on AppException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+  }
+
+  Future<Map<String, dynamic>> _sendObject(
+    String method,
+    Uri uri,
+    Map<String, Object?>? payload, {
+    required int expected,
+  }) async {
+    final String body = await _send(method, uri, payload: payload, expected: expected);
+    final Object? decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const ApiUnavailableException(
+        'Pulse API returned an unexpected response shape.',
+      );
+    }
+    return decoded;
+  }
+
+  Future<String> _send(
+    String method,
+    Uri uri, {
+    Map<String, Object?>? payload,
+    required int expected,
+  }) async {
+    try {
+      final http.Request request = http.Request(method, uri)
+        ..headers.addAll(await _headers());
+      if (payload != null) {
+        request.body = jsonEncode(payload);
+      }
+      final http.StreamedResponse streamed =
+          await _httpClient.send(request).timeout(_timeout);
+      final String body = await streamed.stream.bytesToString();
+      _guard(streamed.statusCode, body);
+      if (streamed.statusCode != expected && streamed.statusCode >= 400) {
+        throw ApiUnavailableException(
+          'Pulse API responded with status ${streamed.statusCode}.',
+        );
+      }
+      return body;
+    } on AppException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+  }
+
+  /// Turns a 403 into a distinct exception.
+  ///
+  /// Without this a denied capability arrives as a generic failure and the
+  /// Memory Center shows "you have no memories" to someone who has plenty and
+  /// has simply switched the feature off.
+  void _guard(int statusCode, String body) {
+    if (statusCode == 409) {
+      // The capability exists as a declaration but does nothing in this
+      // version. An explanation, not a retry.
+      throw const CapabilityUnavailableException(
+        "Pulse can't do this yet, so there's nothing to turn on.",
+      );
+    }
+
+    if (statusCode != 403) {
+      if (statusCode >= 400) {
+        throw ApiUnavailableException(
+          'Pulse API responded with status $statusCode.',
+        );
+      }
+      return;
+    }
+
+    String capability = 'LONG_TERM_MEMORY';
+    try {
+      final Object? decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic> &&
+          decoded['detail'] is Map<String, dynamic>) {
+        final Map<String, dynamic> detail =
+            decoded['detail'] as Map<String, dynamic>;
+        capability = detail['capability'] as String? ?? capability;
+      }
+    } catch (_) {
+      // Shape is best-effort; the 403 itself is what matters.
+    }
+    throw PermissionRequiredException(
+      'Long-term memory is switched off.',
+      capability: capability,
+    );
+  }
+
+
+  // --- Permission Center (TASK 22) ---------------------------------------
+
+  /// Every capability and its current state.
+  ///
+  /// The server returns all of them, including ones never touched and ones
+  /// with no implementation, so the client renders a complete picture rather
+  /// than an incomplete one.
+  Future<List<PermissionItem>> listPermissions() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/permissions');
+    final List<dynamic> rows = await _getList(uri);
+    return rows
+        .whereType<Map<String, dynamic>>()
+        .map(PermissionItem.fromJson)
+        .toList();
+  }
+
+  /// Grants, revokes or pauses one capability.
+  ///
+  /// Returns the server's view rather than the requested one: the server may
+  /// refuse (409 for a capability with no implementation), and echoing the
+  /// request back would show a toggle that did not actually move.
+  Future<PermissionItem> setPermission(
+    String capability,
+    PermissionState state,
+  ) async {
+    final Uri uri =
+        Uri.parse('${_config.apiBaseUrl}/v1/permissions/$capability');
+    final Map<String, dynamic> body = await _sendObject(
+      'PATCH',
+      uri,
+      <String, Object?>{'state': PermissionItem.stateToWire(state)},
+      expected: 200,
+    );
+    return PermissionItem.fromJson(body);
+  }
+
+  /// Emergency stop: pauses every granted capability.
+  Future<int> pauseAllPermissions() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/permissions/pause');
+    final Map<String, dynamic> body =
+        await _sendObject('POST', uri, const <String, Object?>{}, expected: 200);
+    return body['affected'] as int? ?? 0;
+  }
+
+  /// Lifts a pause.
+  Future<int> resumeAllPermissions() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/permissions/resume');
+    final Map<String, dynamic> body =
+        await _sendObject('POST', uri, const <String, Object?>{}, expected: 200);
+    return body['affected'] as int? ?? 0;
+  }
+
+
+  /// Registers this device and ensures the caller's profile exists.
+  ///
+  /// Called once after sign-in. Without it a user can authenticate but has no
+  /// profile row, so every RLS-scoped write fails on a foreign key —
+  /// authenticated and unusable.
+  Future<String> establishSession() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/auth/session');
+    final Map<String, dynamic> body = await _sendObject(
+      'POST',
+      uri,
+      <String, Object?>{'platform': _platform()},
+      expected: 200,
+    );
+    final Object? userId = body['user_id'];
+    if (userId is! String) {
+      throw const ApiUnavailableException(
+        'Pulse API returned an unexpected session response.',
+      );
+    }
+    return userId;
+  }
+
+  /// The platform string the server accepts.
+  String _platform() {
+    if (kIsWeb) {
+      return 'web';
+    }
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.windows => 'windows',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.linux => 'linux',
+      // The server rejects anything outside its list, so an unknown platform
+      // must not be invented here.
+      _ => 'linux',
+    };
+  }
+
+  void dispose() => _httpClient.close();
+}
+
+/// Event kinds the conversation screen reacts to.
+///
+/// A deliberate subset of the server's contract: audio events belong to the
+/// voice surface, and mapping them here would imply this screen handles them.
+enum ConversationEventType { textDelta, permissionRequired, completed, error }
+
+/// One decoded server-sent event.
+class ConversationEvent {
+  const ConversationEvent(this.type, this.text);
+
+  final ConversationEventType type;
+  final String text;
+
+  /// Decodes an SSE frame, or returns null for events this screen ignores.
+  ///
+  /// Unknown event names are ignored rather than treated as errors: the server
+  /// may add one, and a client that broke on the first unfamiliar frame would
+  /// turn a compatible change into an outage.
+  static ConversationEvent? decode(String eventName, String data) {
+    final Object? decoded = jsonDecode(data);
+    if (decoded is! Map<String, dynamic>) {
+      return null;
+    }
+
+    switch (eventName) {
+      case 'text_delta':
+        final Object? text = decoded['text'];
+        return text is String
+            ? ConversationEvent(ConversationEventType.textDelta, text)
+            : null;
+      case 'response_completed':
+        return const ConversationEvent(ConversationEventType.completed, '');
+      case 'error':
+        final Object? code = decoded['code'];
+        final String message = decoded['message'] is String
+            ? decoded['message'] as String
+            : 'Something went wrong.';
+        // A permission refusal is a question, not a failure, and the Orb shows
+        // it differently.
+        return code == 'PERMISSION_REQUIRED'
+            ? ConversationEvent(
+                ConversationEventType.permissionRequired, message)
+            : ConversationEvent(ConversationEventType.error, message);
+      default:
+        return null;
+    }
+  }
+}
