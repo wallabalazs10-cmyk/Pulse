@@ -21,6 +21,33 @@ def _clear_pulse_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var.name, raising=False)
 
 
+def _satisfy_required(monkeypatch: pytest.MonkeyPatch, environment: str) -> None:
+    """Set every variable ``environment`` requires, so a test can then break one.
+
+    Derived from the registry rather than a hand-written list. These tests
+    previously enumerated the production requirements inline, so when TASK 29
+    made the provider credentials required, the generic "missing required"
+    error fired before the specific hardening rule under test could run -- the
+    assertion never got a chance to fail on its own terms.
+
+    Values are placeholders chosen to satisfy every rule (https endpoint, no
+    DEBUG logging), so whatever a test overrides afterwards is the only thing
+    wrong.
+    """
+    defaults = {
+        "APP_ENV": environment,
+        "SUPABASE_URL": "https://prod-ref.supabase.co",
+        "SUPABASE_ANON_KEY": "anon",
+        "SUPABASE_SERVICE_ROLE_KEY": SERVICE_ROLE_VALUE,
+        "SUPABASE_JWT_JWKS_URL": "https://prod-ref.supabase.co/auth/v1/.well-known/jwks.json",
+        "SUPABASE_JWT_ISSUER": "https://prod-ref.supabase.co/auth/v1",
+        "DATABASE_URL": f"postgresql://u:{DB_PASSWORD_VALUE}@h:5432/db",
+        "ANTHROPIC_MODEL": "claude-test-model",
+    }
+    for name in required_names(environment):
+        monkeypatch.setenv(name, defaults.get(name, f"test-{name.lower()}"))
+
+
 # ---------------------------------------------------------------------------
 # Required variables
 # ---------------------------------------------------------------------------
@@ -49,11 +76,7 @@ def test_production_requires_database_configuration(monkeypatch: pytest.MonkeyPa
 
 def test_production_accepts_complete_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("SUPABASE_URL", "https://prod-ref.supabase.co")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", SERVICE_ROLE_VALUE)
-    monkeypatch.setenv("DATABASE_URL", f"postgresql://u:{DB_PASSWORD_VALUE}@h:5432/db")
+    _satisfy_required(monkeypatch, "production")
 
     settings = Settings(_env_file=None)
 
@@ -64,11 +87,8 @@ def test_production_accepts_complete_configuration(monkeypatch: pytest.MonkeyPat
 def test_blank_value_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty string is not a configured value."""
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "production")
+    _satisfy_required(monkeypatch, "production")
     monkeypatch.setenv("SUPABASE_URL", "   ")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", SERVICE_ROLE_VALUE)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/db")
 
     with pytest.raises(ConfigurationError) as excinfo:
         Settings(_env_file=None)
@@ -103,12 +123,8 @@ def test_invalid_log_level_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_production_rejects_debug_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "production")
+    _satisfy_required(monkeypatch, "production")
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
-    monkeypatch.setenv("SUPABASE_URL", "https://prod-ref.supabase.co")
-    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
-    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", SERVICE_ROLE_VALUE)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h:5432/db")
 
     with pytest.raises(ConfigurationError) as excinfo:
         Settings(_env_file=None)
@@ -118,7 +134,7 @@ def test_production_rejects_debug_logging(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_production_requires_https_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "production")
+    _satisfy_required(monkeypatch, "production")
     monkeypatch.setenv("SUPABASE_URL", "http://prod-ref.supabase.co")
     monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", SERVICE_ROLE_VALUE)
@@ -150,7 +166,7 @@ def test_development_cannot_target_production_supabase(
 
 def test_staging_cannot_target_production_database(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "staging")
+    _satisfy_required(monkeypatch, "staging")
     monkeypatch.setenv("PRODUCTION_PROJECT_REFS", "prod-ref, other-prod")
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.prod-ref.supabase.co:5432/db")
 
@@ -162,7 +178,7 @@ def test_staging_cannot_target_production_database(monkeypatch: pytest.MonkeyPat
 
 def test_staging_may_target_its_own_project(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "staging")
+    _satisfy_required(monkeypatch, "staging")
     monkeypatch.setenv("PRODUCTION_PROJECT_REFS", "prod-ref")
     monkeypatch.setenv("SUPABASE_URL", "https://staging-ref.supabase.co")
 
@@ -175,7 +191,7 @@ def test_staging_may_target_its_own_project(monkeypatch: pytest.MonkeyPatch) -> 
 def test_production_may_target_production(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard constrains non-production environments only."""
     _clear_pulse_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "production")
+    _satisfy_required(monkeypatch, "production")
     monkeypatch.setenv("PRODUCTION_PROJECT_REFS", "prod-ref")
     monkeypatch.setenv("SUPABASE_URL", "https://prod-ref.supabase.co")
     monkeypatch.setenv("SUPABASE_ANON_KEY", "anon")

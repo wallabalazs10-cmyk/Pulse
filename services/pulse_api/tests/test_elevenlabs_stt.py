@@ -46,11 +46,24 @@ class FakeSocket:
         self.sent.append(json.loads(raw))
 
     async def recv(self) -> str:
+        """Replay frames, then close the way a real transcriber does.
+
+        A real provider keeps the socket open until the client commits, so the
+        close is not signalled until the commit appears in ``sent``. Closing
+        immediately made the receive loop exit before the audio pump had been
+        scheduled at all, which no real transport does and which left ``sent``
+        empty regardless of what the adapter did.
+        """
         if self._frames:
             return json.dumps(self._frames.pop(0))
         if self._close_after:
             from websockets.exceptions import ConnectionClosedOK
 
+            # Yield until the pump has finished sending and committed.
+            for _ in range(1000):
+                if any(m.get("commit") for m in self.sent):
+                    break
+                await asyncio.sleep(0)
             raise ConnectionClosedOK(None, None)
         await asyncio.sleep(3600)
         raise AssertionError("unreachable")
