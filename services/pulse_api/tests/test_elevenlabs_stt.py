@@ -444,3 +444,35 @@ async def test_an_error_message_never_echoes_the_credential() -> None:
             pass
 
     assert API_KEY not in str(excinfo.value)
+
+
+async def test_a_clean_close_is_not_reported_as_a_lost_connection() -> None:
+    """Regression: cleanliness was decided by background task state.
+
+    The receive loop treated any `ConnectionClosed` as a failure unless the
+    audio pump had already finished, so a provider that closed normally before
+    the pump was scheduled to completion surfaced as CONNECTION_LOST. Whether a
+    close is clean is a property of the close, not of task scheduling.
+    """
+    socket = FakeSocket([{"message_type": "session_started"}])
+    provider, _ = provider_with(socket)
+
+    async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+        pass  # completing without raising is the assertion
+
+
+async def test_an_abnormal_close_is_still_a_lost_connection() -> None:
+    """The fix must not swallow genuine drops."""
+    from websockets.exceptions import ConnectionClosedError
+
+    class DroppingSocket(FakeSocket):
+        async def recv(self) -> str:
+            raise ConnectionClosedError(None, None)
+
+    provider, _ = provider_with(DroppingSocket([]))
+
+    with pytest.raises(VoiceUnavailableError) as excinfo:
+        async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+            pass
+
+    assert excinfo.value.unavailability.reason is VoiceUnavailableReason.CONNECTION_LOST

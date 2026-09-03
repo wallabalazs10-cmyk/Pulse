@@ -216,3 +216,37 @@ def test_a_server_read_client_safe_variable_is_still_required() -> None:
 
     assert "SUPABASE_URL" in names
     assert "SUPABASE_URL" in missing_required("staging", {"APP_ENV": "staging"})
+
+
+# ---------------------------------------------------------------------------
+# required_names must not diverge from required_at_startup
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("environment", ["development", "staging", "production"])
+def test_required_names_matches_required_at_startup(environment: str) -> None:
+    """Regression: two functions answered one question and drifted apart.
+
+    `required_names()` filtered on `scope is SERVER_ONLY`. When SUPABASE_URL and
+    SUPABASE_ANON_KEY were reclassified client-safe so the Flutter client could
+    sign in, both silently dropped out of `Settings` validation — staging and
+    production would have started with no Supabase configuration at all.
+    """
+    from app.common.env_registry import required_at_startup, required_names
+
+    assert required_names(environment) == tuple(
+        var.name for var in required_at_startup(environment)
+    )
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_supabase_configuration_is_required_to_start(environment: str) -> None:
+    """Client-safe, but the server reads them, so it cannot start without them."""
+    from app.common.env_registry import required_names
+
+    assert {"SUPABASE_URL", "SUPABASE_ANON_KEY"} <= set(required_names(environment))
+
+
+def test_client_build_variables_are_not_required_to_start() -> None:
+    """`--dart-define` values the API process never reads."""
+    from app.common.env_registry import required_names
+
+    assert not ({"PULSE_ENV", "PULSE_API_BASE_URL"} & set(required_names("staging")))

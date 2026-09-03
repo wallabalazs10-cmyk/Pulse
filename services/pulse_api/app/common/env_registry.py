@@ -504,12 +504,20 @@ def secret_names() -> tuple[str, ...]:
 
 
 def required_names(environment: str) -> tuple[str, ...]:
-    """Server-side names that must be present for the given environment."""
-    return tuple(
-        var.name
-        for var in REGISTRY
-        if environment in var.required_in and var.scope is Scope.SERVER_ONLY
-    )
+    """Names the API process must have to start, for ``environment``.
+
+    Delegates to :func:`required_at_startup` so the two cannot diverge. They
+    already had: this function filtered on ``scope is SERVER_ONLY``, and when
+    ``SUPABASE_URL`` and ``SUPABASE_ANON_KEY`` were reclassified as client-safe
+    to let the Flutter client sign in, both silently dropped out of
+    ``Settings`` validation -- so staging and production would start with no
+    Supabase configuration at all.
+
+    Scope answers *who may hold a value*; startup requirement answers *who
+    cannot start without one*. ``SUPABASE_URL`` is both client-safe and read by
+    the server, which is exactly the case the scope filter got wrong.
+    """
+    return tuple(var.name for var in required_at_startup(environment))
 
 
 # ---------------------------------------------------------------------------

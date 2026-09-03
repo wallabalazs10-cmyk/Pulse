@@ -40,7 +40,11 @@ from collections.abc import AsyncIterator
 from typing import Any, Final
 
 import websockets
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.exceptions import (
+    ConnectionClosed,
+    ConnectionClosedOK,
+    InvalidStatus,
+)
 
 from app.common.config import Settings
 from app.voice.contracts import (
@@ -168,11 +172,17 @@ class ElevenLabsSTTProvider:
                         "Transcriber went silent.",
                         retryable=True,
                     ) from exc
+                except ConnectionClosedOK:
+                    # The provider closed normally. That is how a session
+                    # finishes, and it is true regardless of whether the audio
+                    # pump has been scheduled to completion yet -- deciding it
+                    # from `pump.done()` made correctness depend on task
+                    # scheduling, so a fast provider was reported as a dropped
+                    # connection.
+                    break
                 except ConnectionClosed:
-                    # A closed socket after the audio ended is the normal way a
-                    # session finishes, not a failure.
-                    if pump.done() and pump.exception() is None:
-                        break
+                    # Abnormal closure. `ConnectionClosedOK` is handled above,
+                    # so reaching here means the socket really did drop.
                     raise VoiceUnavailableError.of(
                         VoiceUnavailableReason.CONNECTION_LOST,
                         "Transcriber disconnected.",
@@ -185,7 +195,12 @@ class ElevenLabsSTTProvider:
                 sequence += 1
                 yield transcript
 
-            if pump.exception() is not None:
+            # Only a finished task has an exception to report. Previously the
+            # loop could only exit once the pump had completed, so this was
+            # safe; now that a clean close ends the loop immediately, asking a
+            # pending task for its exception would raise InvalidStateError and
+            # turn a normal finish into a crash.
+            if pump.done() and pump.exception() is not None:
                 raise pump.exception()  # noqa: RSE102 - re-raise the pump's failure
 
         finally:
@@ -233,6 +248,10 @@ class ElevenLabsSTTProvider:
                     }
                 )
             )
+        except ConnectionClosedOK:
+            # The provider finished with the audio before we did. Normal, and
+            # the receive loop still drains whatever it already sent.
+            return
         except ConnectionClosed as exc:
             raise VoiceUnavailableError.of(
                 VoiceUnavailableReason.CONNECTION_LOST,
