@@ -521,9 +521,35 @@ def required_names(environment: str) -> tuple[str, ...]:
 # the worst moment to discover it.
 
 
+#: Variables the API process never reads.
+#:
+#: Supplied to the Flutter build via ``--dart-define``, so a correctly
+#: configured server legitimately has no such environment entry. The deployment
+#: templates still document them and the release checklist still enforces that
+#: documentation -- they are simply not the server's to require at startup.
+CLIENT_BUILD_ONLY: frozenset[str] = frozenset({"PULSE_ENV", "PULSE_API_BASE_URL"})
+
+
 def required_for(environment: str) -> tuple[EnvVar, ...]:
-    """Variables that must be set in ``environment``."""
+    """Variables that must be set in ``environment``, whoever supplies them."""
     return tuple(var for var in REGISTRY if environment in var.required_in)
+
+
+def required_at_startup(environment: str) -> tuple[EnvVar, ...]:
+    """Variables the **API process** must have to start.
+
+    Everything ``required_for`` demands, minus the client build values the
+    server never reads. Enforcing those at startup would fail every deployment,
+    because the value lives in the Flutter binary rather than the server's
+    environment.
+
+    Note this is narrower than "server-only scope": ``SUPABASE_URL`` is
+    client-safe and still required here, because the server genuinely reads it.
+    Scope says who may hold a value; this says who cannot start without one.
+    """
+    return tuple(
+        var for var in required_for(environment) if var.name not in CLIENT_BUILD_ONLY
+    )
 
 
 def missing_required(environment: str, present: dict[str, str | None]) -> tuple[str, ...]:
@@ -533,7 +559,7 @@ def missing_required(environment: str, present: dict[str, str | None]) -> tuple[
     unfilled placeholder, not a deliberate value.
     """
     missing = []
-    for var in required_for(environment):
+    for var in required_at_startup(environment):
         value = present.get(var.name)
         if value is None or not str(value).strip():
             missing.append(var.name)
@@ -548,6 +574,8 @@ __all__ = [
     "REGISTRY",
     "EnvVar",
     "Scope",
+    "CLIENT_BUILD_ONLY",
     "missing_required",
+    "required_at_startup",
     "required_for",
 ]

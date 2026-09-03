@@ -175,3 +175,44 @@ def test_templates_carry_placeholders_not_real_values(environment: str) -> None:
             value = line.split("=", 1)[1]
             assert value.strip()
             assert value.startswith(("your-", "replace-me", "injected-by-platform"))
+
+
+# ---------------------------------------------------------------------------
+# The startup guard must not demand client build values
+# ---------------------------------------------------------------------------
+def test_the_server_does_not_require_client_build_variables() -> None:
+    """Regression: `Missing required configuration for development:
+    PULSE_API_BASE_URL, PULSE_ENV`.
+
+    Both are supplied to the Flutter build via `--dart-define`, so a correctly
+    configured server never has them in its environment. Requiring them at
+    startup failed every test that boots the app — and would have failed every
+    real deployment identically.
+    """
+    from app.common.env_registry import CLIENT_BUILD_ONLY, missing_required
+
+    absent = missing_required("development", {"APP_ENV": "development"})
+
+    assert absent == ()
+    assert {"PULSE_ENV", "PULSE_API_BASE_URL"} == set(CLIENT_BUILD_ONLY)
+
+
+def test_client_build_variables_are_still_a_documented_requirement() -> None:
+    """Narrowing the startup guard must not drop them from the contract."""
+    required = {var.name for var in required_for("staging")}
+
+    assert {"PULSE_ENV", "PULSE_API_BASE_URL"} <= required
+
+
+def test_a_server_read_client_safe_variable_is_still_required() -> None:
+    """`SUPABASE_URL` is client-safe *and* read by the server.
+
+    Filtering the guard by scope alone would have stopped enforcing it, which
+    is why the filter is "does the server read it", not "is it server-only".
+    """
+    from app.common.env_registry import missing_required, required_at_startup
+
+    names = {var.name for var in required_at_startup("staging")}
+
+    assert "SUPABASE_URL" in names
+    assert "SUPABASE_URL" in missing_required("staging", {"APP_ENV": "staging"})
