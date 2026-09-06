@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import dependencies
+from app.api.routes import memories
 from app.main import create_app
 from app.memory.repository import (
     ConfirmationState,
@@ -325,17 +326,27 @@ def test_static_routes_are_declared_before_the_parameterised_one() -> None:
 
     FastAPI matches in declaration order, so this ordering is load-bearing
     rather than stylistic.
-    """
-    app = create_app()
-    paths = [
-        route.path
-        for route in app.routes  # type: ignore[attr-defined]
-        if getattr(route, "path", "").startswith("/v1/memories")
-    ]
 
-    assert paths.index("/v1/memories/search") < paths.index(
-        "/v1/memories/{memory_id}"
-    )
-    assert paths.index("/v1/memories/index") < paths.index(
-        "/v1/memories/{memory_id}"
-    )
+    Asserted against ``memories.router`` rather than ``create_app().routes``.
+    The router is where declaration order is actually decided, and it is the
+    stable public object: FastAPI 0.141.1 stores an included router in
+    ``app.routes`` as a private ``_IncludedRouter`` with no ``path`` and no
+    ``routes``, so the previous version of this test filtered every real route
+    away and compared an empty list. It failed while the ordering it guards was
+    perfectly correct — and it would break again on the next internal change.
+    """
+    paths = [route.path for route in memories.router.routes]
+    parameterised = paths.index("/v1/memories/{memory_id}")
+
+    # Each static route individually, so a regression names the one that moved.
+    assert paths.index("/v1/memories/search") < parameterised
+    assert paths.index("/v1/memories/index") < parameterised
+
+    # Nothing static may be declared after it either, which is the rule the two
+    # assertions above are only examples of.
+    static_after = [
+        path
+        for path in paths[parameterised:]
+        if path.startswith("/v1/memories/") and "{" not in path
+    ]
+    assert static_after == [], f"static routes declared too late: {static_after}"
