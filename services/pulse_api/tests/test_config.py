@@ -9,7 +9,12 @@ from __future__ import annotations
 import pytest
 
 from app.common.config import ConfigurationError, Settings, get_settings
-from app.common.env_registry import REGISTRY, Scope, required_names
+from app.common.env_registry import (
+    CLIENT_BUILD_ONLY,
+    REGISTRY,
+    Scope,
+    required_names,
+)
 
 SERVICE_ROLE_VALUE = "test-service-role-value-do-not-log"
 DB_PASSWORD_VALUE = "test-db-password-do-not-log"
@@ -259,12 +264,53 @@ def test_registry_has_no_duplicate_names() -> None:
     assert len(names) == len(set(names))
 
 
-def test_every_required_variable_is_server_only() -> None:
-    """Required-by-environment validation only governs server configuration."""
+def test_startup_never_requires_a_client_build_variable() -> None:
+    """Startup validation only demands what the API process actually reads.
+
+    This previously asserted every required variable was ``SERVER_ONLY``. That
+    conflated two different questions: **scope** answers who may hold a value,
+    **required_names** answers who cannot start without one. ``SUPABASE_URL``
+    and ``SUPABASE_ANON_KEY`` are client-safe because Flutter signs in with
+    them, and are still read by the API — so client-safe *and* required at
+    startup is correct, not a contradiction.
+
+    The invariant worth keeping is the one that would actually break a
+    deployment: never demand a ``--dart-define`` value the server never sees,
+    which is what caused every route test to fail at lifespan startup.
+    """
+    for environment in ("development", "staging", "production"):
+        required = set(required_names(environment))
+
+        assert not (required & CLIENT_BUILD_ONLY), (
+            f"{environment} startup requires client build variables: "
+            f"{sorted(required & CLIENT_BUILD_ONLY)}"
+        )
+
+
+def test_every_required_variable_is_actually_consumed_by_the_server() -> None:
+    """A required name with no ``Settings`` field is one nothing reads."""
+    fields = {name.upper() for name in Settings.model_fields}
+
     for environment in ("development", "staging", "production"):
         for name in required_names(environment):
-            var = next(v for v in REGISTRY if v.name == name)
-            assert var.scope is Scope.SERVER_ONLY
+            assert name in fields, f"{name} is required but no Settings field reads it"
+
+
+def test_a_client_safe_variable_required_at_startup_is_not_secret() -> None:
+    """Client-safe and secret is a contradiction: the client cannot keep it.
+
+    Guards the reclassification from going further than it should —
+    ``SUPABASE_SERVICE_ROLE_KEY`` must never follow ``SUPABASE_URL`` into
+    client-safe scope.
+    """
+    for name in required_names("production"):
+        var = next(v for v in REGISTRY if v.name == name)
+        if var.scope is Scope.CLIENT_SAFE:
+            assert not var.secret, f"{name} is client-safe but marked secret"
+
+    service_role = next(v for v in REGISTRY if v.name == "SUPABASE_SERVICE_ROLE_KEY")
+    assert service_role.scope is Scope.SERVER_ONLY
+    assert service_role.secret
 
 
 def test_all_credential_variables_are_marked_secret() -> None:
