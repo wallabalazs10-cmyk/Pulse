@@ -125,10 +125,18 @@ async def test_an_unregistered_tool_cannot_execute() -> None:
     assert executor.runs == 0
 
 
-async def test_the_registry_is_empty_by_default() -> None:
-    """TASK 18 builds the gate; TASK 19 registers the first tool."""
-    assert len(build_registry()) == 0
-    assert build_registry().definitions() == ()
+async def test_the_registry_ships_exactly_the_approved_tool() -> None:
+    """Replaces a TASK-18-era test asserting the registry was empty.
+
+    TASK 19 registered `memory.save` deliberately, and `build_registry()` now
+    takes the caller's session because an executor holds it. The scope freeze is
+    still the thing worth guarding -- exactly one tool ships, and it is that one
+    -- so the assertion is inverted rather than deleted.
+    """
+    registry = build_registry(object())
+
+    assert len(registry) == 1
+    assert [d.tool_id for d in registry.definitions()] == ["memory.save"]
 
 
 async def test_a_not_found_error_does_not_list_alternatives() -> None:

@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from app.api.dependencies import get_conversation_service, get_current_user_id
 from app.api.sse import SSE_HEADERS, SSE_MEDIA_TYPE, encode_stream
 from app.conversation.errors import ConversationNotFoundError
+from app.conversation.repository import Conversation, Turn
 from app.conversation.service import ConversationService, TurnRequest
 from app.conversation.streams import StreamRegistry
 
@@ -77,12 +78,37 @@ class TurnResultResponse(BaseModel):
     completed: bool
 
 
-def _conversation(record: object) -> ConversationResponse:
-    return ConversationResponse(**record.__dict__)
+def _conversation(record: Conversation) -> ConversationResponse:
+    """Map a stored conversation onto its response model.
+
+    Fields are listed explicitly rather than splatted from ``__dict__``.
+    ``Conversation`` is a ``slots=True`` dataclass and therefore **has no**
+    ``__dict__`` -- the previous form raised ``AttributeError`` on every call,
+    so each conversation route returned a 500.
+
+    Explicit over ``dataclasses.asdict()`` for two reasons: ``asdict`` deep-
+    copies and recurses, which is wasted work for four scalars, and naming the
+    fields means adding one to the dataclass cannot silently widen the API
+    response.
+    """
+    return ConversationResponse(
+        id=record.id,
+        title=record.title,
+        started_at=record.started_at,
+        last_activity_at=record.last_activity_at,
+    )
 
 
-def _turn(record: object) -> TurnResponse:
-    return TurnResponse(**record.__dict__)
+def _turn(record: Turn) -> TurnResponse:
+    """Map a stored turn onto its response model. See :func:`_conversation`."""
+    return TurnResponse(
+        id=record.id,
+        conversation_id=record.conversation_id,
+        role=record.role,
+        content=record.content,
+        language=record.language,
+        created_at=record.created_at,
+    )
 
 
 _NOT_FOUND = HTTPException(

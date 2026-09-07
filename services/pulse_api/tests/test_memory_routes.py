@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from app.api import dependencies
 from app.api.routes import memories
@@ -26,6 +27,24 @@ from app.memory.repository import (
     MemoryConfidence,
     MemorySource,
 )
+
+
+def request_without_body_on_bodyless_methods(
+    client: TestClient, method: str, path: str, body: dict[str, object]
+) -> Response:
+    """Issue ``method`` at ``path``, sending ``body`` only where it is allowed.
+
+    httpx's ``get`` and ``delete`` take no ``json`` argument and raise
+    ``TypeError`` before the request is built, so a parametrised table covering
+    every route method cannot pass one unconditionally. The body matters only
+    for the methods that accept it; for the rest the assertion is about the
+    status code, which does not depend on a payload.
+    """
+    send = getattr(client, method)
+    if method in ("get", "delete", "head", "options"):
+        return send(path)
+    return send(path, json=body)
+
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 MEMORY = UUID("22222222-2222-4222-8222-222222222222")
@@ -157,7 +176,9 @@ def client() -> Iterator[tuple[TestClient, FastAPI]]:
 def test_every_memory_route_requires_authentication(method: str, path: str) -> None:
     app = create_app()
     with TestClient(app) as raw:
-        response = getattr(raw, method)(path, json={"title": "x"})
+        response = request_without_body_on_bodyless_methods(
+            raw, method, path, {"title": "x"}
+        )
 
     assert response.status_code in (401, 503)
 
@@ -176,7 +197,9 @@ def test_every_memory_route_requires_the_capability(method: str, path: str) -> N
     """Disabling long-term memory must close reads as well as writes."""
     http, _ = next(client_with(FakeSession(permitted=False)))
 
-    response = getattr(http, method)(path, json={"title": "x"})
+    response = request_without_body_on_bodyless_methods(
+        http, method, path, {"title": "x"}
+    )
 
     assert response.status_code == 403
     assert response.json()["detail"]["capability"] == "LONG_TERM_MEMORY"

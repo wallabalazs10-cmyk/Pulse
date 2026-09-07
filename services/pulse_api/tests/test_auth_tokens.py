@@ -11,6 +11,10 @@ each a way in if the verifier is sloppy.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import time
 from typing import Any
 from uuid import uuid4
@@ -233,12 +237,27 @@ async def test_hmac_token_signed_with_the_public_key_is_rejected(
         .decode()
     )
     now = int(time.time())
-    token = jwt.encode(
-        {"sub": str(uuid4()), "iss": ISSUER, "aud": AUDIENCE, "exp": now + 3600},
-        key=public_pem,
-        algorithm="HS256",
-        headers={"kid": KID},
+
+    # Forged by hand rather than with `jwt.encode`. PyJWT >= 2.10 refuses to
+    # *create* an HS256 token from an asymmetric key, raising InvalidKeyError
+    # during setup -- so the test failed before reaching the verifier and proved
+    # nothing about Pulse. A real attacker is under no such constraint, so the
+    # token is assembled directly to present the verifier with exactly what it
+    # would receive in the wild.
+    def b64(raw: bytes) -> bytes:
+        return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+    header = b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": KID}).encode())
+    payload = b64(
+        json.dumps(
+            {"sub": str(uuid4()), "iss": ISSUER, "aud": AUDIENCE, "exp": now + 3600}
+        ).encode()
     )
+    signing_input = header + b"." + payload
+    signature = b64(
+        hmac.new(public_pem.encode(), signing_input, hashlib.sha256).digest()
+    )
+    token = (signing_input + b"." + signature).decode()
 
     with pytest.raises(InvalidCredentialsError):
         await verifier.verify(token)

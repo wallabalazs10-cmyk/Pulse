@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from app.api import dependencies
 from app.brain.events import response_completed, response_started, text_delta
@@ -21,6 +22,24 @@ from app.conversation.errors import ConversationNotFoundError
 from app.conversation.repository import ASSISTANT_ROLE, USER_ROLE, Conversation, Turn
 from app.conversation.service import TurnResult
 from app.main import create_app
+
+
+def request_without_body_on_bodyless_methods(
+    client: TestClient, method: str, path: str, body: dict[str, object]
+) -> Response:
+    """Issue ``method`` at ``path``, sending ``body`` only where it is allowed.
+
+    httpx's ``get`` and ``delete`` take no ``json`` argument and raise
+    ``TypeError`` before the request is built, so a parametrised table covering
+    every route method cannot pass one unconditionally. The body matters only
+    for the methods that accept it; for the rest the assertion is about the
+    status code, which does not depend on a payload.
+    """
+    send = getattr(client, method)
+    if method in ("get", "delete", "head", "options"):
+        return send(path)
+    return send(path, json=body)
+
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 CONVERSATION = UUID("22222222-2222-4222-8222-222222222222")
@@ -81,9 +100,17 @@ class FakeService:
             completed=self.completed,
         )
 
-    async def stream_turn(  # type: ignore[no-untyped-def]
+    def stream_turn(  # type: ignore[no-untyped-def]
         self, user_id, request, *, request_id=None
     ):
+        """Return an async iterator, matching the real service.
+
+        Deliberately a plain ``def``. The production ``stream_turn`` is an async
+        *generator function*, so calling it returns an async iterator directly.
+        As ``async def ... return gen()`` this fake returned a **coroutine**,
+        which the route then tried to ``async for`` over -- the fake and the
+        thing it stands in for had different call signatures.
+        """
         self._guard()
         self.turn_requests.append(request)
 
@@ -134,7 +161,9 @@ def test_every_conversation_route_requires_authentication(
 ) -> None:
     app = create_app()
     with TestClient(app) as raw:
-        response = getattr(raw, method)(path, json={"text": "hi"})
+        response = request_without_body_on_bodyless_methods(
+            raw, method, path, {"text": "hi"}
+        )
 
     assert response.status_code in (401, 503)
 

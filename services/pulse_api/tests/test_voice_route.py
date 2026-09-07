@@ -11,6 +11,8 @@ import json
 from collections.abc import Iterator
 from uuid import UUID, uuid4
 
+import re
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -201,10 +203,20 @@ def test_nothing_in_the_voice_package_writes_audio() -> None:
     import pathlib
 
     voice_dir = pathlib.Path(dependencies.__file__).resolve().parents[1] / "voice"
+
+    # Substrings, except for `open(` -- as a bare substring it also matches the
+    # adapter's own `_open()` helper and any `.open(` method call, so the check
+    # reported the ElevenLabs transport as audio persistence. A word boundary
+    # keeps the builtin and rejects the false positives; the boundary is the
+    # only thing relaxed, and every other token is unchanged.
+    substrings = ("insert into", "write_bytes", "aiofiles", "s3", "upload")
+    builtin_open = re.compile(r"(?<![\w.])open\(")
+
     for path in voice_dir.rglob("*.py"):
         source = path.read_text(encoding="utf-8").lower()
-        for token in ("insert into", "open(", "write_bytes", "aiofiles", "s3", "upload"):
+        for token in substrings:
             assert token not in source, f"{path.name} may persist audio ({token})"
+        assert not builtin_open.search(source), f"{path.name} may persist audio (open)"
 
 
 def test_transcripts_carry_text_not_audio() -> None:

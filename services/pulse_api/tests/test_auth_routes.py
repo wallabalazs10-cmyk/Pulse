@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from app.api import dependencies
 from app.auth.errors import (
@@ -30,9 +31,44 @@ from app.auth.errors import (
 from app.auth.tokens import VerifiedIdentity
 from app.main import create_app
 
+
+def request_without_body_on_bodyless_methods(
+    client: TestClient, method: str, path: str, body: dict[str, object]
+) -> Response:
+    """Issue ``method`` at ``path``, sending ``body`` only where it is allowed.
+
+    httpx's ``get`` and ``delete`` take no ``json`` argument and raise
+    ``TypeError`` before the request is built, so a parametrised table covering
+    every route method cannot pass one unconditionally. The body matters only
+    for the methods that accept it; for the rest the assertion is about the
+    status code, which does not depend on a payload.
+    """
+    send = getattr(client, method)
+    if method in ("get", "delete", "head", "options"):
+        return send(path)
+    return send(path, json=body)
+
+
 USER_A = UUID("11111111-1111-4111-8111-111111111111")
 USER_B = UUID("22222222-2222-4222-8222-222222222222")
 DEVICE_A = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+
+
+class RaisingVerifier:
+    """Stands in for the token verifier, failing the way the real one can.
+
+    Overrides `get_token_verifier`, not `get_verified_identity`. The
+    exception-to-HTTPException conversion lives *inside*
+    `get_verified_identity`, so replacing that dependency deleted the very code
+    these tests assert on and let the raw exception escape through TestClient.
+    Substituting one layer down leaves the production conversion in the path.
+    """
+
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    async def verify(self, token: str) -> VerifiedIdentity:
+        raise self._error
 
 
 def identity_for(user_id: UUID) -> VerifiedIdentity:
@@ -53,10 +89,9 @@ def app() -> FastAPI:
 def unauthenticated_client(app: FastAPI) -> Iterator[TestClient]:
     """No overrides: the real dependency chain runs and must refuse."""
 
-    async def reject() -> VerifiedIdentity:
-        raise InvalidCredentialsError("no token")
-
-    app.dependency_overrides[dependencies.get_verified_identity] = reject
+    app.dependency_overrides[dependencies.get_token_verifier] = (
+        lambda: RaisingVerifier(InvalidCredentialsError("no token"))
+    )
     with TestClient(app) as client:
         yield client
     app.dependency_overrides.clear()
@@ -104,7 +139,9 @@ def test_protected_routes_reject_missing_credentials(
     Authorization header must produce 401 rather than reaching a route body.
     """
     with TestClient(app) as client:
-        response = getattr(client, method)(path, json={"platform": "android"})
+        response = request_without_body_on_bodyless_methods(
+            client, method, path, {"platform": "android"}
+        )
 
     assert response.status_code in (401, 503)
 
@@ -116,10 +153,9 @@ def test_unavailable_signing_keys_are_503_not_401(app: FastAPI) -> None:
     and would hide a provider outage behind a wall of apparent auth failures.
     """
 
-    async def unavailable() -> VerifiedIdentity:
-        raise SigningKeyUnavailableError("keys unreachable")
-
-    app.dependency_overrides[dependencies.get_verified_identity] = unavailable
+    app.dependency_overrides[dependencies.get_token_verifier] = (
+        lambda: RaisingVerifier(SigningKeyUnavailableError("keys unreachable"))
+    )
     with TestClient(app) as client:
         response = client.get("/v1/auth/session")
     app.dependency_overrides.clear()
@@ -130,10 +166,11 @@ def test_unavailable_signing_keys_are_503_not_401(app: FastAPI) -> None:
 def test_rejection_does_not_reveal_why(app: FastAPI) -> None:
     """The response must not be usable as an oracle."""
 
-    async def reject() -> VerifiedIdentity:
-        raise InvalidCredentialsError("token expired at 12:04 for user 42")
-
-    app.dependency_overrides[dependencies.get_verified_identity] = reject
+    app.dependency_overrides[dependencies.get_token_verifier] = (
+        lambda: RaisingVerifier(
+            InvalidCredentialsError("token expired at 12:04 for user 42")
+        )
+    )
     with TestClient(app) as client:
         response = client.get("/v1/auth/session")
     app.dependency_overrides.clear()
@@ -145,10 +182,9 @@ def test_rejection_does_not_reveal_why(app: FastAPI) -> None:
 
 
 def test_challenge_header_is_present_on_rejection(app: FastAPI) -> None:
-    async def reject() -> VerifiedIdentity:
-        raise InvalidCredentialsError("no")
-
-    app.dependency_overrides[dependencies.get_verified_identity] = reject
+    app.dependency_overrides[dependencies.get_token_verifier] = (
+        lambda: RaisingVerifier(InvalidCredentialsError("no"))
+    )
     with TestClient(app) as client:
         response = client.get("/v1/auth/session")
     app.dependency_overrides.clear()

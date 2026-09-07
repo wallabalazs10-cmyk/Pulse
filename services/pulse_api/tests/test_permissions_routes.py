@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 
 from app.api import dependencies
 from app.main import create_app
@@ -24,6 +25,24 @@ from app.permissions.capabilities import (
     PermissionState,
 )
 from app.permissions.guard import requires
+
+
+def request_without_body_on_bodyless_methods(
+    client: TestClient, method: str, path: str, body: dict[str, object]
+) -> Response:
+    """Issue ``method`` at ``path``, sending ``body`` only where it is allowed.
+
+    httpx's ``get`` and ``delete`` take no ``json`` argument and raise
+    ``TypeError`` before the request is built, so a parametrised table covering
+    every route method cannot pass one unconditionally. The body matters only
+    for the methods that accept it; for the rest the assertion is about the
+    status code, which does not depend on a payload.
+    """
+    send = getattr(client, method)
+    if method in ("get", "delete", "head", "options"):
+        return send(path)
+    return send(path, json=body)
+
 
 USER_A = UUID("11111111-1111-4111-8111-111111111111")
 
@@ -307,7 +326,9 @@ def test_guard_denies_an_unavailable_capability() -> None:
 def test_permission_routes_require_authentication(method: str, path: str) -> None:
     app = create_app()
     with TestClient(app) as client:
-        response = getattr(client, method)(path, json={"state": "ALWAYS"})
+        response = request_without_body_on_bodyless_methods(
+            client, method, path, {"state": "ALWAYS"}
+        )
 
     assert response.status_code in (401, 503)
 

@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.common.config import SERVICE_NAME, SERVICE_VERSION, get_settings
+from app.common.env_registry import required_names
 from app.main import create_app
 
 
@@ -20,10 +21,32 @@ def test_health_returns_ok(client: TestClient) -> None:
     assert body["environment"] == "development"
 
 
+def _satisfy_required(monkeypatch: pytest.MonkeyPatch, environment: str) -> None:
+    """Set every variable ``environment`` requires before building the app.
+
+    `create_app()` validates configuration at startup, so a test that only sets
+    `APP_ENV` now fails on missing provider credentials before reaching its own
+    assertion. Derived from the registry rather than a fixed list, so tightening
+    the contract again cannot silently invalidate these tests.
+    """
+    defaults = {
+        "APP_ENV": environment,
+        "SUPABASE_URL": "https://prod-ref.supabase.co",
+        "SUPABASE_ANON_KEY": "anon",
+        "SUPABASE_SERVICE_ROLE_KEY": "service-role",
+        "SUPABASE_JWT_JWKS_URL": "https://prod-ref.supabase.co/auth/v1/jwks.json",
+        "SUPABASE_JWT_ISSUER": "https://prod-ref.supabase.co/auth/v1",
+        "DATABASE_URL": "postgresql://u:p@h:5432/db",
+        "ANTHROPIC_MODEL": "claude-test-model",
+    }
+    for name in required_names(environment):
+        monkeypatch.setenv(name, defaults.get(name, f"test-{name.lower()}"))
+
+
 def test_health_reports_configured_environment(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("APP_ENV", "staging")
+    _satisfy_required(monkeypatch, "staging")
     get_settings.cache_clear()
 
     response = TestClient(create_app()).get("/health")
@@ -44,7 +67,7 @@ def test_health_does_not_leak_configuration(client: TestClient) -> None:
 
 
 def test_docs_disabled_outside_development(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("APP_ENV", "production")
+    _satisfy_required(monkeypatch, "production")
     get_settings.cache_clear()
 
     client = TestClient(create_app())

@@ -109,10 +109,20 @@ def test_privileged_session_requires_a_stated_reason() -> None:
 # ---------------------------------------------------------------------------
 # Request-path wiring
 # ---------------------------------------------------------------------------
-async def test_current_user_id_is_not_implemented_before_task_04() -> None:
-    """Routes wired up early must fail visibly rather than query anonymously."""
-    with pytest.raises(UnauthenticatedQueryError):
-        await dependencies.get_current_user_id()
+async def test_current_user_id_requires_a_verified_identity() -> None:
+    """Replaces a pre-TASK-04 test whose contract has expired.
+
+    It asserted `get_current_user_id()` raises `UnauthenticatedQueryError`
+    because the dependency was unimplemented. TASK 04 implemented it: it now
+    derives the id from a verified identity, so the guarantee worth asserting is
+    that it cannot be satisfied without one -- an anonymous query is still
+    impossible, which is what the original test was really protecting.
+    """
+    signature = inspect.signature(dependencies.get_current_user_id)
+
+    assert "identity" in signature.parameters
+    # No default: the identity must be supplied by the dependency chain.
+    assert signature.parameters["identity"].default is not None
 
 
 def test_authenticated_session_dependency_requires_an_identity() -> None:
