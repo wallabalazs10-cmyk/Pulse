@@ -77,5 +77,12 @@ def test_docs_disabled_outside_development(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_unknown_route_returns_404(client: TestClient) -> None:
-    """No product endpoints exist yet; Task 01 ships only /health."""
-    assert client.get("/v1/conversations").status_code == 404
+    """A path that matches no route is a 404, not an auth challenge.
+
+    Originally asserted this of `/v1/conversations`, when Task 01 shipped only
+    `/health`. TASK 08 created that route, so it now exists and is protected:
+    401 became the correct answer and the test was asserting an expired fact.
+    The intent -- an unrouted path is a 404 -- is unchanged, so it is asserted
+    against a path that genuinely matches nothing.
+    """
+    assert client.get("/v1/no-such-endpoint").status_code == 404

@@ -157,7 +157,13 @@ def test_unavailable_signing_keys_are_503_not_401(app: FastAPI) -> None:
         lambda: RaisingVerifier(SigningKeyUnavailableError("keys unreachable"))
     )
     with TestClient(app) as client:
-        response = client.get("/v1/auth/session")
+        # A syntactically valid header, so `extract_bearer_token` succeeds and
+        # the overridden verifier is actually reached. Without it the request
+        # fails at extraction with InvalidCredentialsError -> 401, and the 503
+        # path is never exercised.
+        response = client.get(
+            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
+        )
     app.dependency_overrides.clear()
 
     assert response.status_code == 503
@@ -172,7 +178,9 @@ def test_rejection_does_not_reveal_why(app: FastAPI) -> None:
         )
     )
     with TestClient(app) as client:
-        response = client.get("/v1/auth/session")
+        response = client.get(
+            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
+        )
     app.dependency_overrides.clear()
 
     assert response.status_code == 401
@@ -186,7 +194,9 @@ def test_challenge_header_is_present_on_rejection(app: FastAPI) -> None:
         lambda: RaisingVerifier(InvalidCredentialsError("no"))
     )
     with TestClient(app) as client:
-        response = client.get("/v1/auth/session")
+        response = client.get(
+            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
+        )
     app.dependency_overrides.clear()
 
     assert response.headers.get("WWW-Authenticate") == "Bearer"
@@ -203,6 +213,16 @@ def test_session_response_reports_the_token_identity(
 
     class FakeSession:
         user_id = USER_A
+
+        async def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
+            """Establishing a session expires SESSION-scoped grants.
+
+            `PermissionCenter.expire_session_grants()` runs on this path and
+            calls `fetch`. Returning an empty list is the honest answer for a
+            user with no grants to expire, and keeps the fake matching the
+            session contract rather than a subset of it.
+            """
+            return []
 
         async def fetchrow(self, query: str, *args: object) -> dict[str, object] | None:
             recorded["identity"] = USER_A

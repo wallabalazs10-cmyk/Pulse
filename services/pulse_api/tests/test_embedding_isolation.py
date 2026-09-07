@@ -14,18 +14,28 @@ API_ROOT = Path(__file__).resolve().parents[1] / "app"
 GATEWAY = API_ROOT / "embedding_gateway"
 
 ALLOWED = {
-    "embedding_gateway/providers/openai_embeddings.py",
-    "embedding_gateway/providers/__init__.py",
-    "embedding_gateway/gateway.py",
-    "common/config.py",
-    "common/env_registry.py",
-    "model_gateway/gateway.py",
-    "model_gateway/contracts.py",
+    "app/embedding_gateway/providers/openai_embeddings.py",
+    "app/embedding_gateway/providers/__init__.py",
+    "app/embedding_gateway/gateway.py",
+    "app/common/config.py",
+    "app/common/env_registry.py",
+    "app/model_gateway/gateway.py",
+    "app/model_gateway/contracts.py",
 }
 
 
 def relative(path: Path) -> str:
-    return str(path.relative_to(API_ROOT))
+    """Repository-relative POSIX path, e.g. ``app/voice/providers/x.py``.
+
+    ``as_posix()`` rather than ``str()``: on Windows ``str()`` yields
+    backslashes, which never match the forward-slash allow-list, so every
+    permitted adapter was reported as a boundary leak. These checks passed on
+    Linux and failed on Windows for that reason alone.
+
+    Rooted at ``API_ROOT.parent`` so all three isolation suites key on the same
+    shape; they previously disagreed, two omitting the ``app/`` prefix.
+    """
+    return path.relative_to(API_ROOT.parent).as_posix()
 
 
 def code_only(source: str) -> str:

@@ -19,17 +19,27 @@ ADAPTER_PACKAGE = "app.voice.providers"
 
 #: Modules permitted to mention the provider.
 ALLOWED = {
-    "voice/providers/elevenlabs_stt.py",
-    "voice/providers/elevenlabs_tts.py",
-    "voice/providers/__init__.py",
-    "voice/factory.py",  # chooses by name
-    "common/config.py",
-    "common/env_registry.py",
+    "app/voice/providers/elevenlabs_stt.py",
+    "app/voice/providers/elevenlabs_tts.py",
+    "app/voice/providers/__init__.py",
+    "app/voice/factory.py",  # chooses by name
+    "app/common/config.py",
+    "app/common/env_registry.py",
 }
 
 
 def relative(path: Path) -> str:
-    return str(path.relative_to(API_ROOT))
+    """Repository-relative POSIX path, e.g. ``app/voice/providers/x.py``.
+
+    ``as_posix()`` rather than ``str()``: on Windows ``str()`` yields
+    backslashes, which never match the forward-slash allow-list, so every
+    permitted adapter was reported as a boundary leak. These checks passed on
+    Linux and failed on Windows for that reason alone.
+
+    Rooted at ``API_ROOT.parent`` so all three isolation suites key on the same
+    shape; they previously disagreed, two omitting the ``app/`` prefix.
+    """
+    return path.relative_to(API_ROOT.parent).as_posix()
 
 
 def code_only(source: str) -> str:

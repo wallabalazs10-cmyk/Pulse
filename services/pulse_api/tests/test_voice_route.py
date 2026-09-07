@@ -8,6 +8,7 @@ reasonably believes is listening.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from collections.abc import Iterator
 from uuid import UUID, uuid4
 
@@ -58,8 +59,15 @@ class FakeDatabase:
         return Ctx()
 
 
-def app_with(*, granted: bool = True, authenticated: bool = True) -> FastAPI:
-    app = create_app()
+def _install_fakes(app: FastAPI, *, granted: bool, authenticated: bool) -> None:
+    """Point the app at offline fakes.
+
+    Must run **after** the lifespan has started. `lifespan` assigns
+    `app.state.verifier`, `.database` and `.stt_provider` unconditionally, so
+    anything installed before `TestClient.__enter__` is overwritten by the real
+    objects -- the real verifier then rejects the test token and the route
+    closes with 1008 before `accept()`, which is what these tests were seeing.
+    """
 
     class Verifier:
         async def verify(self, token: str):  # type: ignore[no-untyped-def]
@@ -75,7 +83,32 @@ def app_with(*, granted: bool = True, authenticated: bool = True) -> FastAPI:
     app.state.verifier = Verifier()
     app.state.database = FakeDatabase(granted)
     app.state.stt_provider = MockSTTProvider()
+
+
+def app_with(*, granted: bool = True, authenticated: bool = True) -> FastAPI:
+    """Kept for tests that only inspect the app without opening a client."""
+    app = create_app()
+    _install_fakes(app, granted=granted, authenticated=authenticated)
     return app
+
+
+@contextmanager
+def client_for(
+    *, granted: bool = True, authenticated: bool = True
+) -> Iterator[TestClient]:
+    """A client whose fakes survive startup.
+
+    Entering `TestClient` runs the lifespan; the fakes are installed after that
+    and before the first request, so the route resolves identity through the
+    test verifier and reaches `websocket.accept()`.
+    """
+    with TestClient(create_app()) as client:
+        _install_fakes(
+            client.app,  # type: ignore[arg-type]
+            granted=granted,
+            authenticated=authenticated,
+        )
+        yield client
 
 
 @pytest.fixture
@@ -130,8 +163,8 @@ def test_a_missing_microphone_permission_refuses_the_upgrade() -> None:
             pass
 
 
-def test_a_permitted_session_opens_and_streams(granted_app: FastAPI) -> None:
-    with TestClient(granted_app) as client:
+def test_a_permitted_session_opens_and_streams() -> None:
+    with client_for(granted=True) as client:
         with client.websocket_connect(
             "/v1/voice/session?access_token=good"
         ) as socket:
@@ -149,8 +182,8 @@ def test_a_permitted_session_opens_and_streams(granted_app: FastAPI) -> None:
     assert "transcript_final" in types
 
 
-def test_an_interrupt_control_frame_stops_the_session(granted_app: FastAPI) -> None:
-    with TestClient(granted_app) as client:
+def test_an_interrupt_control_frame_stops_the_session() -> None:
+    with client_for(granted=True) as client:
         with client.websocket_connect(
             "/v1/voice/session?access_token=good"
         ) as socket:

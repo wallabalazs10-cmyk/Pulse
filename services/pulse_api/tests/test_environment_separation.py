@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.common.env_registry import (
+    CLIENT_BUILD_ONLY,
     REGISTRY,
     Scope,
     client_safe_names,
@@ -193,13 +194,33 @@ def test_every_variable_in_the_backend_template_is_registered() -> None:
 
 
 @requires_repo
-def test_backend_template_declares_no_client_safe_variables() -> None:
-    """Client configuration must not be mixed into the server template."""
+def test_backend_template_declares_no_client_build_variables() -> None:
+    """The server template must not carry values the server never reads.
+
+    Previously asserted on ``CLIENT_SAFE`` scope, which is the wrong question.
+    Scope says who may *hold* a value; ``SUPABASE_URL`` and
+    ``SUPABASE_ANON_KEY`` are client-safe **and** read by the API, so they
+    belong in this template and are required at startup.
+
+    What must not appear is a ``--dart-define`` build value the server never
+    reads -- exactly the set the startup guard excludes.
+    """
     template = REPO_ROOT / "services" / "pulse_api" / ".env.example"
-    client_only = {
-        var.name for var in REGISTRY if var.scope is Scope.CLIENT_SAFE
-    }
     content = template.read_text("utf-8")
 
-    for name in client_only:
-        assert f"\n{name}=" not in content, f"{name} belongs to the client, not the server"
+    for name in CLIENT_BUILD_ONLY:
+        assert f"\n{name}=" not in content, (
+            f"{name} is a client build value; the server never reads it"
+        )
+
+
+def test_the_backend_template_keeps_server_read_supabase_variables() -> None:
+    """Guards the fix above from over-correcting.
+
+    Removing these to satisfy a scope-based rule would leave staging and
+    production unable to start.
+    """
+    template = (REPO_ROOT / "services" / "pulse_api" / ".env.example").read_text("utf-8")
+
+    for name in ("SUPABASE_URL", "SUPABASE_ANON_KEY"):
+        assert f"{name}=" in template

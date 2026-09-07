@@ -21,10 +21,33 @@ ADAPTER_PACKAGE = "app.model_gateway.providers"
 PROVIDER_TOKENS = ("anthropic", "openai", "elevenlabs", "tavily")
 
 #: Modules permitted to mention a provider.
+#: Files permitted to name a provider.
+#:
+#: The scan covers the whole ``app`` package and every vendor token, so each
+#: vendor's own adapter and factory must be listed here or it is reported in its
+#: legitimate home. The list previously covered only the model gateway and went
+#: stale as the embedding, voice and knowledge adapters were added -- the
+#: boundary those suites enforce is unchanged, this one simply has to agree with
+#: them about where each vendor is allowed to live.
 ALLOWED = {
+    # Model
     "app/model_gateway/providers/claude.py",
     "app/model_gateway/providers/__init__.py",
     "app/model_gateway/gateway.py",  # the factory, which chooses by name
+    # Embedding
+    "app/embedding_gateway/providers/openai_embeddings.py",
+    "app/embedding_gateway/providers/__init__.py",
+    "app/embedding_gateway/gateway.py",
+    # Voice
+    "app/voice/providers/elevenlabs_stt.py",
+    "app/voice/providers/elevenlabs_tts.py",
+    "app/voice/providers/__init__.py",
+    "app/voice/factory.py",
+    # Knowledge
+    "app/knowledge/sources/tavily.py",
+    "app/knowledge/sources/__init__.py",
+    "app/knowledge/gateway.py",
+    # Shared declaration surfaces
     "app/common/config.py",  # settings field names
     "app/common/env_registry.py",  # variable declarations
 }
@@ -35,7 +58,44 @@ def python_files() -> list[Path]:
 
 
 def relative(path: Path) -> str:
-    return str(path.relative_to(API_ROOT.parent))
+    """Repository-relative POSIX path, e.g. ``app/voice/providers/x.py``.
+
+    ``as_posix()`` rather than ``str()``: on Windows ``str()`` yields
+    backslashes, which never match the forward-slash allow-list, so every
+    permitted adapter was reported as a boundary leak. These checks passed on
+    Linux and failed on Windows for that reason alone.
+
+    Rooted at ``API_ROOT.parent`` so all three isolation suites key on the same
+    shape; they previously disagreed, two omitting the ``app/`` prefix.
+    """
+    return path.relative_to(API_ROOT.parent).as_posix()
+
+
+def code_only(source: str) -> str:
+    """Strip docstrings and comments before scanning for provider names.
+
+    The sibling embedding and voice suites already do this; the model suite
+    read raw text and so reported prose. A docstring explaining *why* a provider
+    is isolated, or a comment naming the env var an operator must set, is not a
+    dependency -- it names no module and imports nothing. Flagging it pushes
+    toward deleting the explanations that make the boundary legible.
+
+    Real references are still caught: identifiers, strings and imports all
+    survive ``ast.unparse``.
+    """
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(
+            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ):
+            first = node.body[0] if node.body else None
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                first.value.value = ""
+    return "\n".join(line.split("#")[0] for line in ast.unparse(tree).split("\n"))
 
 
 def test_no_provider_name_leaks_outside_the_adapter_boundary() -> None:
@@ -45,7 +105,7 @@ def test_no_provider_name_leaks_outside_the_adapter_boundary() -> None:
         name = relative(path)
         if name in ALLOWED:
             continue
-        content = path.read_text(encoding="utf-8").lower()
+        content = code_only(path.read_text(encoding="utf-8")).lower()
         for token in PROVIDER_TOKENS:
             if token in content:
                 offences.append(f"{name} mentions {token}")
