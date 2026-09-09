@@ -62,7 +62,7 @@ def test_the_provider_endpoint_stays_in_the_adapter() -> None:
         relative(path)
         for path in API_ROOT.rglob("*.py")
         if "api.openai.com" in path.read_text("utf-8")
-        and relative(path) != "embedding_gateway/providers/openai_embeddings.py"
+        and relative(path) != "app/embedding_gateway/providers/openai_embeddings.py"
     ]
 
     assert offences == []

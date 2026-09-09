@@ -156,11 +156,31 @@ def test_only_the_adapter_package_knows_the_provider_endpoint() -> None:
 
 
 def test_contracts_import_no_provider_module() -> None:
-    """The domain model must be constructible without any provider present."""
-    content = (API_ROOT / "model_gateway" / "contracts.py").read_text(encoding="utf-8")
+    """The domain model must be constructible without any provider present.
+
+    Checked against code rather than raw text. The word "providers" occurs in a
+    docstring explaining that a field is shared *across providers* -- prose that
+    imports nothing. Asserting on raw text made the sentence a violation and
+    pushed toward deleting the explanation instead of the dependency.
+
+    The import check below is the guarantee that actually matters; the token
+    check remains as a backstop against a string reference the AST would miss.
+    """
+    source = (API_ROOT / "model_gateway" / "contracts.py").read_text(encoding="utf-8")
+    content = code_only(source)
 
     assert "httpx" not in content
     assert "providers" not in content
+
+    # Structural, not textual: nothing may import a provider package.
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            assert "providers" not in node.module, f"contracts imports {node.module}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                assert "providers" not in alias.name, (
+                    f"contracts imports {alias.name}"
+                )
 
 
 @pytest.mark.parametrize(

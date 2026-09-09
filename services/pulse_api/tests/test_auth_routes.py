@@ -271,6 +271,15 @@ def test_unsupported_platform_is_rejected(
     class FakeSession:
         user_id = USER_A
 
+        async def fetch(self, query: str, *args: object) -> list[dict[str, object]]:
+            """Session establishment expires SESSION-scoped grants first.
+
+            `PermissionCenter.expire_session_grants()` runs before the platform
+            is validated, so this fake needs `fetch` even though the request is
+            rejected -- the rejection happens after that call, not before it.
+            """
+            return []
+
         async def fetchrow(self, query: str, *args: object) -> None:
             return None
 

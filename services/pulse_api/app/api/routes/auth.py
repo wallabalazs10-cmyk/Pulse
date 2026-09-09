@@ -22,7 +22,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_authenticated_session, get_verified_identity
-from app.auth.devices import SUPPORTED_PLATFORMS, DeviceRegistry, ProfileRegistry
+from app.auth.devices import (
+    SUPPORTED_PLATFORMS,
+    Device,
+    DeviceRegistry,
+    ProfileRegistry,
+)
 from app.auth.errors import DeviceNotRegisteredError
 from app.auth.tokens import VerifiedIdentity
 from app.common.database import AuthenticatedSession
@@ -67,6 +72,26 @@ class IdentityResponse(BaseModel):
     expires_at: datetime | None
 
 
+def _device(record: Device) -> DeviceResponse:
+    """Map a registered device onto its response model.
+
+    Fields listed explicitly rather than splatted from ``__dict__``. ``Device``
+    is a ``slots=True`` dataclass and therefore has no ``__dict__`` -- the
+    previous form raised ``AttributeError`` on every call, so establishing a
+    session and listing devices both returned 500.
+
+    Same defect and same fix as ``_conversation``/``_turn``. A repository-wide
+    sweep confirms these were the last two occurrences.
+    """
+    return DeviceResponse(
+        id=record.id,
+        platform=record.platform,
+        device_name=record.device_name,
+        last_seen_at=record.last_seen_at,
+        created_at=record.created_at,
+    )
+
+
 @router.post(
     "/session",
     response_model=SessionResponse,
@@ -104,7 +129,7 @@ async def create_session(
 
     return SessionResponse(
         user_id=identity.user_id,
-        device=DeviceResponse(**device.__dict__),
+        device=_device(device),
         profile_created=profile_created,
         expires_at=identity.expires_at,
     )
@@ -127,7 +152,7 @@ async def list_devices(
     session: AuthenticatedSession = Depends(get_authenticated_session),
 ) -> list[DeviceResponse]:
     devices = await DeviceRegistry(session).list_devices()
-    return [DeviceResponse(**device.__dict__) for device in devices]
+    return [_device(device) for device in devices]
 
 
 @router.delete(
