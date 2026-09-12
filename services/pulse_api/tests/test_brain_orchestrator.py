@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.brain import routing
 from app.brain.events import ErrorCode, EventType
 from app.brain.intent import (
     Confidence,
@@ -201,7 +202,21 @@ async def test_a_model_proposal_cannot_bypass_the_permission_check() -> None:
 # Unavailable capabilities
 # ---------------------------------------------------------------------------
 async def test_vision_is_refused_before_anything_is_gathered() -> None:
-    """Vision has no implementation; the run must stop, not half-serve."""
+    """Nothing is gathered for a capability the user has not granted.
+
+    The refusal is the point; the *shape* of it follows Brain v0.1 §4:
+
+        "If access is missing, Pulse must use a permitted alternative or
+        explain the required permission."
+
+    There is no permitted alternative for vision, so Pulse explains — which is a
+    completed answer, not a failure. This previously asserted ``FAILURE``, an
+    outcome the contract does not prescribe for a missing permission.
+
+    Vision is inert, so ``SCREEN_VISION`` can never actually be granted; the
+    permission gate returns before capability selection, matching the documented
+    order: "Check Permissions → Select Capabilities".
+    """
     memory = RecordingMemory()
     knowledge = RecordingKnowledge()
     brain = BrainOrchestrator(
@@ -217,13 +232,25 @@ async def test_vision_is_refused_before_anything_is_gathered() -> None:
 
     result = await brain.handle("look at this", context())
 
-    assert result.final_state is BrainState.FAILURE
-    assert result.succeeded is False
+    # The invariant that actually protects the user: no capability ran.
     assert memory.calls == 0
     assert knowledge.calls == 0
 
+    assert Capability.SCREEN_VISION in result.missing_permissions
+    assert result.final_state is BrainState.COMPLETE
+    assert "SCREEN_VISION" in result.user_message
 
-async def test_an_unavailable_capability_reports_an_error_event() -> None:
+
+async def test_a_missing_permission_is_explained_rather_than_failed() -> None:
+    """Brain v0.1 §4: explain the required permission.
+
+    Renamed from ``test_an_unavailable_capability_reports_an_error_event``,
+    which asserted ``PROVIDER_UNAVAILABLE``. That code belongs to Brain v0.4
+    §33 — "vision where available … unsupported capabilities must be reported"
+    — which governs what a *model provider's adapter* supports, not whether a
+    *user* granted a permission. The two sections address different subjects, so
+    the error code was never the right assertion for this path.
+    """
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
         BrainPorts(
@@ -235,8 +262,31 @@ async def test_an_unavailable_capability_reports_an_error_event() -> None:
 
     result = await brain.handle("look at this", context())
 
+    assert Capability.SCREEN_VISION in result.missing_permissions
+    assert "SCREEN_VISION" in result.user_message
+
+    # Explained, not errored: no ERROR event is emitted for a permission gap.
     codes = [event.payload.get("code") for event in result.events]
-    assert ErrorCode.PROVIDER_UNAVAILABLE.value in codes
+    assert ErrorCode.PROVIDER_UNAVAILABLE.value not in codes
+
+
+def test_an_unimplemented_capability_is_still_routed_as_unavailable() -> None:
+    """Keeps the CapabilityUnavailable path covered where it is reachable.
+
+    The orchestrator's permission gate returns first for vision, so
+    ``_select_capabilities`` is unreachable through that request. The routing
+    rule underneath it is what would raise for a capability that is
+    unimplemented while its permission is grantable, and it must keep working.
+    """
+    intent = Intent(request_types=(RequestType.VISION_ANALYSIS,))
+    rule = routing.resolve(intent)
+    authoritative = intent.with_server_authority(
+        required_capabilities=rule.capabilities,
+        required_permissions=rule.permissions,
+        risk_level=rule.risk,
+    )
+
+    assert "vision" in routing.unimplemented(authoritative.required_capabilities)
 
 
 # ---------------------------------------------------------------------------
