@@ -144,14 +144,28 @@ class MockSTTProvider:
                     retryable=True,
                 )
 
-            if emitted < len(self.script):
+            # One chunk carries one complete utterance: everything up to and
+            # including the next FINAL.
+            #
+            # A real transcriber commits on voice-activity detection
+            # (`COMMIT_STRATEGY = "vad"`), so it emits partials and then a final
+            # *while the audio stream stays open*. Emitting exactly one
+            # transcript per chunk modelled a different protocol, one where
+            # finality arrives only when the stream ends -- and the route ends
+            # the stream only on disconnect, interrupt or close. A caller that
+            # sent a single utterance therefore received the partial and waited
+            # for a final that could not arrive until it hung up.
+            while emitted < len(self.script):
                 if self._delay:
                     await asyncio.sleep(self._delay)
-                yield self.script[emitted]
+                transcript = self.script[emitted]
                 emitted += 1
+                yield transcript
+                if transcript.kind is TranscriptKind.FINAL:
+                    break
 
-        # Anything left in the script is flushed when the audio ends, which is
-        # how a real provider finalises the last utterance on stream close.
+        # A script that never reaches a FINAL still drains when the audio ends,
+        # so a partial-only script is not silently swallowed.
         while emitted < len(self.script):
             yield self.script[emitted]
             emitted += 1
