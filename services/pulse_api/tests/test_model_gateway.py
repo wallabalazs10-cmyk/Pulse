@@ -434,3 +434,84 @@ def test_a_request_needs_at_least_one_message() -> None:
 def test_max_tokens_must_be_positive() -> None:
     with pytest.raises(ValueError):
         ModelRequest(messages=(Message(role="user", content="x"),), max_tokens=0)
+
+
+# ---------------------------------------------------------------------------
+# Structured output (M2)
+# ---------------------------------------------------------------------------
+class StructuredAdapter(FakeAdapter):
+    """Adapter whose structured_output is programmable."""
+
+    def __init__(
+        self,
+        *,
+        document: dict[str, object] | None = None,
+        fail_with: Exception | None = None,
+    ) -> None:
+        super().__init__()
+        self.document = document or {"request_types": ["CONVERSATION"]}
+        self.structured_failure = fail_with
+        self.structured_calls = 0
+        self.seen_schema: dict[str, object] | None = None
+
+    async def structured_output(
+        self, req: ModelRequest, schema: dict[str, object]
+    ) -> dict[str, object]:
+        self.structured_calls += 1
+        self.seen_schema = schema
+        if self.structured_failure is not None:
+            raise self.structured_failure
+        return self.document
+
+
+async def test_structured_output_returns_the_providers_document() -> None:
+    adapter = StructuredAdapter(document={"request_types": ["INFORMATION"]})
+    gateway = gateway_for(adapter)
+
+    document = await gateway.structured_output(
+        request(requires_structured_output=True), {"type": "object"}
+    )
+
+    assert document == {"request_types": ["INFORMATION"]}
+    assert adapter.structured_calls == 1
+    assert adapter.seen_schema == {"type": "object"}
+
+
+async def test_structured_output_raises_rather_than_returning_empty() -> None:
+    """The unavailability rule holds here too: an outage must never look like
+    a model that returned nothing."""
+    gateway = gateway_for(
+        NullModelAdapter(UnavailableReason.NOT_CONFIGURED, "no key")
+    )
+
+    with pytest.raises(ModelUnavailableError):
+        await gateway.structured_output(request(), {"type": "object"})
+
+
+async def test_structured_output_is_refused_while_the_circuit_is_open() -> None:
+    adapter = StructuredAdapter(
+        fail_with=ModelUnavailableError.of(
+            UnavailableReason.PROVIDER_ERROR, "boom", retryable=False
+        )
+    )
+    gateway = gateway_for(adapter, failure_threshold=1)
+
+    with pytest.raises(ModelUnavailableError):
+        await gateway.structured_output(request(), {"type": "object"})
+
+    before = adapter.structured_calls
+    with pytest.raises(ModelUnavailableError) as refused:
+        await gateway.structured_output(request(), {"type": "object"})
+
+    assert refused.value.unavailability.reason is UnavailableReason.CIRCUIT_OPEN
+    assert adapter.structured_calls == before
+
+
+async def test_an_adapter_exception_becomes_a_provider_error() -> None:
+    adapter = StructuredAdapter(fail_with=RuntimeError("adapter bug"))
+    gateway = gateway_for(adapter)
+
+    with pytest.raises(ModelUnavailableError) as raised:
+        await gateway.structured_output(request(), {"type": "object"})
+
+    assert raised.value.unavailability.reason is UnavailableReason.PROVIDER_ERROR

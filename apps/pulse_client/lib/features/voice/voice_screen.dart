@@ -1,0 +1,202 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../orb/orb_state.dart';
+import 'voice_controller.dart';
+import 'voice_state.dart';
+
+/// The voice screen.
+///
+/// Deliberately plain. Its job is to make the voice path usable and legible --
+/// what Pulse is doing, what it heard, what it answered, and what went wrong --
+/// not to be the finished product surface. The Orb, the motion system and the
+/// design language arrive with their own task.
+class VoiceScreen extends ConsumerWidget {
+  const VoiceScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final VoiceState state = ref.watch(voiceControllerProvider);
+    final VoiceController controller =
+        ref.read(voiceControllerProvider.notifier);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Voice')),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            _StatusLine(state: state),
+            const SizedBox(height: 24),
+            if (state.errorMessage != null)
+              _Message(
+                text: state.errorMessage!,
+                tone: Theme.of(context).colorScheme.error,
+                onDismiss: controller.clearError,
+              ),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    _Section(
+                      label: 'You said',
+                      // The partial is shown while speaking and replaced by
+                      // the final one, which is what actually became a turn.
+                      text: state.finalTranscript.isNotEmpty
+                          ? state.finalTranscript
+                          : state.partialTranscript,
+                      provisional: state.finalTranscript.isEmpty,
+                    ),
+                    const SizedBox(height: 16),
+                    _Section(label: 'Pulse said', text: state.replyText),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _Controls(state: state, controller: controller),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.state});
+
+  final VoiceState state;
+
+  @override
+  Widget build(BuildContext context) {
+    // The Orb's own semantics, so the voice screen and the Orb never describe
+    // the same state in two different ways.
+    return Semantics(
+      liveRegion: true,
+      label: OrbSemantics.label(state.orbState),
+      child: Row(
+        children: <Widget>[
+          Icon(_icon(state.phase)),
+          const SizedBox(width: 12),
+          Text(
+            _label(state.phase),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ],
+      ),
+    );
+  }
+
+  IconData _icon(VoicePhase phase) => switch (phase) {
+        VoicePhase.idle => Icons.mic_none,
+        VoicePhase.connecting => Icons.sync,
+        VoicePhase.listening => Icons.mic,
+        VoicePhase.processing => Icons.psychology_alt,
+        VoicePhase.speaking => Icons.volume_up,
+        VoicePhase.interrupted => Icons.pause_circle_outline,
+        VoicePhase.permissionDenied => Icons.mic_off,
+        VoicePhase.error => Icons.error_outline,
+      };
+
+  String _label(VoicePhase phase) => switch (phase) {
+        VoicePhase.idle => 'Ready',
+        VoicePhase.connecting => 'Connecting',
+        VoicePhase.listening => 'Listening',
+        VoicePhase.processing => 'Thinking',
+        VoicePhase.speaking => 'Speaking',
+        VoicePhase.interrupted => 'Stopped',
+        VoicePhase.permissionDenied => 'Microphone not allowed',
+        VoicePhase.error => 'Something went wrong',
+      };
+}
+
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.label,
+    required this.text,
+    this.provisional = false,
+  });
+
+  final String label;
+  final String text;
+  final bool provisional;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(label, style: theme.textTheme.labelMedium),
+        const SizedBox(height: 4),
+        Text(
+          text.isEmpty ? '—' : text,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            // A revisable guess is rendered as one, for the same reason the
+            // server never hands a partial transcript to the Brain.
+            fontStyle: provisional ? FontStyle.italic : FontStyle.normal,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({
+    required this.text,
+    required this.tone,
+    required this.onDismiss,
+  });
+
+  final String text;
+  final Color tone;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: <Widget>[
+          Expanded(child: Text(text, style: TextStyle(color: tone))),
+          TextButton(onPressed: onDismiss, child: const Text('Dismiss')),
+        ],
+      );
+}
+
+class _Controls extends StatelessWidget {
+  const _Controls({required this.state, required this.controller});
+
+  final VoiceState state;
+  final VoiceController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!state.isActive) {
+      return FilledButton.icon(
+        onPressed: () => unawaited(controller.start()),
+        icon: const Icon(Icons.mic),
+        label: const Text('Start talking'),
+      );
+    }
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: OutlinedButton(
+            onPressed: () => unawaited(controller.interrupt()),
+            child: const Text('Interrupt'),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: FilledButton(
+            onPressed: () => unawaited(controller.stop()),
+            child: const Text('Stop'),
+          ),
+        ),
+      ],
+    );
+  }
+}

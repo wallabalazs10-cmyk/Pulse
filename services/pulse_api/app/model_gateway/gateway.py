@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 from app.brain.events import (
     BrainEvent,
@@ -157,6 +158,62 @@ class ModelGateway:
 
         self._breaker.record_success()
         return response
+
+    async def structured_output(
+        self, request: ModelRequest, schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Return a JSON object matching ``schema``.
+
+        The same shape as :meth:`generate`, and for the same reasons: one
+        breaker, one routing decision, retried because a structured read
+        changes nothing at the provider. Failure raises
+        :class:`ModelUnavailableError` -- there is no path by which an outage
+        becomes an empty object, which a caller could mistake for a model that
+        genuinely had nothing to say.
+
+        The returned dict is the *model's* output. Master §7 applies: a caller
+        must treat every key in it as untrusted, and must never use it as
+        authorization.
+        """
+        self._guard()
+        with metrics.timer(ROUTING_OVERHEAD):
+            adapter = self._router.select(request)
+
+        async def attempt() -> dict[str, Any]:
+            with metrics.timer(
+                "model_structured_output_ms", provider=adapter.provider_id
+            ):
+                return await adapter.structured_output(request, schema)
+
+        try:
+            document = await retry(
+                attempt,
+                is_retryable=lambda error: isinstance(error, ModelUnavailableError)
+                and error.retryable,
+                policy=self._policy,
+                idempotent=True,
+            )
+        except ModelUnavailableError as error:
+            self._breaker.record_failure()
+            log_event(
+                logger,
+                "model.unavailable",
+                level=logging.WARNING,
+                provider=adapter.provider_id,
+                reason=error.unavailability.reason.value,
+                retryable=error.unavailability.retryable,
+            )
+            raise
+        except Exception as exc:
+            self._breaker.record_failure()
+            raise ModelUnavailableError.of(
+                UnavailableReason.PROVIDER_ERROR,
+                f"Adapter raised {type(exc).__name__}.",
+                retryable=True,
+            ) from exc
+
+        self._breaker.record_success()
+        return document
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelChunk]:
         """Stream provider-neutral chunks."""

@@ -54,6 +54,7 @@ apps/pulse_client/ios/
 apps/pulse_client/macos/
 apps/pulse_client/linux/
 apps/pulse_client/web/
+apps/pulse_client/.metadata
 
 # Android signing
 key.properties

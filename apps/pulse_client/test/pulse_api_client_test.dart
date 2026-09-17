@@ -4,12 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pulse_client/core/config/app_config.dart';
+import 'package:pulse_client/core/config/app_environment.dart';
 import 'package:pulse_client/core/errors/app_exception.dart';
 import 'package:pulse_client/core/network/health_status.dart';
 import 'package:pulse_client/core/network/pulse_api_client.dart';
 
 void main() {
-  const AppConfig config = AppConfig(apiBaseUrl: 'http://localhost:8000');
+  const AppConfig config = AppConfig(
+    environment: AppEnvironment.development,
+    apiBaseUrl: 'http://localhost:8000',
+  );
 
   test('parses a healthy response', () async {
     final PulseApiClient client = PulseApiClient(

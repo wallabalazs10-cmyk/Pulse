@@ -46,9 +46,17 @@ class AppConfig {
   ///
   /// Throws [ConfigurationException] when a value is missing or would point the
   /// build at the wrong environment.
+  ///
+  /// [supabaseUrl] and [supabaseAnonKey] are optional and carry no rules of
+  /// their own: a build that supplies neither is a build that cannot sign in,
+  /// which [canAuthenticate] reports and the composition root acts on. They are
+  /// passed through rather than validated here so this factory keeps a single
+  /// responsibility -- the API endpoint rules.
   factory AppConfig.resolve({
     required String environment,
     required String apiBaseUrl,
+    String supabaseUrl = '',
+    String supabaseAnonKey = '',
   }) {
     final AppEnvironment? resolved = AppEnvironment.tryParse(environment);
     if (resolved == null) {
@@ -95,6 +103,8 @@ class AppConfig {
     return AppConfig(
       environment: resolved,
       apiBaseUrl: _stripTrailingSlash(trimmedUrl),
+      supabaseUrl: supabaseUrl.trim(),
+      supabaseAnonKey: supabaseAnonKey.trim(),
     );
   }
 

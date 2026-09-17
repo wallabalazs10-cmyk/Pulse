@@ -13,18 +13,59 @@ provenance use :class:`ContextEngine` directly.
 
 from __future__ import annotations
 
+import logging
+from typing import Final
+from uuid import UUID
+
 from app.brain.intent import ExecutionContext
-from app.common.database import AuthenticatedSession
-from app.context.contracts import ContextBundle, ContextLayer, ContextRequest
+from app.common.database import AuthenticatedSession, Database
+from app.context.contracts import (
+    ALL_LAYERS,
+    ContextBundle,
+    ContextLayer,
+    ContextRequest,
+)
 from app.context.engine import ContextEngine
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.security.injection import UntrustedSource, wrap_all
+
+logger = logging.getLogger("pulse-api")
+
+#: The layers the live conversation path asks for.
+#:
+#: Everything else in this set is already supplied by something that is the
+#: authority for it, and resolving it here would produce a second copy:
+#:
+#: * ``ACTIVE_CONVERSATION`` -- the user's message is already the last entry of
+#:   the structured message list the response generator sends.
+#: * ``RECENT_HISTORY`` -- the conversation pipeline reads the transcript and
+#:   passes it as messages. That transcript is canonical; a prose rendering of
+#:   the same turns in the system prompt would be the same conversation twice,
+#:   in two formats, able to disagree once either side is truncated.
+#: * ``LONG_TERM_MEMORY`` -- the Brain's memory port performs recall, after the
+#:   permission gate and only for an intent that routes to ``MEMORY_READ``.
+#:   One authoritative retrieval path, not two.
+#:
+#: What remains is context the conversation path does *not* already have. In
+#: this build that is ``EXTERNAL`` alone, which has no source yet, so a live
+#: turn resolves to nothing and the request the model receives is unchanged.
+#: The selection is the mechanism; the material arrives when a source does.
+CONVERSATION_CONTEXT_LAYERS: Final[frozenset[ContextLayer]] = frozenset(
+    {ContextLayer.EXTERNAL}
+)
 
 
 class BrainContextResolver:
     """Implements the Brain's ``ContextResolver`` port."""
 
-    __slots__ = ("_current_message", "_engine", "_last_bundle", "_needs_memory", "_query")
+    __slots__ = (
+        "_current_message",
+        "_engine",
+        "_last_bundle",
+        "_layers",
+        "_needs_memory",
+        "_query",
+    )
 
     def __init__(
         self,
@@ -34,11 +75,13 @@ class BrainContextResolver:
         query: str | None = None,
         current_message: str | None = None,
         needs_long_term_memory: bool = False,
+        layers: frozenset[ContextLayer] = ALL_LAYERS,
     ) -> None:
         self._engine = ContextEngine(session, embeddings)
         self._query = query
         self._current_message = current_message
         self._needs_memory = needs_long_term_memory
+        self._layers = layers
         self._last_bundle: ContextBundle | None = None
 
     @property
@@ -58,10 +101,59 @@ class BrainContextResolver:
                 current_message=self._current_message,
                 query=self._query,
                 needs_long_term_memory=self._needs_memory,
+                layers=self._layers,
             )
         )
         self._last_bundle = bundle
         return render(bundle)
+
+
+class SessionScopedContextResolver:
+    """The production ``ContextResolver``: one short-lived session per call.
+
+    :class:`BrainContextResolver` takes a session, which is right for a caller
+    that already has one. The Brain does not: it resolves context in the middle
+    of a turn that may stream for tens of seconds, and a session held for that
+    long is a pooled connection held for that long. So the session is opened
+    here, used, and returned before this method does -- the same reasoning as
+    ``_SessionScopedPermissions`` and the memory port.
+
+    Never raises. The context resolver runs before the permission gate on every
+    turn, so an exception here would turn a background lookup into a failed
+    conversation. A resolver that cannot reach its sources returns ``None``,
+    which is what the Brain already handles as "no context".
+
+    Returning ``None`` rather than a note is deliberate, and differs from the
+    memory port on purpose: recall is something the user asked for and its
+    absence is worth saying out loud, while context is background material they
+    never requested. Announcing that unnamed background material is missing
+    would tell the model to hedge without telling it about what.
+    """
+
+    __slots__ = ("_database", "_embeddings", "_layers", "_user_id")
+
+    def __init__(
+        self,
+        database: Database,
+        user_id: UUID,
+        embeddings: EmbeddingGateway,
+        *,
+        layers: frozenset[ContextLayer] = CONVERSATION_CONTEXT_LAYERS,
+    ) -> None:
+        self._database = database
+        self._user_id = user_id
+        self._embeddings = embeddings
+        self._layers = layers
+
+    async def resolve(self, context: ExecutionContext) -> str | None:
+        try:
+            async with self._database.authenticated_session(self._user_id) as session:
+                return await BrainContextResolver(
+                    session, self._embeddings, layers=self._layers
+                ).resolve(context)
+        except Exception:
+            logger.exception("Context resolution failed; continuing without context.")
+            return None
 
 
 def render(bundle: ContextBundle) -> str | None:
@@ -103,6 +195,22 @@ def render(bundle: ContextBundle) -> str | None:
             + wrap_all([item.text for item in recalled], UntrustedSource.MEMORY)
         )
 
+    external = bundle.by_layer(ContextLayer.EXTERNAL)
+    if external:
+        # Fenced like memory, and for a stronger reason: this came from a
+        # third-party service. Rendered under ``KNOWLEDGE`` because that is the
+        # existing source for "arrived from outside Pulse"; adding an enum
+        # member to the injection module is a change for whichever task lands a
+        # real external source, not for this one.
+        #
+        # Without this section a resolved external item would be dropped
+        # silently -- the bundle would hold it, ``render`` would return
+        # ``None``, and the layer would look empty rather than unrendered.
+        sections.append(
+            "From connected services:\n"
+            + wrap_all([item.text for item in external], UntrustedSource.KNOWLEDGE)
+        )
+
     if bundle.degraded:
         # Stated in the prompt, not just in telemetry: a model that knows part
         # of the context is missing can hedge instead of asserting.
@@ -113,4 +221,9 @@ def render(bundle: ContextBundle) -> str | None:
     return "\n\n".join(sections) if sections else None
 
 
-__all__ = ["BrainContextResolver", "render"]
+__all__ = [
+    "CONVERSATION_CONTEXT_LAYERS",
+    "BrainContextResolver",
+    "SessionScopedContextResolver",
+    "render",
+]

@@ -1,4 +1,6 @@
 {
   "PULSE_ENV": "staging",
-  "PULSE_API_BASE_URL": "https://your-staging-api.example.com"
+  "PULSE_API_BASE_URL": "https://your-staging-api.example.com",
+  "SUPABASE_URL": "https://your-project-ref.supabase.co",
+  "SUPABASE_ANON_KEY": "your-supabase-anon-key"
 }

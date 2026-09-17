@@ -82,6 +82,12 @@ class ContextEngine:
         the rest of the context is still returned — an answer built on the
         conversation alone is usually better than no answer, provided the
         caller can tell that is what happened.
+
+        Only the layers named by ``request.layers`` are resolved. The check
+        happens before each layer does any work, so an unselected layer costs
+        no query, no embedding call and no permission check — the point of
+        selection is to *not* do the work, not to discard its result
+        afterwards.
         """
         budget = request.budget_tokens or DEFAULT_BUDGET_TOKENS
         results: list[LayerResult] = []
@@ -89,7 +95,7 @@ class ContextEngine:
         results.append(self._active_conversation(request))
         results.append(await self._recent_history(request))
         results.append(await self._long_term_memory(request))
-        results.append(self._external())
+        results.append(self._external(request))
 
         collected = [item for result in results for item in result.items]
         allocation = allocate(collected, budget_tokens=budget)
@@ -142,11 +148,11 @@ class ContextEngine:
         real -- an item that does not exist cannot be protected from
         truncation.
         """
+        if not request.includes(ContextLayer.ACTIVE_CONVERSATION):
+            return _not_requested(ContextLayer.ACTIVE_CONVERSATION)
+
         if not request.current_message or not request.current_message.strip():
-            return LayerResult(
-                layer=ContextLayer.ACTIVE_CONVERSATION,
-                unavailable=ContextUnavailableReason.NOT_REQUESTED,
-            )
+            return _not_requested(ContextLayer.ACTIVE_CONVERSATION)
 
         return LayerResult(
             layer=ContextLayer.ACTIVE_CONVERSATION,
@@ -164,12 +170,15 @@ class ContextEngine:
         The most recent turns, oldest first once selected: a model reads a
         conversation forwards, and handing it the last twelve turns in reverse
         would be a subtle and hard-to-spot corruption of meaning.
+
+        Checked against the selection before the query runs: a caller that
+        already holds the transcript must not pay for it a second time.
         """
+        if not request.includes(ContextLayer.RECENT_HISTORY):
+            return _not_requested(ContextLayer.RECENT_HISTORY)
+
         if request.conversation_id is None:
-            return LayerResult(
-                layer=ContextLayer.RECENT_HISTORY,
-                unavailable=ContextUnavailableReason.NOT_REQUESTED,
-            )
+            return _not_requested(ContextLayer.RECENT_HISTORY)
 
         limit = request.history_turns or DEFAULT_HISTORY_TURNS
         try:
@@ -208,12 +217,17 @@ class ContextEngine:
         required (v0.2 §10). That decision belongs to the Brain, which knows
         the request type; guessing here would put an embedding call on every
         turn including "hello".
+
+        Two independent switches must both be on: the layer has to be selected
+        *and* the caller has to say long-term information is required. A caller
+        whose recall is performed elsewhere turns the layer off and cannot
+        re-enable it by accident through the intent flag.
         """
+        if not request.includes(ContextLayer.LONG_TERM_MEMORY):
+            return _not_requested(ContextLayer.LONG_TERM_MEMORY)
+
         if not request.needs_long_term_memory or not request.query:
-            return LayerResult(
-                layer=ContextLayer.LONG_TERM_MEMORY,
-                unavailable=ContextUnavailableReason.NOT_REQUESTED,
-            )
+            return _not_requested(ContextLayer.LONG_TERM_MEMORY)
 
         if not (await self._permissions.check(Capability.LONG_TERM_MEMORY)).allowed:
             return LayerResult(
@@ -265,17 +279,36 @@ class ContextEngine:
         record_memory_recalled(len(items))
         return LayerResult(layer=ContextLayer.LONG_TERM_MEMORY, items=items)
 
-    def _external(self) -> LayerResult:
+    def _external(self, request: ContextRequest) -> LayerResult:
         """Approved external services.
 
         No source exists in the MVP. Reported as not implemented rather than
         omitted, so the absence is legible instead of looking like a user with
         nothing connected.
+
+        ``NOT_IMPLEMENTED`` and ``NOT_REQUESTED`` stay distinct here: one says
+        Pulse cannot do this yet, the other says this caller did not ask.
         """
+        if not request.includes(ContextLayer.EXTERNAL):
+            return _not_requested(ContextLayer.EXTERNAL)
+
         return LayerResult(
             layer=ContextLayer.EXTERNAL,
             unavailable=ContextUnavailableReason.NOT_IMPLEMENTED,
         )
+
+
+def _not_requested(layer: ContextLayer) -> LayerResult:
+    """A layer that was asked for nothing.
+
+    Either it was left out of the selection, or the request carried no
+    arguments it could use. Both are "nobody asked", which is why they share a
+    reason: neither is a failure, and the bundle still names the layer so the
+    absence can be read back.
+    """
+    return LayerResult(
+        layer=layer, unavailable=ContextUnavailableReason.NOT_REQUESTED
+    )
 
 
 def _memory_text(title: str | None, summary: str | None) -> str:

@@ -28,6 +28,22 @@ SYSTEM_PROMPT = (
     "Never claim to have done something you have not done."
 )
 
+#: Headings for material the Brain gathered. They label sections rather than
+#: instructing the model about them: the material arrives already fenced by
+#: ``app.security.injection`` at the port that produced it, and a competing
+#: set of instructions here would weaken that fence rather than reinforce it.
+_CONTEXT_HEADING = "Conversation context:"
+_MEMORY_HEADING = "What you remember about this person:"
+_KNOWLEDGE_HEADING = "Looked up just now:"
+
+#: Said once when something this turn required could not be provided. Only
+#: emitted alongside material that *was* gathered -- see
+#: :func:`_build_system_prompt` for why.
+_UNAVAILABLE_NOTE = (
+    "Some of what this turn needed could not be retrieved ({names}). "
+    "Answer with what is here and do not imply you saw more."
+)
+
 
 class ModelResponseGenerator:
     """Turns an approved intent into streamed Brain events."""
@@ -59,7 +75,7 @@ class ModelResponseGenerator:
         """
         request = ModelRequest(
             messages=self._build_messages(intent),
-            system=SYSTEM_PROMPT,
+            system=_build_system_prompt(information),
             max_tokens=self._max_tokens,
         )
         async for event in self._gateway.stream_events(
@@ -77,6 +93,51 @@ class ModelResponseGenerator:
         if not messages or messages[-1].role != "user":
             messages.append(Message(role="user", content=intent.goal))
         return tuple(messages)
+
+
+def _build_system_prompt(information: GatheredInformation) -> str:
+    """Pulse's framing, plus whatever the Brain actually gathered.
+
+    Gathered material goes in the system prompt rather than the transcript so
+    the message list stays a faithful record of what was said. Inventing a
+    user or assistant turn to carry recalled memories would put words in
+    someone's mouth, and the next turn's history would replay them as if they
+    had been spoken.
+
+    When nothing was gathered the result is :data:`SYSTEM_PROMPT` itself,
+    unchanged. That is what keeps this inert until a real port is wired: with
+    the null ports the Brain runs with today, every turn takes this path and
+    produces exactly the request it produced before.
+
+    ``unavailable`` is reported only when something else *was* gathered. On
+    its own it says a capability has not been built yet, which is true of
+    every turn today and tells the model nothing it can act on; alongside real
+    material it says this answer is working from a partial picture, which it
+    can.
+    """
+    sections: list[str] = []
+
+    summary = (information.context_summary or "").strip()
+    if summary:
+        sections.append(f"{_CONTEXT_HEADING}\n{summary}")
+
+    for heading, items in (
+        (_MEMORY_HEADING, information.memories),
+        (_KNOWLEDGE_HEADING, information.knowledge),
+    ):
+        kept = [item.strip() for item in items if item and item.strip()]
+        if kept:
+            body = "\n".join(f"- {item}" for item in kept)
+            sections.append(f"{heading}\n{body}")
+
+    if not sections:
+        return SYSTEM_PROMPT
+
+    if information.unavailable:
+        names = ", ".join(sorted(str(name) for name in information.unavailable))
+        sections.append(_UNAVAILABLE_NOTE.format(names=names))
+
+    return "\n\n".join([SYSTEM_PROMPT, *sections])
 
 
 __all__ = ["SYSTEM_PROMPT", "ModelResponseGenerator"]

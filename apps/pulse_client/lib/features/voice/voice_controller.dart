@@ -1,0 +1,380 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/audio/audioplayers_speech_player.dart';
+import '../../core/audio/record_microphone.dart';
+import '../../core/audio/voice_audio.dart';
+import '../../core/audio/web_socket_voice_socket.dart';
+import '../../core/auth/auth_token_provider.dart';
+import '../../core/network/providers.dart';
+import 'voice_state.dart';
+
+/// Drives one voice session.
+///
+/// **It owns the turn-taking, not the conversation.** The server decides what
+/// was said, what it means, what to answer and what to store; this reacts to
+/// the events that decision produces. Nothing here parses intent, holds
+/// history, or talks to a provider — the client has one way to reach anything,
+/// and it is the Pulse API.
+///
+/// **Half-duplex, because the server is.** The backend refuses audio while it
+/// is answering, and that guard exists to keep the microphone indicator
+/// honest. So capture stops on `transcript_final` and resumes when the session
+/// returns to `LISTENING` — after local playback has finished, so Pulse does
+/// not record its own voice.
+///
+/// Every package this touches sits behind an interface from
+/// `core/audio/voice_audio.dart`, so the whole of this file is testable with
+/// no microphone, no speaker and no socket.
+class VoiceController extends StateNotifier<VoiceState> {
+  VoiceController({
+    required MicrophoneCapture microphone,
+    required SpeechPlayer player,
+    required VoiceSocket socket,
+    required AuthTokenProvider tokens,
+    required Uri url,
+    String? conversationId,
+  })  : _microphone = microphone,
+        _player = player,
+        _socket = socket,
+        _tokens = tokens,
+        _url = url,
+        super(VoiceState(conversationId: conversationId));
+
+  final MicrophoneCapture _microphone;
+  final SpeechPlayer _player;
+  final VoiceSocket _socket;
+  final AuthTokenProvider _tokens;
+  final Uri _url;
+
+  StreamSubscription<Object>? _frames;
+  StreamSubscription<Uint8List>? _audio;
+  final BytesBuilder _reply = BytesBuilder();
+  bool _disposed = false;
+
+  /// Open a session: permission, then socket, then microphone.
+  ///
+  /// The order is the point. Permission is settled before anything connects,
+  /// so a refusal never leaves a socket open to a session the user did not
+  /// agree to — and the microphone is never touched at all.
+  Future<void> start() async {
+    if (state.isActive || _disposed) {
+      return;
+    }
+
+    state = state.copyWith(
+      phase: VoicePhase.connecting,
+      clearError: true,
+      partialTranscript: '',
+      finalTranscript: '',
+      replyText: '',
+    );
+
+    bool granted = false;
+    try {
+      granted = await _microphone.ensurePermission();
+    } catch (_) {
+      granted = false;
+    }
+    if (!granted) {
+      state = state.copyWith(
+        phase: VoicePhase.permissionDenied,
+        errorMessage: 'Pulse needs the microphone to listen.',
+      );
+      return;
+    }
+
+    final String? token = await _tokens.accessToken();
+    if (token == null || token.isEmpty) {
+      state = state.copyWith(
+        phase: VoicePhase.error,
+        errorMessage: 'Sign in again to use voice.',
+      );
+      return;
+    }
+
+    try {
+      await _socket.connect(url: _url, accessToken: token);
+    } catch (_) {
+      // Never the raw error: it can carry the URL, and the URL carries the
+      // token when a transport falls back to a query parameter.
+      state = state.copyWith(
+        phase: VoicePhase.error,
+        errorMessage: 'I could not connect to Pulse.',
+      );
+      return;
+    }
+
+    _frames = _socket.frames.listen(
+      _onFrame,
+      onError: (Object _) => _fail('The voice connection dropped.'),
+      onDone: _onSocketClosed,
+    );
+
+    final String? conversationId = state.conversationId;
+    if (conversationId != null && conversationId.isNotEmpty) {
+      // Only when the app already has one. The server creates and owns the
+      // conversation otherwise; the client does not invent an id for it.
+      _socket.sendControl(<String, Object?>{
+        'type': 'config',
+        'conversation_id': conversationId,
+      });
+    }
+
+    state = state.copyWith(phase: VoicePhase.listening);
+    await _openMicrophone();
+  }
+
+  /// Stop speaking and end the turn.
+  ///
+  /// The server's `interrupt` closes the session, so this ends the local one
+  /// too rather than pretending a half-ended session is still usable.
+  Future<void> interrupt() async {
+    if (!state.isActive) {
+      return;
+    }
+    state = state.copyWith(phase: VoicePhase.interrupted);
+    await _stopCapture();
+    await _quietly(_player.stop);
+    _socket.sendControl(<String, Object?>{'type': 'interrupt'});
+    await stop();
+  }
+
+  /// Close the session cleanly.
+  Future<void> stop() async {
+    await _stopCapture();
+    await _quietly(_player.stop);
+    _socket.sendControl(<String, Object?>{'type': 'close'});
+    await _quietly(_socket.close);
+    await _frames?.cancel();
+    _frames = null;
+    _reply.clear();
+    if (!_disposed && state.phase != VoicePhase.error) {
+      state = state.copyWith(phase: VoicePhase.idle);
+    }
+  }
+
+  /// Dismiss an error without ending a usable session.
+  void clearError() {
+    if (state.phase == VoicePhase.error ||
+        state.phase == VoicePhase.permissionDenied) {
+      state = state.copyWith(phase: VoicePhase.idle, clearError: true);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Inbound frames
+  // ------------------------------------------------------------------
+  void _onFrame(Object frame) {
+    if (frame is Uint8List) {
+      _reply.add(frame);
+      return;
+    }
+    if (frame is! String) {
+      // Neither text nor bytes. Nothing to do with it, and nothing worth
+      // failing a session over.
+      return;
+    }
+
+    final Map<String, Object?>? event = _decode(frame);
+    if (event == null) {
+      return;
+    }
+
+    switch (event['type']) {
+      case 'session_state':
+        _onSessionState(event['state']);
+      case 'transcript_partial':
+        state = state.copyWith(partialTranscript: _text(event['text']));
+      case 'transcript_final':
+        // The authoritative user input for this turn, and the moment the
+        // microphone must close: everything after it belongs to Pulse.
+        state = state.copyWith(
+          finalTranscript: _text(event['text']),
+          partialTranscript: '',
+        );
+        unawaited(_stopCapture());
+      case 'text_delta':
+        state = state.copyWith(
+          replyText: state.replyText + _text(event['text']),
+        );
+      case 'voice_error':
+        _onVoiceError(event);
+      case 'error':
+        _fail(_text(event['message'], fallback: 'Something went wrong.'));
+      case 'session_closed':
+        unawaited(stop());
+      default:
+        // response_started, audio_started, response_completed,
+        // speech_started, language_detected: no state of their own to carry.
+        break;
+    }
+  }
+
+  void _onSessionState(Object? value) {
+    switch (value) {
+      case 'PROCESSING':
+        state = state.copyWith(phase: VoicePhase.processing, replyText: '');
+        unawaited(_stopCapture());
+      case 'SPEAKING':
+        state = state.copyWith(phase: VoicePhase.speaking);
+      case 'LISTENING':
+        unawaited(_speakThenListen());
+      case 'IDLE':
+        state = state.copyWith(phase: VoicePhase.idle);
+      default:
+        break;
+    }
+  }
+
+  void _onVoiceError(Map<String, Object?> event) {
+    if (event['retrying'] == true) {
+      // The session is recovering on its own. Saying so would be alarming and
+      // premature; the next state event is the real answer.
+      return;
+    }
+    _fail(_text(event['message'], fallback: 'I could not hear you.'));
+  }
+
+  /// Play whatever arrived, then reopen the microphone.
+  ///
+  /// The server is ready for the next utterance the moment it says
+  /// `LISTENING`. The client is not: it is still playing the answer, and a
+  /// microphone opened now would record Pulse talking.
+  Future<void> _speakThenListen() async {
+    final Uint8List audio = _reply.takeBytes();
+    if (audio.isNotEmpty) {
+      state = state.copyWith(phase: VoicePhase.speaking);
+      try {
+        await _player.play(audio);
+      } catch (_) {
+        // The answer is already on screen as text, so a mute reply is a
+        // degraded turn rather than a failed one.
+        state = state.copyWith(
+          errorMessage: 'I answered, but I could not play it aloud.',
+        );
+      }
+    }
+    if (_disposed || !state.isActive) {
+      return;
+    }
+    state = state.copyWith(phase: VoicePhase.listening);
+    await _openMicrophone();
+  }
+
+  void _onSocketClosed() {
+    if (_disposed || !state.isActive) {
+      return;
+    }
+    unawaited(_stopCapture());
+    state = state.copyWith(
+      phase: VoicePhase.error,
+      errorMessage: 'The voice connection closed.',
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // Microphone
+  // ------------------------------------------------------------------
+  Future<void> _openMicrophone() async {
+    if (_audio != null || _disposed) {
+      return;
+    }
+    try {
+      final Stream<Uint8List> frames = await _microphone.start();
+      _audio = frames.listen(
+        _onCapturedFrame,
+        onError: (Object _) => _fail('The microphone stopped working.'),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _fail('I could not open the microphone.');
+    }
+  }
+
+  void _onCapturedFrame(Uint8List frame) {
+    // Checked per frame rather than assumed: capture stops asynchronously, so
+    // a frame can still be in flight after the server has moved on, and
+    // sending it would be refused as audio arriving outside LISTENING.
+    if (!state.shouldCapture || frame.isEmpty) {
+      return;
+    }
+    _socket.sendAudio(frame);
+  }
+
+  Future<void> _stopCapture() async {
+    final StreamSubscription<Uint8List>? audio = _audio;
+    _audio = null;
+    await audio?.cancel();
+    await _quietly(_microphone.stop);
+  }
+
+  // ------------------------------------------------------------------
+  // Plumbing
+  // ------------------------------------------------------------------
+  void _fail(String message) {
+    if (_disposed) {
+      return;
+    }
+    unawaited(_stopCapture());
+    state = state.copyWith(phase: VoicePhase.error, errorMessage: message);
+  }
+
+  Map<String, Object?>? _decode(String frame) {
+    try {
+      final Object? decoded = jsonDecode(frame);
+      return decoded is Map<String, Object?> ? decoded : null;
+    } on FormatException {
+      // A frame we cannot read is a frame we ignore. A malformed event is not
+      // a reason to end a working session.
+      return null;
+    }
+  }
+
+  String _text(Object? value, {String fallback = ''}) =>
+      value is String ? value : fallback;
+
+  /// Run a teardown step that must not be able to fail the teardown.
+  ///
+  /// Cleanup runs on paths that are already going wrong -- a disconnect, a
+  /// disposal, an error -- and a package throwing there would leave the rest
+  /// of the resources open and raise an unhandled async error on the way out.
+  Future<void> _quietly(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (_) {
+      // Intentionally swallowed: see above.
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_frames?.cancel());
+    unawaited(_audio?.cancel());
+    unawaited(_microphone.dispose());
+    unawaited(_player.dispose());
+    unawaited(_socket.close());
+    super.dispose();
+  }
+}
+
+/// The live voice controller.
+///
+/// `autoDispose` so leaving the screen releases the microphone, the player and
+/// the socket. A voice session that outlives the screen that opened it is a
+/// microphone nobody can see.
+final AutoDisposeStateNotifierProvider<VoiceController, VoiceState>
+    voiceControllerProvider =
+    StateNotifierProvider.autoDispose<VoiceController, VoiceState>(
+  (Ref ref) => VoiceController(
+    microphone: RecordMicrophoneCapture(),
+    player: AudioPlayersSpeechPlayer(),
+    socket: WebSocketVoiceSocket(),
+    tokens: ref.watch(authTokenProvider),
+    url: voiceSocketUrl(ref.watch(appConfigProvider).apiBaseUrl),
+  ),
+);

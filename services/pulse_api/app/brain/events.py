@@ -68,6 +68,28 @@ def text_delta(trace_id: str, text: str) -> BrainEvent:
     return BrainEvent(EventType.TEXT_DELTA, trace_id, {"text": text})
 
 
+def audio_started(
+    trace_id: str, *, encoding: str, sample_rate_hz: int, channels: int = 1
+) -> BrainEvent:
+    """Announce spoken audio, and say how to decode it.
+
+    Emitted once, immediately before the audio itself. The bytes do not travel
+    in an event: on the voice socket they are binary frames, because base64 in
+    JSON would add a third to every packet of a latency-sensitive stream. This
+    event is what tells the client how to play what arrives next, and the
+    session's return to ``LISTENING`` is what tells it the audio has ended.
+    """
+    return BrainEvent(
+        EventType.AUDIO_STARTED,
+        trace_id,
+        {
+            "encoding": encoding,
+            "sample_rate_hz": sample_rate_hz,
+            "channels": channels,
+        },
+    )
+
+
 def tool_status(trace_id: str, *, tool_id: str, status: str) -> BrainEvent:
     return BrainEvent(
         EventType.TOOL_STATUS, trace_id, {"tool_id": tool_id, "status": status}
@@ -93,6 +115,7 @@ __all__ = [
     "BrainEvent",
     "ErrorCode",
     "EventType",
+    "audio_started",
     "error",
     "response_completed",
     "response_started",

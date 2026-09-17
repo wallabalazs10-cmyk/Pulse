@@ -57,6 +57,15 @@ def layer_priority(layer: ContextLayer) -> int:
     return _PRIORITY[layer]
 
 
+#: Every layer, and the default selection for :class:`ContextRequest`.
+#:
+#: The default is "all" so that adding selection changed nothing: a caller that
+#: does not care which layers run behaves exactly as it did before selection
+#: existed. Callers that *do* care -- because another part of the system is
+#: already the authority for a layer -- name the subset they want.
+ALL_LAYERS: Final[frozenset[ContextLayer]] = frozenset(ContextLayer)
+
+
 class ContextAuthority(StrEnum):
     """How much weight a piece of context carries."""
 
@@ -239,8 +248,31 @@ class ContextRequest:
     memory_limit: int = 0
     tags: tuple[str, ...] = field(default=())
 
+    layers: frozenset[ContextLayer] = ALL_LAYERS
+    """Which layers to resolve.
+
+    Layer selection exists because the Context Engine is not the only component
+    that can supply a layer's material. The conversation pipeline already sends
+    the canonical transcript to the model as structured messages, and the
+    Brain's memory port is the authority for recall. A caller that is already
+    supplying a layer excludes it here, rather than resolving it a second time
+    and hoping the duplicate is harmless -- duplicated history in the prompt
+    costs tokens on every turn and lets two copies of the same conversation
+    disagree once either side is truncated.
+
+    An unselected layer is reported as ``NOT_REQUESTED``, exactly like a layer
+    the request could not supply arguments for. It is not silently dropped: a
+    layer missing from the bundle would be indistinguishable from a layer that
+    found nothing.
+    """
+
+    def includes(self, layer: ContextLayer) -> bool:
+        """Whether ``layer`` was asked for."""
+        return layer in self.layers
+
 
 __all__ = [
+    "ALL_LAYERS",
     "ContextAuthority",
     "ContextBundle",
     "ContextItem",

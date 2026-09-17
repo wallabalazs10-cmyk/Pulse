@@ -36,7 +36,16 @@ from app.brain.intent import ExecutionContext
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.common.database import Database
 from app.conversation.completion import TurnCompletion
+from app.conversation.extraction import ModelIntentExtractor
 from app.conversation.generation import ModelResponseGenerator
+from app.context.resolver import (
+    CONVERSATION_CONTEXT_LAYERS,
+    SessionScopedContextResolver,
+)
+from app.embedding_gateway.gateway import EmbeddingGateway
+from app.knowledge.brain_port import BrainKnowledgePort
+from app.knowledge.gateway import KnowledgeGateway
+from app.memory.brain_port import BrainMemoryPort
 from app.telemetry.metrics import (
     TIME_TO_FIRST_TOKEN,
     TURN_DURATION,
@@ -84,17 +93,27 @@ class TurnResult:
 class ConversationService:
     """Runs turns. Owns ordering, streaming lifecycle and persistence rules."""
 
-    __slots__ = ("_database", "_gateway", "_history_window")
+    __slots__ = (
+        "_database",
+        "_embeddings",
+        "_gateway",
+        "_history_window",
+        "_knowledge",
+    )
 
     def __init__(
         self,
         database: Database,
         gateway: ModelGateway,
+        embeddings: EmbeddingGateway | None = None,
+        knowledge: KnowledgeGateway | None = None,
         *,
         history_window: int = HISTORY_WINDOW,
     ) -> None:
         self._database = database
         self._gateway = gateway
+        self._embeddings = embeddings
+        self._knowledge = knowledge
         self._history_window = history_window
 
     # ------------------------------------------------------------------
@@ -293,12 +312,65 @@ class ConversationService:
         The permission center needs a session, and a long stream must not hold
         one. So permission checks run against a short-lived session opened per
         check rather than one held for the stream's lifetime.
+
+        The extractor shares the gateway with the response generator, so both
+        are refused by the same circuit breaker when the provider is down. Its
+        failures are not the turn's failures: it falls back to the Brain's own
+        default intent, which is what an unconfigured provider produces today.
+
+        The memory port is supplied only when an embedding gateway is, because
+        recall without embeddings is not recall. Absent one, the Brain keeps
+        its null port and the turn behaves exactly as it did before -- an
+        honest absence rather than a port that always returns nothing. The
+        context resolver is supplied on the same condition, for the same
+        reason: the Context Engine it wraps needs the gateway to construct.
+
+        The orchestrator calls the memory port only when the intent routes to
+        ``MEMORY_READ``, and only after the permission gate has passed, so
+        wiring it here does not make every turn read memory.
+
+        ``CONVERSATION_CONTEXT_LAYERS`` is passed explicitly rather than left
+        to the resolver's default, because the reason for it lives here: this
+        method is where the canonical transcript is handed to the response
+        generator, and the layers excluded there are exactly the ones already
+        supplied on the two lines below.
+
+        The knowledge port depends on neither the database nor embeddings, so
+        it is supplied on its own condition. The gateway is process-wide and
+        shared, so its circuit breaker sees every search; the port around it is
+        per-turn, because it holds that turn's last error.
+
+        The knowledge port is the single production path for live external
+        lookups. The Context Engine's ``EXTERNAL`` layer is the other candidate
+        and has no source, so today there is nothing to duplicate -- and if a
+        source is ever added there, it must serve connected-service context
+        rather than repeat the search this port already performs.
         """
+        extractor = ModelIntentExtractor(self._gateway)
+        responder = ModelResponseGenerator(self._gateway, history=history)
+        ports = BrainPorts(intent_extractor=extractor, response=responder)
+
+        # Each port is supplied only when its dependency is, so an absent
+        # dependency leaves the Brain's null port in place and the turn behaves
+        # exactly as it did before -- an honest absence rather than a port that
+        # always returns nothing.
+        if self._embeddings is not None:
+            ports.context = SessionScopedContextResolver(  # type: ignore[assignment]
+                self._database,
+                user_id,
+                self._embeddings,
+                layers=CONVERSATION_CONTEXT_LAYERS,
+            )
+            ports.memory = BrainMemoryPort(  # type: ignore[assignment]
+                self._database, user_id, self._embeddings
+            )
+
+        if self._knowledge is not None:
+            ports.knowledge = BrainKnowledgePort(self._knowledge)  # type: ignore[assignment]
+
         return BrainOrchestrator(
             _SessionScopedPermissions(self._database, user_id),  # type: ignore[arg-type]
-            BrainPorts(
-                response=ModelResponseGenerator(self._gateway, history=history),
-            ),
+            ports,
         )
 
 

@@ -13,7 +13,21 @@ Wire protocol:
 
     client → server   binary frames  = audio
                       text frames    = {"type": "interrupt" | "close" | "config"}
-    server → client   text frames    = voice events, JSON
+    server → client   text frames    = voice events and Brain events, JSON
+                      binary frames  = synthesised reply audio
+
+The answering half of a turn speaks the **Brain's** event vocabulary, not a
+voice-only one: ``response_started``, ``text_delta``, ``response_completed``,
+``error`` are the same events the SSE transport sends for a typed turn, encoded
+here as JSON text frames instead. ``audio_started`` describes the audio that
+follows it, and the bytes themselves arrive as binary frames rather than base64
+in JSON.
+
+**A turn is half-duplex.** While Pulse is answering, the session is not
+``LISTENING`` and audio sent anyway is refused -- the client stops capturing
+when it sees ``transcript_final`` and resumes when the state returns to
+``LISTENING``. Barging in is done with ``{"type": "interrupt"}``, which is
+exactly why control messages share this socket.
 
 Authentication happens before the socket is accepted. An unauthenticated or
 unpermitted caller is closed with a policy code rather than being upgraded and
@@ -28,9 +42,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
-from app.api.dependencies import get_database, get_token_verifier
+from app.api.dependencies import (
+    get_conversation_service,
+    get_database,
+    get_token_verifier,
+)
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.tokens import extract_bearer_token
+from app.brain.events import BrainEvent
+from app.conversation.errors import ConversationNotFoundError
 from app.permissions.capabilities import Capability
 from app.permissions.service import PermissionCenter
 from app.voice.contracts import (
@@ -41,6 +61,8 @@ from app.voice.contracts import (
 )
 from app.voice.session import VoiceSession, VoiceSessionConfig
 from app.voice.stt import STTProvider
+from app.voice.tts import NullTTSProvider, TTSProvider
+from app.voice.turn import VoiceTurn
 
 router = APIRouter(tags=["voice"])
 
@@ -120,15 +142,25 @@ async def voice_session(websocket: WebSocket) -> None:
         return
 
     await websocket.accept()
-    voice = VoiceSession(provider, user_id, VoiceSessionConfig())
+
+    conversations = get_conversation_service(websocket)  # type: ignore[arg-type]
+    tts: TTSProvider = (
+        getattr(websocket.app.state, "tts_provider", None) or NullTTSProvider()
+    )
+    turn = VoiceTurn(conversations, tts, user_id)
+    voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
 
     try:
-        async for event in voice.listen(_audio_frames(websocket, voice)):
-            await websocket.send_text(encode_event(event))
+        async for item in voice.listen(_audio_frames(websocket, voice, turn)):
+            await _send(websocket, item)
     except WebSocketDisconnect:
         # The user closed the connection. Not an error.
         voice.interrupt()
     finally:
+        # ``close`` sets the cancellation flag, which unwinds the answering
+        # generator and, through its ``finally``, the provider sockets it
+        # holds. Nothing here owns a database session: the conversation
+        # pipeline opens and returns its own, per step.
         closing = voice.close()
         try:
             await websocket.send_text(encode_event(closing))
@@ -138,8 +170,33 @@ async def voice_session(websocket: WebSocket) -> None:
             pass
 
 
+async def _send(websocket: WebSocket, item: object) -> None:
+    """Write one item in the frame type its kind calls for."""
+    if isinstance(item, AudioChunk):
+        await websocket.send_bytes(item.data)
+    elif isinstance(item, BrainEvent):
+        await websocket.send_text(encode_brain_event_frame(item))
+    else:
+        await websocket.send_text(encode_event(item))  # type: ignore[arg-type]
+
+
+def encode_brain_event_frame(event: BrainEvent) -> str:
+    """Render a Brain event as a JSON text frame.
+
+    The same payload the SSE transport sends, with the event name inside the
+    object rather than in an ``event:`` line -- a WebSocket frame has no
+    envelope to put it in, and a client switching on ``type`` then reads voice
+    and Brain events the same way.
+    """
+    return json.dumps(
+        {"type": event.type.value, "trace_id": event.trace_id, **event.payload},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
 async def _audio_frames(
-    websocket: WebSocket, voice: VoiceSession
+    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn
 ) -> AsyncIterator[AudioChunk]:
     """Yield inbound audio, handling control frames in line.
 
@@ -187,6 +244,9 @@ async def _audio_frames(
             continue
 
         action = control.get("type")
+        if action == "config":
+            await _configure(websocket, voice, turn, control)
+            continue
         if action == "interrupt":
             voice.interrupt()
             return
@@ -194,4 +254,37 @@ async def _audio_frames(
             return
 
 
-__all__ = ["encode_event", "router", "voice_session"]
+async def _configure(
+    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn, control: dict
+) -> None:
+    """Apply a client ``config`` frame.
+
+    The only field that matters today is the conversation to speak into. It is
+    checked against the database under the caller's own row level security, so
+    an id belonging to someone else is not found rather than adopted -- a
+    client-supplied identifier is a request, never an authorisation.
+    """
+    requested = control.get("conversation_id")
+    if requested is None:
+        return
+
+    try:
+        await turn.use_conversation(UUID(str(requested)))
+    except (ValueError, ConversationNotFoundError):
+        await websocket.send_text(
+            encode_event(
+                VoiceEvent(
+                    VoiceEventType.VOICE_ERROR,
+                    str(voice.session_id),
+                    {"reason": "NOT_FOUND", "retrying": False},
+                )
+            )
+        )
+
+
+__all__ = [
+    "encode_brain_event_frame",
+    "encode_event",
+    "router",
+    "voice_session",
+]

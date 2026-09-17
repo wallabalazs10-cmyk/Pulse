@@ -284,3 +284,117 @@ def test_blank_turns_are_not_replayed() -> None:
     messages = generator._build_messages(Intent(goal="next"))  # noqa: SLF001
 
     assert all(message.content.strip() for message in messages)
+
+
+# ---------------------------------------------------------------------------
+# Prompt assembly from gathered information (M1)
+# ---------------------------------------------------------------------------
+class CapturingGateway:
+    """Records the ModelRequest it was handed and yields nothing."""
+
+    def __init__(self) -> None:
+        self.request: object | None = None
+
+    async def stream_events(
+        self, request: object, trace_id: object, response_mode: str | None = None
+    ) -> AsyncIterator[BrainEvent]:
+        self.request = request
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+
+async def _request_for(information: GatheredInformation, **kwargs: object) -> object:
+    """Drive the generator once and return the request it built."""
+    from app.conversation.generation import ModelResponseGenerator
+
+    gateway = CapturingGateway()
+    generator = ModelResponseGenerator(gateway, **kwargs)  # type: ignore[arg-type]
+    async for _ in generator.generate(Intent(goal="hello"), context(), information):
+        pass
+    return gateway.request
+
+
+async def test_an_empty_gathering_leaves_the_request_unchanged() -> None:
+    """The wiring in production today gathers nothing. Until a port is wired,
+    the request must be exactly the one Pulse sent before M1."""
+    from app.conversation.generation import SYSTEM_PROMPT
+
+    request = await _request_for(GatheredInformation())
+
+    assert request.system == SYSTEM_PROMPT  # type: ignore[attr-defined]
+    assert [(m.role, m.content) for m in request.messages] == [  # type: ignore[attr-defined]
+        ("user", "hello")
+    ]
+
+
+async def test_gathered_context_reaches_the_system_prompt() -> None:
+    from app.conversation.generation import SYSTEM_PROMPT
+
+    request = await _request_for(
+        GatheredInformation(context_summary="they were planning a trip")
+    )
+
+    assert request.system.startswith(SYSTEM_PROMPT)  # type: ignore[attr-defined]
+    assert "they were planning a trip" in request.system  # type: ignore[attr-defined]
+
+
+async def test_gathered_memories_and_knowledge_reach_the_system_prompt() -> None:
+    request = await _request_for(
+        GatheredInformation(
+            memories=("prefers espresso", "allergic to nothing"),
+            knowledge=("the shop shuts at six",),
+        )
+    )
+
+    system = request.system  # type: ignore[attr-defined]
+    assert "prefers espresso" in system
+    assert "allergic to nothing" in system
+    assert "the shop shuts at six" in system
+
+
+async def test_blank_gathered_items_are_not_rendered() -> None:
+    """An empty string from a port must not become an empty bullet."""
+    from app.conversation.generation import SYSTEM_PROMPT
+
+    request = await _request_for(
+        GatheredInformation(context_summary="   ", memories=("", "  "))
+    )
+
+    assert request.system == SYSTEM_PROMPT  # type: ignore[attr-defined]
+
+
+async def test_unavailability_is_reported_alongside_gathered_material() -> None:
+    request = await _request_for(
+        GatheredInformation(memories=("one thing",), unavailable=("knowledge",))
+    )
+
+    assert "knowledge" in request.system  # type: ignore[attr-defined]
+    assert "could not be retrieved" in request.system  # type: ignore[attr-defined]
+
+
+async def test_unavailability_alone_does_not_change_the_prompt() -> None:
+    """Every turn today reports `context` unavailable because the port is not
+    built. Saying so on every turn is noise, not honesty."""
+    from app.conversation.generation import SYSTEM_PROMPT
+
+    request = await _request_for(GatheredInformation(unavailable=("context",)))
+
+    assert request.system == SYSTEM_PROMPT  # type: ignore[attr-defined]
+
+
+async def test_gathering_never_enters_the_transcript() -> None:
+    """Recalled material is not something anyone said. Putting it in the
+    message list would replay it as a spoken turn on the next request."""
+    request = await _request_for(
+        GatheredInformation(context_summary="a summary", memories=("a memory",)),
+        history=[turn(USER_ROLE, "first"), turn(ASSISTANT_ROLE, "second")],
+    )
+
+    assert [(m.role, m.content) for m in request.messages] == [  # type: ignore[attr-defined]
+        ("user", "first"),
+        ("assistant", "second"),
+        ("user", "hello"),
+    ]
+    rendered = " ".join(m.content for m in request.messages)  # type: ignore[attr-defined]
+    assert "a summary" not in rendered
+    assert "a memory" not in rendered

@@ -449,3 +449,69 @@ def test_permission_decision_reasons_are_distinguishable() -> None:
         evaluate(Capability.MICROPHONE, PermissionState.PAUSED).reason
         is DecisionReason.PAUSED
     )
+
+
+# ---------------------------------------------------------------------------
+# Resolved context reaches the gathered result (M1)
+# ---------------------------------------------------------------------------
+class RecordingContext:
+    """Context resolver returning a fixed summary, standing in for TASK 15."""
+
+    def __init__(self, summary: str | None = "the thread so far") -> None:
+        self.summary = summary
+        self.calls = 0
+
+    async def resolve(self, context: ExecutionContext) -> str | None:
+        self.calls += 1
+        return self.summary
+
+
+async def test_the_resolved_context_reaches_gathered_information() -> None:
+    """Resolving context and then discarding it is indistinguishable from
+    never resolving it. The summary must survive as far as the response."""
+    resolver = RecordingContext()
+    brain = BrainOrchestrator(
+        FakePermissions(),  # type: ignore[arg-type]
+        BrainPorts(context=resolver),  # type: ignore[arg-type]
+    )
+
+    result = await brain.handle("hello", context())
+
+    assert resolver.calls == 1
+    assert result.information is not None
+    assert result.information.context_summary == "the thread so far"
+
+
+async def test_an_unresolved_context_stays_absent() -> None:
+    """A resolver with nothing to say must not invent an empty summary."""
+    brain = BrainOrchestrator(
+        FakePermissions(),  # type: ignore[arg-type]
+        BrainPorts(context=RecordingContext(summary=None)),  # type: ignore[arg-type]
+    )
+
+    result = await brain.handle("hello", context())
+
+    assert result.information is not None
+    assert result.information.context_summary is None
+
+
+async def test_the_null_context_port_still_yields_no_summary() -> None:
+    """The wiring the Brain actually runs with today is unchanged."""
+    brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
+
+    result = await brain.handle("hello", context())
+
+    assert result.information is not None
+    assert result.information.context_summary is None
+
+
+async def test_the_resolved_context_is_not_recorded_on_the_trace() -> None:
+    """The summary is user content; the trace must stay free of it."""
+    brain = BrainOrchestrator(
+        FakePermissions(),  # type: ignore[arg-type]
+        BrainPorts(context=RecordingContext(summary="a private detail")),  # type: ignore[arg-type]
+    )
+
+    result = await brain.handle("hello", context())
+
+    assert "a private detail" not in str(result.trace.as_dict())

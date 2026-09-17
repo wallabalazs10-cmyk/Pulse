@@ -136,7 +136,7 @@ class BrainOrchestrator:
         try:
             intent = await self._understand(text, context, machine, trace)
 
-            await self._resolve_context(context, machine, trace)
+            context_summary = await self._resolve_context(context, machine, trace)
 
             missing = await self._check_permissions(intent, machine, trace)
             if missing:
@@ -157,7 +157,9 @@ class BrainOrchestrator:
 
             self._select_capabilities(intent, machine, trace)
 
-            information = await self._gather(intent, context, machine, trace)
+            information = await self._gather(
+                intent, context, machine, trace, context_summary
+            )
 
             self._evaluate_confidence(intent, machine, trace)
 
@@ -245,7 +247,7 @@ class BrainOrchestrator:
 
         try:
             intent = await self._understand(text, context, machine, trace)
-            await self._resolve_context(context, machine, trace)
+            context_summary = await self._resolve_context(context, machine, trace)
 
             missing = await self._check_permissions(intent, machine, trace)
             if missing:
@@ -260,7 +262,9 @@ class BrainOrchestrator:
                 return
 
             self._select_capabilities(intent, machine, trace)
-            information = await self._gather(intent, context, machine, trace)
+            information = await self._gather(
+                intent, context, machine, trace, context_summary
+            )
             self._evaluate_confidence(intent, machine, trace)
 
             if intent.is_write():
@@ -363,10 +367,22 @@ class BrainOrchestrator:
 
     async def _resolve_context(
         self, context: ExecutionContext, machine: StateMachine, trace: DecisionTrace
-    ) -> None:
+    ) -> str | None:
+        """Resolve the active conversation context and return it.
+
+        The resolved summary is returned rather than discarded: it is carried
+        into :meth:`_gather` and reaches the response generator through
+        ``GatheredInformation.context_summary``. Context that is resolved and
+        then dropped is indistinguishable from context that was never
+        resolved at all.
+
+        The summary is deliberately not recorded on the trace. It is user
+        content, and the trace must stay free of it.
+        """
         machine.transition(BrainState.CONTEXT_RESOLUTION)
-        await self._ports.context.resolve(context)
+        summary = await self._ports.context.resolve(context)
         trace.record(machine.state, "CONTEXT_RESOLVED")
+        return summary
 
     async def _check_permissions(
         self, intent: Intent, machine: StateMachine, trace: DecisionTrace
@@ -420,12 +436,17 @@ class BrainOrchestrator:
         context: ExecutionContext,
         machine: StateMachine,
         trace: DecisionTrace,
+        context_summary: str | None = None,
     ) -> GatheredInformation:
         """Run the required reads.
 
         Independent read-only operations run in parallel (Brain v0.2 §20).
         Writes are not gathered here at all -- they are executed, sequentially,
         after confirmation.
+
+        ``context_summary`` is whatever :meth:`_resolve_context` produced. It
+        is carried here rather than fetched again so the context resolution
+        step and the gathered result cannot disagree.
         """
         machine.transition(BrainState.INFORMATION_GATHERING)
 
@@ -466,6 +487,7 @@ class BrainOrchestrator:
             unavailable=",".join(unavailable),
         )
         return GatheredInformation(
+            context_summary=context_summary,
             memories=results.get("memory", ()),
             knowledge=results.get("knowledge", ()),
             sources=tuple(sorted(tasks)),

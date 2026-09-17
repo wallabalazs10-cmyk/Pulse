@@ -83,11 +83,11 @@ class _PermissionCenterScreenState
             ),
           Expanded(
             child: switch (state.phase) {
-              PermissionPhase.loading => const Center(
+              PermissionPhase.loading => Center(
                   child: Semantics(
                     label: 'Loading your permissions',
                     liveRegion: true,
-                    child: CircularProgressIndicator(),
+                    child: const CircularProgressIndicator(),
                   ),
                 ),
               PermissionPhase.failed => const _Message(

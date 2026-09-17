@@ -26,9 +26,10 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
 
+from app.brain.events import BrainEvent
 from app.voice import languages
 from app.voice.contracts import (
     SESSION_IDLE_TIMEOUT_SECONDS,
@@ -42,6 +43,16 @@ from app.voice.contracts import (
 )
 from app.voice.errors import InvalidVoiceStateError, VoiceUnavailableError
 from app.voice.stt import STTProvider
+
+if TYPE_CHECKING:  # pragma: no cover - import only for typing
+    from app.voice.turn import VoiceTurn
+
+#: What a voice stream carries. Voice events describe the user speaking; Brain
+#: events describe Pulse answering, in the same shapes the text transport
+#: sends; audio chunks are the spoken reply, which a transport writes as binary
+#: rather than as JSON. ``app.brain.events`` stays the one definition of the
+#: answering half -- this module adds no second event set.
+VoiceStreamItem = VoiceEvent | BrainEvent | AudioChunk
 
 #: Legal transitions. Anything absent is rejected.
 _TRANSITIONS: Final[dict[VoiceState, frozenset[VoiceState]]] = {
@@ -90,6 +101,7 @@ class VoiceSession:
         "_last_final_text",
         "_provider",
         "_state",
+        "_turn",
         "detected_language",
         "reconnects",
         "session_id",
@@ -103,12 +115,14 @@ class VoiceSession:
         config: VoiceSessionConfig | None = None,
         *,
         session_id: UUID | None = None,
+        turn: VoiceTurn | None = None,
     ) -> None:
         self._provider = provider
         self._config = config or VoiceSessionConfig()
         self._state = VoiceState.IDLE
         self._cancelled = asyncio.Event()
         self._last_final_text: str | None = None
+        self._turn = turn
         self.user_id = user_id
         self.session_id = session_id or uuid4()
         self.detected_language: str | None = None
@@ -173,7 +187,7 @@ class VoiceSession:
     # ------------------------------------------------------------------
     async def listen(
         self, audio: AsyncIterator[AudioChunk]
-    ) -> AsyncIterator[VoiceEvent]:
+    ) -> AsyncIterator[VoiceStreamItem]:
         """Transcribe an audio stream, yielding voice events.
 
         Reconnects on a retryable provider failure, passing the last final
@@ -189,8 +203,13 @@ class VoiceSession:
         attempt = 0
         while True:
             try:
-                async for event in self._run_once(audio):
-                    yield event
+                # ``aclosing`` at every level: an ``async for`` does not close
+                # the iterator it abandons, so a client that disconnects
+                # mid-answer would leave the nested generators -- and the
+                # provider sockets inside them -- to the garbage collector.
+                async with contextlib.aclosing(self._run_once(audio)) as attempt_stream:
+                    async for event in attempt_stream:
+                        yield event
                 return
             except VoiceUnavailableError as exc:
                 if (
@@ -211,7 +230,7 @@ class VoiceSession:
 
     async def _run_once(
         self, audio: AsyncIterator[AudioChunk]
-    ) -> AsyncIterator[VoiceEvent]:
+    ) -> AsyncIterator[VoiceStreamItem]:
         """One transcription attempt."""
         speech_started = False
 
@@ -242,8 +261,89 @@ class VoiceSession:
             if transcript.is_final:
                 self._last_final_text = transcript.text
 
+            if transcript.is_actionable:
+                # The one place speech becomes a question. ``is_actionable``
+                # is final-and-not-blank, so a partial or an empty utterance
+                # never reaches the Brain.
+                if speech_started:
+                    yield self._event(
+                        VoiceEventType.SPEECH_STOPPED, interrupted=False
+                    )
+                    speech_started = False
+                async with contextlib.aclosing(self._answer(transcript)) as answer:
+                    async for item in answer:
+                        yield item
+
         if speech_started:
             yield self._event(VoiceEventType.SPEECH_STOPPED, interrupted=False)
+
+    async def _answer(
+        self, transcript: Transcript
+    ) -> AsyncIterator[VoiceStreamItem]:
+        """Answer a finished utterance, moving through the declared states.
+
+        The states are the ones Blueprint §13.2 already defines and this class
+        already validates: ``PROCESSING`` while the Brain works, ``SPEAKING``
+        while audio is sent, and back to ``LISTENING``, which is what tells the
+        client the next turn may begin.
+
+        While Pulse is answering, the session is not ``LISTENING``, and
+        ``_guarded`` refuses audio that arrives anyway. That is the protocol,
+        not an accident: a client stops capturing when it sees the final
+        transcript and resumes on the return to ``LISTENING``. Interrupting
+        mid-answer is what the ``interrupt`` control message is for.
+        """
+        if self._turn is None:
+            # Transcription only: this session was built without an answering
+            # half. The transcript events still went out, so a caller using the
+            # session purely to transcribe gets exactly what it asked for.
+            return
+
+        self.transition(VoiceState.PROCESSING)
+        yield self.state_event()
+
+        language, _ = self.output_language()
+
+        try:
+            async with contextlib.aclosing(
+                self._turn.respond(transcript.text, language=language)
+            ) as answer:
+                async for item in answer:
+                    if self.interrupted:
+                        # Voice Spec §3. Stop where we are; the rest of an
+                        # answer the user has moved on from is not worth
+                        # delivering.
+                        break
+                    if (
+                        isinstance(item, AudioChunk)
+                        and self._state is not VoiceState.SPEAKING
+                    ):
+                        self.transition(VoiceState.SPEAKING)
+                        yield self.state_event()
+                    yield item
+        except BaseException:
+            # Includes ``GeneratorExit``: the consumer disconnected mid-answer.
+            # The state is restored without emitting, because yielding while a
+            # generator is closing raises "async generator ignored
+            # GeneratorExit" -- which would abort the unwinding before it
+            # reached the provider sockets further down.
+            self._settle()
+            raise
+
+        self._settle()
+        yield self.state_event()
+
+    def _settle(self) -> None:
+        """Return to a state another utterance can arrive in.
+
+        Whatever happened -- finished, interrupted, failed -- a session left in
+        ``PROCESSING`` or ``SPEAKING`` would refuse the next thing the user
+        says while showing them an indicator that says otherwise.
+        """
+        if self._state in (VoiceState.PROCESSING, VoiceState.SPEAKING):
+            self.transition(VoiceState.LISTENING)
+        elif self._state is VoiceState.INTERRUPTED:
+            self.resume()
 
     async def _guarded(
         self, audio: AsyncIterator[AudioChunk]
@@ -374,4 +474,5 @@ __all__ = [
     "MAX_RECONNECT_ATTEMPTS",
     "VoiceSession",
     "VoiceSessionConfig",
+    "VoiceStreamItem",
 ]

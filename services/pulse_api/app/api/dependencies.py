@@ -84,11 +84,25 @@ def get_conversation_service(request: Request) -> ConversationService:
     """Return the conversation service.
 
     Built per request rather than held on app state: it is a thin coordinator
-    over the database and the gateway, both of which are process-wide, so there
+    over the database and the gateways, all of which are process-wide, so there
     is no shared state worth caching and no risk of one request's history
     window leaking into another.
+
+    The embedding gateway is passed so the Brain can recall memories on a
+    ``MEMORY_RETRIEVAL`` turn. It is the same process-wide instance the memory
+    routes use, so recall and indexing share one circuit breaker.
+
+    The knowledge gateway is passed for the same reason and on the same terms:
+    the Brain looks information up on an ``INFORMATION`` turn, and sharing the
+    process-wide instance keeps one circuit breaker across every search instead
+    of a fresh, always-healthy one per request.
     """
-    return ConversationService(get_database(request), get_model_gateway(request))
+    return ConversationService(
+        get_database(request),
+        get_model_gateway(request),
+        get_embedding_gateway(request),
+        get_knowledge_gateway(request),
+    )
 
 
 def get_embedding_gateway(request: Request) -> EmbeddingGateway:

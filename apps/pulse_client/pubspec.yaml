@@ -25,6 +25,27 @@ dependencies:
   # would bypass every server-side authorization check.
   supabase_flutter: ^2.5.0
 
+  # --- Voice (M5.5) -------------------------------------------------------
+  # Three narrow packages, one capability each, all behind interfaces in
+  # lib/core/audio/ so the voice controller itself depends on none of them.
+
+  # Microphone capture. Chosen because `startStream` emits raw PCM frames in
+  # the exact shape the server's recogniser accepts (16-bit LE, 16 kHz, mono)
+  # and it owns the runtime permission prompt, so no second permission package
+  # is needed to ask the same question.
+  record: ^6.0.0
+
+  # Playback of the synthesised reply. The bytes are wrapped in a WAV header
+  # and played from memory via BytesSource -- no temporary file, no
+  # transcoding. Chosen over a raw-PCM player for maintenance: this is the
+  # widely used, actively maintained option, and the container is 44 bytes.
+  audioplayers: ^6.1.0
+
+  # The voice transport. `http` cannot open a WebSocket, and this is the
+  # canonical Dart package for one; its IO channel lets the access token travel
+  # in the Authorization header rather than the query string.
+  web_socket_channel: ^3.0.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

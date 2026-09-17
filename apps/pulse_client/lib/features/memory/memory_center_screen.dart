@@ -144,11 +144,11 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (state.phase) {
       case MemoryPhase.loading:
-        return const Center(
+        return Center(
           child: Semantics(
             label: 'Loading your memories',
             liveRegion: true,
-            child: CircularProgressIndicator(),
+            child: const CircularProgressIndicator(),
           ),
         );
 
