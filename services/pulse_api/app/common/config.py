@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     model_provider_primary: str = "claude"
     anthropic_api_key: SecretStr | None = None
     anthropic_model: str = ""
+    #: Optional. Required only when ANTHROPIC_API_KEY is not scoped to a
+    #: workspace; sent as the ``anthropic-workspace-id`` request header. Not a
+    #: secret, but kept out of tracked files like every other deployment value.
+    anthropic_workspace_id: str = ""
     model_timeout_seconds: float = 30.0
     model_max_tokens: int = 1024
     model_circuit_failure_threshold: int = 5

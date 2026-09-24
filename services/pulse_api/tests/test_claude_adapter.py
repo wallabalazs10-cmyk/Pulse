@@ -30,11 +30,14 @@ from app.model_gateway.providers.claude import API_VERSION, ClaudeAdapter
 API_KEY = "sk-ant-test-key-must-never-appear-in-output"
 
 
-def settings_for(*, key: str = API_KEY, model: str = "claude-test") -> Settings:
+def settings_for(
+    *, key: str = API_KEY, model: str = "claude-test", workspace_id: str = ""
+) -> Settings:
     return Settings(
         _env_file=None,
         anthropic_api_key=SecretStr(key) if key else None,
         anthropic_model=model,
+        anthropic_workspace_id=workspace_id,
     )
 
 
@@ -123,6 +126,32 @@ async def test_the_credential_travels_in_the_header_only() -> None:
 
     assert captured["auth"] == API_KEY
     assert API_KEY not in captured["body"]
+
+
+async def test_workspace_id_is_sent_as_a_header_when_configured() -> None:
+    """A key that is not workspace-scoped needs anthropic-workspace-id."""
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["workspace"] = req.headers.get("anthropic-workspace-id")
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler, workspace_id="wrkspc_test_123").generate(request())
+
+    assert captured["workspace"] == "wrkspc_test_123"
+
+
+async def test_workspace_id_header_is_absent_when_not_configured() -> None:
+    """A workspace-scoped key must not be handed an empty header."""
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["has_header"] = "anthropic-workspace-id" in req.headers
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler).generate(request())
+
+    assert captured["has_header"] is False
 
 
 async def test_streaming_is_only_requested_when_streaming() -> None:

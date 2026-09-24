@@ -16,6 +16,7 @@ logged, never placed in an error message, and never reaches a prompt.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any, Final
 
@@ -40,6 +41,8 @@ API_BASE: Final = "https://api.anthropic.com"
 MESSAGES_PATH: Final = "/v1/messages"
 API_VERSION: Final = "2023-06-01"
 
+logger = logging.getLogger("pulse-api")
+
 #: Provider stop reasons -> Pulse finish reasons.
 _FINISH_REASONS: Final[dict[str, FinishReason]] = {
     "end_turn": FinishReason.COMPLETE,
@@ -63,17 +66,37 @@ _STATUS_REASONS: Final[dict[int, tuple[UnavailableReason, bool]]] = {
 }
 
 
+def _provider_error_summary(response: httpx.Response) -> str:
+    """The provider error's type and message, if the body carries them.
+
+    Anthropic returns ``{"type": "error", "error": {"type": .., "message": ..}}``
+    on a 4xx. Only those two fields are read -- never the whole body -- so an
+    unknown model or a malformed request is named in the log without echoing
+    input. The API key is not here: it travels in a request header, not the
+    response body.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return "(non-JSON body)"
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        return f"{error.get('type') or '?'}: {error.get('message') or '?'}"[:300]
+    return "(no error object)"
+
+
 class ClaudeAdapter:
     """Claude, behind the Pulse adapter interface."""
 
     provider_id = "claude"
 
-    __slots__ = ("_api_key", "_client", "_model_id", "_timeout")
+    __slots__ = ("_api_key", "_client", "_model_id", "_timeout", "_workspace_id")
 
     def __init__(self, settings: Settings, *, client: httpx.AsyncClient | None = None) -> None:
         key = settings.anthropic_api_key
         self._api_key = key.get_secret_value() if key is not None else ""
         self._model_id = settings.anthropic_model.strip()
+        self._workspace_id = settings.anthropic_workspace_id.strip()
         self._timeout = float(settings.model_timeout_seconds)
         self._client = client
 
@@ -132,7 +155,7 @@ class ClaudeAdapter:
             ) as response:
                 if response.status_code >= 400:
                     await response.aread()
-                    raise self._status_error(response.status_code)
+                    raise self._status_error(response)
 
                 async for chunk in self._parse_stream(response):
                     yield chunk
@@ -218,11 +241,17 @@ class ClaudeAdapter:
     # Translation
     # ------------------------------------------------------------------
     def _headers(self) -> dict[str, str]:
-        return {
+        headers = {
             "x-api-key": self._api_key,
             "anthropic-version": API_VERSION,
             "content-type": "application/json",
         }
+        # Required when the key is not scoped to a single workspace; harmless to
+        # send when it is. Omitted entirely when unset so a workspace-scoped key
+        # is not handed an empty header. Never carries the credential.
+        if self._workspace_id:
+            headers["anthropic-workspace-id"] = self._workspace_id
+        return headers
 
     def _build_payload(self, request: ModelRequest, *, stream: bool) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -267,7 +296,7 @@ class ClaudeAdapter:
                 await client.aclose()
 
         if response.status_code >= 400:
-            raise self._status_error(response.status_code)
+            raise self._status_error(response)
 
         try:
             document = response.json()
@@ -286,14 +315,26 @@ class ClaudeAdapter:
             )
         return document
 
-    def _status_error(self, status_code: int) -> ModelUnavailableError:
-        """Map a status code without echoing the provider's body.
+    def _status_error(self, response: httpx.Response) -> ModelUnavailableError:
+        """Map a status code, and log the provider's own reason server-side.
 
-        The body can contain request ids and echoed input; it belongs in
-        neither the exception message nor a user-facing string.
+        The user-facing exception stays generic. The provider's error *type*
+        and *message* go to the log only -- for a 4xx they name the offending
+        field (an unknown model, a malformed message list, an oversized
+        ``max_tokens``), which is what makes a provider rejection diagnosable.
+        Only those two fields are read, so request ids and echoed input stay
+        out of both the log and the exception, and the API key is never in the
+        response body to begin with.
         """
+        status_code = response.status_code
         reason, retryable = _STATUS_REASONS.get(
             status_code, (UnavailableReason.PROVIDER_ERROR, status_code >= 500)
+        )
+        logger.warning(
+            "model.provider_http_error status=%s reason=%s provider_error=%s",
+            status_code,
+            reason.value,
+            _provider_error_summary(response),
         )
         return ModelUnavailableError.of(
             reason, f"Provider returned HTTP {status_code}.", retryable=retryable
