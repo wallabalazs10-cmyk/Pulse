@@ -117,8 +117,10 @@ Every edit appends; nothing is overwritten, so *"why does Pulse think this?"*
 always has an answer (Smart Memory v0.3 §16). The edit and its revision are one
 transaction — a memory whose history disagrees with it is not reachable.
 
-There is **no UPDATE policy** on `memory_revisions`: no legitimate path rewrites
-a past revision.
+`memory_revisions` has **neither an UPDATE privilege nor an UPDATE policy**: the
+`authenticated` role is granted only `select`, `insert` and `delete`, so an
+attempted rewrite is refused by PostgreSQL before row level security is even
+consulted. No legitimate path rewrites a past revision.
 
 The payload carries no embedding — derived data would bloat every revision and
 explain nothing about what changed.

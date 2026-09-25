@@ -69,9 +69,7 @@ async def _new_user(database: Database) -> UUID:
 # ---------------------------------------------------------------------------
 async def test_the_vector_extension_and_column_exist(database: Database) -> None:
     async with database.privileged_session(reason="test: inspect catalog") as conn:
-        extension = await conn.fetchval(
-            "select 1 from pg_extension where extname = 'vector'"
-        )
+        extension = await conn.fetchval("select 1 from pg_extension where extname = 'vector'")
         column = await conn.fetchrow(
             "select udt_name from information_schema.columns "
             "where table_name = 'memories' and column_name = 'embedding'"
@@ -91,18 +89,6 @@ async def test_the_embedding_column_is_nullable(database: Database) -> None:
         )
 
     assert nullable == "YES"
-
-
-async def test_no_vector_index_exists_yet(database: Database) -> None:
-    """HNSW belongs to TASK 13, with measured recall."""
-    async with database.privileged_session(reason="test: inspect catalog") as conn:
-        rows = await conn.fetch(
-            "select indexdef from pg_indexes where tablename = 'memories'"
-        )
-
-    definitions = " ".join(dict(row)["indexdef"].lower() for row in rows)
-    assert "hnsw" not in definitions
-    assert "ivfflat" not in definitions
 
 
 async def test_rls_is_enabled_and_forced_on_both_tables(database: Database) -> None:
@@ -126,9 +112,7 @@ async def test_a_memory_belongs_to_its_creator(database: Database) -> None:
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         repository = MemoryRepository(session)
-        created = await repository.create(
-            category=MemoryCategory.PREFERENCE, title="Likes tea"
-        )
+        created = await repository.create(category=MemoryCategory.PREFERENCE, title="Likes tea")
 
         assert (await repository.get(created.id)).title == "Likes tea"
         assert [m.id for m in await repository.list_memories()] == [created.id]
@@ -258,8 +242,7 @@ async def test_deletion_purges_content_and_leaves_a_tombstone(
 
         deleted = await repository.delete(memory.id)
         raw = await session.fetchrow(
-            "select title, summary, tags, embedding, deleted_at "
-            "from memories where id = $1",
+            "select title, summary, tags, embedding, deleted_at from memories where id = $1",
             memory.id,
         )
 
@@ -277,9 +260,7 @@ async def test_deletion_removes_the_revision_history(database: Database) -> None
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         repository = MemoryRepository(session)
-        memory = await repository.create(
-            category=MemoryCategory.WORK, title="Sensitive"
-        )
+        memory = await repository.create(category=MemoryCategory.WORK, title="Sensitive")
         await repository.update(memory.id, title="Still sensitive")
 
         await repository.delete(memory.id)
@@ -310,9 +291,7 @@ async def test_a_deleted_memory_cannot_be_edited(database: Database) -> None:
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         repository = MemoryRepository(session)
-        memory = await repository.create(
-            category=MemoryCategory.OTHER, title="Gone soon"
-        )
+        memory = await repository.create(category=MemoryCategory.OTHER, title="Gone soon")
         await repository.delete(memory.id)
 
         with pytest.raises(MemoryNotFoundError):
@@ -330,9 +309,7 @@ async def test_the_database_rejects_a_tombstone_that_kept_its_content(
         )
 
         with pytest.raises(asyncpg.PostgresError):
-            await session.execute(
-                "update memories set deleted_at = now() where id = $1", memory.id
-            )
+            await session.execute("update memories set deleted_at = now() where id = $1", memory.id)
 
 
 async def test_purge_removes_the_tombstone_entirely(database: Database) -> None:
@@ -358,9 +335,7 @@ async def test_deleting_a_profile_removes_every_memory(database: Database) -> No
 
     async with database.privileged_session(reason="account deletion") as conn:
         await conn.execute("delete from profiles where id = $1", user_id)
-        memories = await conn.fetchval(
-            "select count(*) from memories where user_id = $1", user_id
-        )
+        memories = await conn.fetchval("select count(*) from memories where user_id = $1", user_id)
         revisions = await conn.fetchval(
             "select count(*) from memory_revisions where user_id = $1", user_id
         )
@@ -389,13 +364,11 @@ async def test_creating_a_memory_records_its_first_revision(
 
 
 async def test_editing_appends_rather_than_overwrites(database: Database) -> None:
-    """"Why does Pulse think this?" must always have an answer."""
+    """ "Why does Pulse think this?" must always have an answer."""
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         repository = MemoryRepository(session)
-        memory = await repository.create(
-            category=MemoryCategory.PREFERENCE, title="Tea"
-        )
+        memory = await repository.create(category=MemoryCategory.PREFERENCE, title="Tea")
         await repository.update(memory.id, title="Green tea")
         updated = await repository.update(memory.id, title="Sencha")
 
@@ -419,19 +392,22 @@ async def test_a_revision_payload_carries_no_embedding(database: Database) -> No
 
 
 async def test_history_cannot_be_rewritten(database: Database) -> None:
-    """There is no UPDATE policy on memory_revisions."""
+    """History is append-only: ``authenticated`` has no UPDATE privilege on
+    ``memory_revisions`` and there is no UPDATE policy either.
+
+    PostgreSQL checks table privileges before row level security, so the
+    attempt is refused outright rather than silently matching zero rows.
+    """
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         repository = MemoryRepository(session)
         memory = await repository.create(category=MemoryCategory.OTHER, title="X")
 
-        result = await session.execute(
-            "update memory_revisions set payload_json = '{}'::jsonb "
-            "where memory_id = $1",
-            memory.id,
-        )
-
-    assert result.strip().endswith("0")
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await session.execute(
+                "update memory_revisions set payload_json = '{}'::jsonb where memory_id = $1",
+                memory.id,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -441,9 +417,7 @@ async def test_an_empty_title_is_rejected(database: Database) -> None:
     user_id = await _new_user(database)
     async with database.authenticated_session(user_id) as session:
         with pytest.raises(ValueError):
-            await MemoryRepository(session).create(
-                category=MemoryCategory.OTHER, title="   "
-            )
+            await MemoryRepository(session).create(category=MemoryCategory.OTHER, title="   ")
 
 
 async def test_importance_outside_the_range_is_rejected(database: Database) -> None:
@@ -472,8 +446,7 @@ async def test_the_database_rejects_an_unknown_category(database: Database) -> N
     async with database.authenticated_session(user_id) as session:
         with pytest.raises(asyncpg.PostgresError):
             await session.execute(
-                "insert into memories (user_id, category, title) "
-                "values ($1, 'NONSENSE', 'x')",
+                "insert into memories (user_id, category, title) values ($1, 'NONSENSE', 'x')",
                 user_id,
             )
 

@@ -87,8 +87,7 @@ class ConversationRepository:
         to probe for other people's conversation ids.
         """
         row = await self._session.fetchrow(
-            "select id, title, started_at, last_activity_at from conversations "
-            "where id = $1",
+            "select id, title, started_at, last_activity_at from conversations where id = $1",
             conversation_id,
         )
         if row is None:
@@ -193,9 +192,7 @@ class ConversationRepository:
             created_at=mapping["created_at"],
         )
 
-    async def list_recent_turns(
-        self, conversation_id: UUID, *, limit: int = 20
-    ) -> list[Turn]:
+    async def list_recent_turns(self, conversation_id: UUID, *, limit: int = 20) -> list[Turn]:
         """The most recent turns, returned oldest-first.
 
         Ordered **descending in SQL** and reversed in Python, which is the only
@@ -207,8 +204,10 @@ class ConversationRepository:
         Reversed after fetching because a model reads a conversation forwards,
         and handing it the tail backwards is a subtle corruption of meaning.
 
-        Uses ``conversation_turns_conversation_id_created_at_idx``, which
-        supports either direction, so this needs no schema change.
+        ``sequence`` breaks ties between turns that share a ``created_at``
+        (``now()`` is the transaction start time, so turns written in one
+        transaction share it), which makes the order total and the reversal
+        well defined.
         """
         await self.get(conversation_id)
         rows = await self._session.fetch(
@@ -217,15 +216,13 @@ class ConversationRepository:
             "from conversation_turns t "
             "join conversation_contents c on c.id = t.content_ref "
             "where t.conversation_id = $1 "
-            "order by t.created_at desc limit $2",
+            "order by t.created_at desc, t.sequence desc limit $2",
             conversation_id,
             min(max(limit, 1), 500),
         )
         return [_to_turn(dict(row)) for row in reversed(rows)]
 
-    async def list_turns(
-        self, conversation_id: UUID, *, limit: int = 100
-    ) -> list[Turn]:
+    async def list_turns(self, conversation_id: UUID, *, limit: int = 100) -> list[Turn]:
         """Turns in order. Ownership is enforced by RLS on both tables."""
         await self.get(conversation_id)
         rows = await self._session.fetch(
@@ -233,7 +230,7 @@ class ConversationRepository:
             "from conversation_turns t "
             "join conversation_contents c on c.id = t.content_ref "
             "where t.conversation_id = $1 "
-            "order by t.created_at asc limit $2",
+            "order by t.created_at asc, t.sequence asc limit $2",
             conversation_id,
             min(max(limit, 1), 500),
         )
