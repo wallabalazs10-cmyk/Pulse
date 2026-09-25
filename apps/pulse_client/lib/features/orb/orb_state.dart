@@ -75,12 +75,12 @@ abstract final class OrbSemantics {
 
   /// What tapping the Orb does in this state.
   static String hint(OrbState state) => switch (state) {
-        OrbState.idle => 'Double tap to start talking',
-        OrbState.listening => 'Double tap to stop listening',
-        OrbState.thinking => 'Double tap to cancel',
-        OrbState.speaking => 'Double tap to interrupt',
-        OrbState.permission => 'Double tap to review the request',
-        OrbState.error => 'Double tap to try again',
+        OrbState.idle => 'Tap to start talking',
+        OrbState.listening => 'Tap to stop listening',
+        OrbState.thinking => 'Tap to cancel',
+        OrbState.speaking => 'Tap to interrupt',
+        OrbState.permission => 'Tap to review the request',
+        OrbState.error => 'Tap to try again',
       };
 }
 

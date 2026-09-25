@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/router.dart';
 import '../orb/orb_state.dart';
 import '../orb/orb_view.dart';
 import 'conversation_controller.dart';
@@ -92,7 +93,15 @@ class _OrbHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
         children: <Widget>[
-          OrbView(state: state.orbState),
+          // MVP entry point only: a tap opens the voice screen, where the
+          // session is actually started. The activation mechanism is isolated
+          // to this one callback so it can later be replaced by background /
+          // wake-word activation without touching the voice controller, the
+          // providers, the socket protocol or the Brain.
+          OrbView(
+            state: state.orbState,
+            onTap: () => Navigator.of(context).pushNamed(AppRoutes.voice),
+          ),
           const SizedBox(height: 12),
           // The state in words as well as animation. A user who cannot see the
           // Orb move, or has reduced motion on, still knows what Pulse is

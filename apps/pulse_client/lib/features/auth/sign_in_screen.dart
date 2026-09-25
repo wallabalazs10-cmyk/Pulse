@@ -28,8 +28,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   Future<void> _submit() async {
-    final AuthController controller =
-        ref.read(authControllerProvider.notifier);
+    final AuthController controller = ref.read(authControllerProvider.notifier);
     final String email = _email.text.trim();
     final String password = _password.text;
 
@@ -53,65 +52,74 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text('Pulse', style: Theme.of(context).textTheme.headlineMedium),
-                const SizedBox(height: 32),
-                TextField(
-                  controller: _email,
-                  enabled: !state.isBusy,
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const <String>[AutofillHints.email],
-                  decoration: const InputDecoration(
-                    labelText: 'Email',
-                    border: OutlineInputBorder(),
+            // One autofill group around both fields. `autofillHints` only
+            // reaches the platform's password manager from inside a group,
+            // and a group is also what lets one saved credential fill the
+            // email and the password together rather than one at a time.
+            child: AutofillGroup(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'Pulse',
+                    style: Theme.of(context).textTheme.headlineMedium,
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _password,
-                  enabled: !state.isBusy,
-                  obscureText: true,
-                  autofillHints: const <String>[AutofillHints.password],
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    labelText: 'Password',
-                    border: OutlineInputBorder(),
+                  const SizedBox(height: 32),
+                  TextField(
+                    controller: _email,
+                    enabled: !state.isBusy,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const <String>[AutofillHints.email],
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                if (state.errorMessage != null) ...<Widget>[
                   const SizedBox(height: 12),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      state.errorMessage!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                  TextField(
+                    controller: _password,
+                    enabled: !state.isBusy,
+                    obscureText: true,
+                    autofillHints: const <String>[AutofillHints.password],
+                    onSubmitted: (_) => _submit(),
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (state.errorMessage != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        state.errorMessage!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                       ),
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: state.isBusy ? null : _submit,
+                    child: Text(
+                      state.isBusy
+                          ? 'Signing in…'
+                          : (_creating ? 'Create account' : 'Sign in'),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: state.isBusy
+                        ? null
+                        : () => setState(() => _creating = !_creating),
+                    child: Text(
+                      _creating
+                          ? 'I already have an account'
+                          : 'Create an account',
                     ),
                   ),
                 ],
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: state.isBusy ? null : _submit,
-                  child: Text(
-                    state.isBusy
-                        ? 'Signing in…'
-                        : (_creating ? 'Create account' : 'Sign in'),
-                  ),
-                ),
-                TextButton(
-                  onPressed: state.isBusy
-                      ? null
-                      : () => setState(() => _creating = !_creating),
-                  child: Text(
-                    _creating
-                        ? 'I already have an account'
-                        : 'Create an account',
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
