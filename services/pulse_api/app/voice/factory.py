@@ -11,7 +11,7 @@ claim can honestly be made about a provider that was never reached.
 
 from __future__ import annotations
 
-from app.common.config import Settings
+from app.common.config import ConfigurationError, Settings
 from app.voice.contracts import VoiceUnavailableReason
 from app.voice.stt import MockSTTProvider, NullSTTProvider, STTProvider
 from app.voice.tts import NullTTSProvider, TTSProvider
@@ -20,9 +20,18 @@ from app.voice.tts import NullTTSProvider, TTSProvider
 def build_stt_provider(settings: Settings) -> STTProvider:
     """Construct the speech recogniser.
 
-    ``mock`` is selectable on purpose: it lets the whole voice path be exercised
-    locally and in CI without a credential, which is what keeps a fresh
-    checkout runnable.
+    Selection is explicit and never silent:
+
+    * ``elevenlabs`` with a credential -> the real transcriber.
+    * ``elevenlabs`` without one -> a hard error in production; in development
+      the null provider, which refuses on use with ``NOT_CONFIGURED`` (the
+      startup log names the missing variable). It never yields a transcript.
+    * ``mock`` -> the scripted transcriber, for local development and tests
+      only. Refused in production: its output is a fixed sentence, not
+      recognised speech, and must never be mistaken for it.
+    * ``none`` / empty -> voice deliberately disabled (null provider).
+    * anything else -> a hard error, so a typo cannot degrade into "no voice"
+      without saying so.
     """
     provider = settings.voice_stt_provider.strip().lower()
 
@@ -31,13 +40,30 @@ def build_stt_provider(settings: Settings) -> STTProvider:
 
         adapter = ElevenLabsSTTProvider(settings)
         if not adapter.is_configured:
+            if settings.is_production:
+                raise ConfigurationError(
+                    "VOICE_STT_PROVIDER is 'elevenlabs' but its credential is not set.",
+                    variables=("VOICE_STT_API_KEY",),
+                )
             return NullSTTProvider()
         return adapter
 
     if provider == "mock":
+        if settings.is_production:
+            raise ConfigurationError(
+                "VOICE_STT_PROVIDER=mock is a development and test aid and cannot "
+                "be used in production.",
+                variables=("VOICE_STT_PROVIDER",),
+            )
         return MockSTTProvider()
 
-    return NullSTTProvider()
+    if provider in ("", "none"):
+        return NullSTTProvider()
+
+    raise ConfigurationError(
+        "VOICE_STT_PROVIDER has an unknown value. Expected elevenlabs, mock or none.",
+        variables=("VOICE_STT_PROVIDER",),
+    )
 
 
 def build_tts_provider(settings: Settings) -> TTSProvider:

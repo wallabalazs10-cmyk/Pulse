@@ -29,14 +29,22 @@ when it sees ``transcript_final`` and resumes when the state returns to
 ``LISTENING``. Barging in is done with ``{"type": "interrupt"}``, which is
 exactly why control messages share this socket.
 
-Authentication happens before the socket is accepted. An unauthenticated or
-unpermitted caller is closed with a policy code rather than being upgraded and
-then told no — accepting a socket implies a right to speak into it.
+Authentication happens right after the socket is accepted, not before it. The
+socket is upgraded first, then the caller is authenticated and checked for the
+microphone permission; a caller that fails either receives a structured
+``error`` frame and a close with a policy code, and no audio is ever read from
+an unauthenticated or unpermitted socket. Rejecting after the upgrade rather
+than before it is deliberate: a pre-accept close is delivered as a bare HTTP
+rejection followed by an immediate TCP close, which dart:io and other clients --
+especially across an ``adb reverse`` tunnel -- report as "connection closed
+before full header was received", an opaque failure indistinguishable from a
+crash. An accepted socket can always say *why* it is closing.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
@@ -65,6 +73,8 @@ from app.voice.tts import NullTTSProvider, TTSProvider
 from app.voice.turn import VoiceTurn
 
 router = APIRouter(tags=["voice"])
+
+logger = logging.getLogger("pulse-api")
 
 #: Close codes. 1008 is "policy violation", which is what an unauthenticated or
 #: unpermitted upgrade attempt is.
@@ -111,37 +121,74 @@ async def _resolve_identity(websocket: WebSocket) -> UUID | None:
 async def voice_session(websocket: WebSocket) -> None:
     """Open a realtime voice session.
 
-    Order matters: identity, then permission, then accept. A socket that has
-    been accepted is a socket the user reasonably believes is listening.
+    The socket is accepted first, then the caller is authenticated and checked
+    for the microphone permission. No audio is read and no work is done until
+    both checks pass, so accepting first exposes nothing; on failure the client
+    is told why with an ``error`` frame and a close code. See the module
+    docstring for why rejecting after the upgrade is more robust than before it.
     """
-    user_id = await _resolve_identity(websocket)
-    if user_id is None:
-        await websocket.close(code=CLOSE_UNAUTHENTICATED, reason="Not authenticated.")
-        return
-
-    database = get_database(websocket)  # type: ignore[arg-type]
-    async with database.authenticated_session(user_id) as session:
-        decision = await PermissionCenter(session).check(Capability.MICROPHONE)
-
-    if not decision.allowed:
-        # Refused before the upgrade. Accepting and then refusing would show a
-        # listening indicator for a microphone Pulse may not use.
-        await websocket.close(
-            code=CLOSE_PERMISSION_DENIED,
-            reason=f"MICROPHONE permission is {decision.reason.value}.",
-        )
-        return
-
-    provider: STTProvider | None = getattr(
-        websocket.app.state, "stt_provider", None
-    )
-    if provider is None:
-        await websocket.close(
-            code=CLOSE_UNAVAILABLE, reason="Voice is not available."
-        )
-        return
-
+    logger.info("voice.handshake: connection received")
     await websocket.accept()
+
+    try:
+        user_id = await _resolve_identity(websocket)
+        if user_id is None:
+            logger.info("voice.handshake: rejected -- not authenticated")
+            await _reject(
+                websocket,
+                close_code=CLOSE_UNAUTHENTICATED,
+                code="UNAUTHENTICATED",
+                message="Your session has expired. Sign in again to use voice.",
+            )
+            return
+
+        database = get_database(websocket)  # type: ignore[arg-type]
+        async with database.authenticated_session(user_id) as session:
+            decision = await PermissionCenter(session).check(Capability.MICROPHONE)
+
+        if not decision.allowed:
+            logger.info(
+                "voice.handshake: rejected -- microphone permission is %s",
+                decision.reason.value,
+            )
+            await _reject(
+                websocket,
+                close_code=CLOSE_PERMISSION_DENIED,
+                code="PERMISSION_DENIED",
+                message=(
+                    "Pulse needs microphone permission. "
+                    "Enable it in the Permission Center."
+                ),
+            )
+            return
+
+        provider: STTProvider | None = getattr(
+            websocket.app.state, "stt_provider", None
+        )
+        if provider is None:
+            logger.warning(
+                "voice.handshake: rejected -- no STT provider configured"
+            )
+            await _reject(
+                websocket,
+                close_code=CLOSE_UNAVAILABLE,
+                code="UNAVAILABLE",
+                message="Voice is not available right now.",
+            )
+            return
+    except Exception:
+        # No credential is logged: the traceback carries the failing operation
+        # (a database error, say), never the caller's token.
+        logger.exception("voice.handshake: unexpected error during setup")
+        await _reject(
+            websocket,
+            close_code=CLOSE_UNAVAILABLE,
+            code="UNAVAILABLE",
+            message="Voice is temporarily unavailable.",
+        )
+        return
+
+    logger.info("voice.session: accepted; streaming")
 
     conversations = get_conversation_service(websocket)  # type: ignore[arg-type]
     tts: TTSProvider = (
@@ -168,6 +215,30 @@ async def voice_session(websocket: WebSocket) -> None:
         except (RuntimeError, WebSocketDisconnect):
             # Socket already gone; nothing to report to.
             pass
+
+
+async def _reject(
+    websocket: WebSocket, *, close_code: int, code: str, message: str
+) -> None:
+    """Tell an accepted socket why it cannot proceed, then close it.
+
+    Sends one ``error`` frame -- the same shape the client already handles for
+    a mid-session failure -- so a rejected caller sees a concrete reason instead
+    of an opaque dropped connection, then closes with a policy code. Swallows a
+    close race: the socket may already be gone, and that must not mask the
+    reason we are here.
+    """
+    try:
+        await websocket.send_text(
+            json.dumps(
+                {"type": "error", "code": code, "message": message},
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+        )
+        await websocket.close(code=close_code)
+    except (RuntimeError, WebSocketDisconnect):
+        pass
 
 
 async def _send(websocket: WebSocket, item: object) -> None:

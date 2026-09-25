@@ -413,6 +413,97 @@ async def test_rate_limiting_is_retryable() -> None:
     assert excinfo.value.unavailability.retryable is True
 
 
+@pytest.mark.parametrize(
+    ("frame", "reason", "retryable"),
+    [
+        (
+            {"message_type": "auth_error", "error": "Invalid API key"},
+            VoiceUnavailableReason.NOT_CONFIGURED,
+            False,
+        ),
+        (
+            {"message_type": "input_error", "error": "Unsupported audio format"},
+            VoiceUnavailableReason.INVALID_AUDIO,
+            False,
+        ),
+        (
+            {"message_type": "quota_exceeded", "error": "Quota exceeded"},
+            VoiceUnavailableReason.RATE_LIMITED,
+            False,
+        ),
+        (
+            {"message_type": "unrecognised_message", "error": "Unknown message"},
+            VoiceUnavailableReason.PROVIDER_ERROR,
+            False,
+        ),
+        (
+            {"message_type": "error", "error": "Internal error"},
+            VoiceUnavailableReason.PROVIDER_ERROR,
+            False,
+        ),
+    ],
+)
+async def test_documented_provider_errors_are_surfaced_not_swallowed(
+    frame: dict[str, Any], reason: VoiceUnavailableReason, retryable: bool
+) -> None:
+    """Regression guard: an error frame from the provider must end the session
+    with a typed reason. Dropping it as an "unknown message" left the session
+    waiting for transcripts that could never come, which looked exactly like a
+    microphone that heard nothing."""
+    socket = FakeSocket([frame])
+    provider, _ = provider_with(socket)
+
+    with pytest.raises(VoiceUnavailableError) as excinfo:
+        async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+            pass
+
+    assert excinfo.value.unavailability.reason is reason
+    assert excinfo.value.unavailability.retryable is retryable
+
+
+async def test_a_provider_error_is_logged_without_the_credential(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("pulse-api"), "propagate", True)
+    socket = FakeSocket([{"message_type": "auth_error", "error": "Invalid API key"}])
+    provider, _ = provider_with(socket)
+
+    with caplog.at_level(logging.WARNING, logger="pulse-api"):
+        with pytest.raises(VoiceUnavailableError):
+            async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+                pass
+
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "auth_error" in text
+    assert API_KEY not in text
+
+
+async def test_unknown_message_types_are_logged_not_silent(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Still ignored (a provider may add messages), but never invisibly."""
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("pulse-api"), "propagate", True)
+    socket = FakeSocket(
+        [
+            {"message_type": "something_new", "payload": 1},
+            {"message_type": "final_transcript", "text": "ok"},
+        ]
+    )
+    provider, _ = provider_with(socket)
+
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        results = [
+            t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
+        ]
+
+    assert [t.text for t in results] == ["ok"]
+    assert any("something_new" in r.getMessage() for r in caplog.records)
+
+
 async def test_the_socket_is_closed_even_on_failure() -> None:
     socket = FakeSocket([{"message_type": "rate_limited", "error": "x"}])
     provider, _ = provider_with(socket)

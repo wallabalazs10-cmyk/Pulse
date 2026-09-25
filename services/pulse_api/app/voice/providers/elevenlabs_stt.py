@@ -36,6 +36,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any, Final
 
@@ -70,6 +71,44 @@ MSG_RATE_LIMITED: Final = "rate_limited"
 
 #: Outbound message type.
 MSG_INPUT_AUDIO: Final = "input_audio_chunk"
+
+#: Provider error messages. Documented server-to-client frames that mean the
+#: session cannot continue. Each is surfaced as a typed failure with its reason
+#: logged (never the credential, never audio) -- an unlogged provider error is
+#: indistinguishable from a working transcriber that simply heard nothing.
+#: The documentation names these both bare ("auth_error") and prefixed
+#: ("scribe_auth_error"). Both forms are matched.
+MSG_AUTH_ERRORS: Final = (
+    "auth_error",
+    "scribe_auth_error",
+    "unaccepted_terms",
+    "scribe_unaccepted_terms_error",
+)
+MSG_INPUT_ERRORS: Final = (
+    "input_error",
+    "scribe_input_error",
+    "chunk_size_exceeded",
+    "scribe_chunk_size_exceeded_error",
+)
+MSG_QUOTA_ERRORS: Final = (
+    "quota_exceeded",
+    "scribe_quota_exceeded_error",
+    "scribe_throttled_error",
+    "resource_exhausted",
+    "queue_overflow",
+    "session_time_limit_exceeded",
+)
+MSG_REQUEST_ERRORS: Final = (
+    "invalid_request",
+    "scribe_invalid_request_error",
+    "unrecognised_message",
+    "unrecognized_message",
+)
+MSG_GENERIC_ERRORS: Final = ("error", "transcriber_error", "scribe_transcriber_error")
+#: Informational frames: not transcripts, not failures. Logged and skipped.
+MSG_INFORMATIONAL: Final = ("commit_throttled", "insufficient_audio_activity", "warning")
+
+logger = logging.getLogger("pulse-api")
 
 #: ``vad`` lets the provider decide where an utterance ends. Manual commits
 #: would mean Pulse guessing at silence boundaries with less signal than the
@@ -167,6 +206,12 @@ class ElevenLabsSTTProvider:
                         socket.recv(), timeout=self._idle_timeout
                     )
                 except TimeoutError as exc:
+                    logger.warning(
+                        "elevenlabs.stt: no message from transcriber for %.0fs "
+                        "(transcripts received so far: %d)",
+                        self._idle_timeout,
+                        sequence,
+                    )
                     raise VoiceUnavailableError.of(
                         VoiceUnavailableReason.TIMEOUT,
                         "Transcriber went silent.",
@@ -275,13 +320,23 @@ class ElevenLabsSTTProvider:
         kind_name = message.get("message_type")
 
         if kind_name == MSG_RATE_LIMITED:
+            logger.warning("elevenlabs.stt: provider message_type=rate_limited")
             raise VoiceUnavailableError.of(
                 VoiceUnavailableReason.RATE_LIMITED,
                 "Transcriber rate limit reached.",
                 retryable=True,
             )
 
+        failure = _provider_failure(kind_name, message)
+        if failure is not None:
+            raise failure
+
         if kind_name == MSG_SESSION_STARTED:
+            logger.info("elevenlabs.stt: session_started")
+            return None
+
+        if kind_name in MSG_INFORMATIONAL:
+            logger.info("elevenlabs.stt: provider note message_type=%s", kind_name)
             return None
 
         kind = {
@@ -290,12 +345,18 @@ class ElevenLabsSTTProvider:
             MSG_COMMITTED: TranscriptKind.FINAL,
         }.get(str(kind_name))
         if kind is None:
+            # Ignored, but never silently: a message we do not understand is
+            # exactly the thing to see when a session produces nothing.
+            logger.info("elevenlabs.stt: ignoring message_type=%r", kind_name)
             return None
 
         text = message.get("text")
         if not isinstance(text, str):
             return None
 
+        # Length only: a transcript is the user's speech, and does not belong
+        # in a log line.
+        logger.info("elevenlabs.stt: transcript kind=%s chars=%d", kind.value, len(text))
         return Transcript(
             text=text,
             kind=kind,
@@ -331,10 +392,17 @@ class ElevenLabsSTTProvider:
 
         connect = self._connect or websockets.connect
         try:
-            return await asyncio.wait_for(
+            socket = await asyncio.wait_for(
                 connect(url, additional_headers=headers),
                 timeout=self._connect_timeout,
             )
+            logger.info(
+                "elevenlabs.stt: connected model=%s audio_format=%s language=%s",
+                self._model_id,
+                query.get("audio_format", "?"),
+                language or "auto",
+            )
+            return socket
         except TimeoutError as exc:
             raise VoiceUnavailableError.of(
                 VoiceUnavailableReason.TIMEOUT,
@@ -357,6 +425,51 @@ class ElevenLabsSTTProvider:
                 "VOICE_STT_API_KEY is not set.",
                 retryable=False,
             )
+
+
+def _provider_failure(
+    kind_name: object, message: dict[str, Any]
+) -> VoiceUnavailableError | None:
+    """A typed failure for a documented provider error frame, else ``None``.
+
+    The provider's own explanation is logged -- it names the rejected thing
+    (credential, audio format, quota, message shape) and carries neither the
+    key nor any audio -- so a dead session says why instead of going quiet.
+    """
+    if not isinstance(kind_name, str):
+        return None
+    if kind_name in MSG_AUTH_ERRORS:
+        reason, retryable, detail = (
+            VoiceUnavailableReason.NOT_CONFIGURED, False, "Transcriber rejected the credential."
+        )
+    elif kind_name in MSG_INPUT_ERRORS:
+        reason, retryable, detail = (
+            VoiceUnavailableReason.INVALID_AUDIO, False, "Transcriber rejected the audio input."
+        )
+    elif kind_name in MSG_QUOTA_ERRORS:
+        reason, retryable, detail = (
+            VoiceUnavailableReason.RATE_LIMITED, False, "Transcriber quota or limit exceeded."
+        )
+    elif kind_name in MSG_REQUEST_ERRORS:
+        reason, retryable, detail = (
+            VoiceUnavailableReason.PROVIDER_ERROR,
+            False,
+            "Transcriber did not understand a message.",
+        )
+    elif kind_name in MSG_GENERIC_ERRORS or kind_name.endswith("_error"):
+        reason, retryable, detail = (
+            VoiceUnavailableReason.PROVIDER_ERROR, False, "Transcriber reported an error."
+        )
+    else:
+        return None
+
+    explanation = message.get("error") or message.get("message") or ""
+    logger.warning(
+        "elevenlabs.stt: provider error message_type=%s detail=%s",
+        kind_name,
+        str(explanation)[:200],
+    )
+    return VoiceUnavailableError.of(reason, detail, retryable=retryable)
 
 
 def _detected_language(message: dict[str, Any]) -> str | None:

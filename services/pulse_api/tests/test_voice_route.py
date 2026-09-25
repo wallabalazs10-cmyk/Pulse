@@ -1,8 +1,9 @@
 """Voice WebSocket route tests (TASK 09).
 
-The server/client boundary: authentication and permission are resolved
-**before** the socket is accepted, because an accepted socket is one the user
-reasonably believes is listening.
+The server/client boundary: the socket is accepted first, then authentication
+and permission are resolved. A caller that fails either receives a structured
+``error`` frame and a close code -- never a pre-accept drop, which clients
+report as an opaque "connection closed before full header was received".
 """
 
 from __future__ import annotations
@@ -146,21 +147,36 @@ def test_hungarian_is_not_escaped_in_a_frame() -> None:
 # ---------------------------------------------------------------------------
 # The boundary
 # ---------------------------------------------------------------------------
-def test_an_unauthenticated_socket_is_refused_before_acceptance() -> None:
-    app = app_with(authenticated=False)
+def test_an_unauthenticated_socket_is_accepted_then_told_why() -> None:
+    """The upgrade must complete so the client gets a reason, not a bare drop.
 
-    with TestClient(app) as client, pytest.raises(Exception):
-        with client.websocket_connect("/v1/voice/session?access_token=bad"):
-            pass
+    Regression guard: closing *before* ``accept()`` reaches dart:io (and, over
+    an adb-reverse tunnel, other clients) as "connection closed before full
+    header was received" -- indistinguishable from a crash. The handshake must
+    accept first and send a typed ``error`` frame instead.
+    """
+    with client_for(authenticated=False) as client:
+        with client.websocket_connect(
+            "/v1/voice/session?access_token=bad"
+        ) as socket:
+            event = json.loads(socket.receive_text())
+
+    assert event["type"] == "error"
+    assert event["code"] == "UNAUTHENTICATED"
+    assert event["message"]
 
 
-def test_a_missing_microphone_permission_refuses_the_upgrade() -> None:
-    """Never show a listening indicator for a microphone Pulse may not use."""
-    app = app_with(granted=False)
+def test_a_missing_microphone_permission_is_reported_after_acceptance() -> None:
+    """A denied microphone is a reason the client can show, not a dropped socket."""
+    with client_for(granted=False) as client:
+        with client.websocket_connect(
+            "/v1/voice/session?access_token=good"
+        ) as socket:
+            event = json.loads(socket.receive_text())
 
-    with TestClient(app) as client, pytest.raises(Exception):
-        with client.websocket_connect("/v1/voice/session?access_token=good"):
-            pass
+    assert event["type"] == "error"
+    assert event["code"] == "PERMISSION_DENIED"
+    assert event["message"]
 
 
 def test_a_permitted_session_opens_and_streams() -> None:

@@ -157,10 +157,47 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # empty transcript or empty audio -- silence means the user said nothing,
     # and no audio means a wordless reply. Neither claim can honestly be made
     # about a provider that was never reached.
-    app.state.stt_provider = build_stt_provider(settings)
-    app.state.tts_provider = build_tts_provider(settings)
-    voice = voice_status(settings)
-    logger.info("Voice providers ready", extra={"component": "voice"})
+    try:
+        app.state.stt_provider = build_stt_provider(settings)
+        app.state.tts_provider = build_tts_provider(settings)
+        voice = voice_status(settings)
+    except ConfigurationError as exc:
+        logger.critical("Startup aborted: %s", exc)
+        raise
+    stt_provider = str(voice.get("stt_provider", "none"))
+    requested_stt = settings.voice_stt_provider.strip().lower()
+    if requested_stt in ("", "none"):
+        logger.info(
+            "voice.stt: disabled by configuration (VOICE_STT_PROVIDER=none)",
+            extra={"component": "voice"},
+        )
+    elif not voice.get("stt_configured"):
+        # Loud on purpose. A transcriber that is configured by name but has no
+        # credential must never look like a working one: voice will refuse with
+        # NOT_CONFIGURED, and this line says why before the first request.
+        logger.error(
+            "voice.stt: VOICE_STT_PROVIDER=%r is not usable -- credential "
+            "missing. Voice will refuse with NOT_CONFIGURED. Set "
+            "VOICE_STT_API_KEY, or VOICE_STT_PROVIDER=none to run without voice.",
+            settings.voice_stt_provider,
+            extra={"component": "voice"},
+        )
+    elif stt_provider == "mock":
+        logger.warning(
+            "voice.stt: MOCK transcriber active -- transcripts are a fixed "
+            "script, not recognised speech. Development and tests only.",
+            extra={"component": "voice"},
+        )
+    logger.info(
+        "Voice providers ready: stt=%s tts=%s",
+        stt_provider,
+        str(voice.get("tts_provider", "none")),
+        extra={
+            "component": "voice",
+            "stt_provider": stt_provider,
+            "tts_provider": str(voice.get("tts_provider", "none")),
+        },
+    )
     record_provider_health(
         provider=str(voice.get("stt_provider", "none")),
         healthy=bool(voice.get("stt_configured")),
