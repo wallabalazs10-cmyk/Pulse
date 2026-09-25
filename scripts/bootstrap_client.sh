@@ -74,6 +74,13 @@ apply_android_permissions() {
 echo "==> Applying Android permissions"
 apply_android_permissions
 
+# Insecure HTTP is disabled by default on Android, which blocks a
+# development build from reaching the local API and the voice socket.
+# Kept in its own script so it can be re-applied to an existing android/
+# folder without regenerating the platform scaffolding.
+echo "==> Applying debug network policy"
+bash "$ROOT/scripts/android_debug_network_policy.sh"
+
 echo "==> Fetching packages"
 flutter pub get
 

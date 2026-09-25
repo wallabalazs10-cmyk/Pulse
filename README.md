@@ -94,6 +94,21 @@ The app shows **"Connected to pulse-api"** when it reaches the backend.
 > physical device use your machine's LAN IP; on Windows desktop use
 > `http://localhost:8000`.
 
+> **Emulator can't reach the backend?** If the app (or the emulator's own
+> browser) cannot load `http://10.0.2.2:8000/health`, the emulator's user-mode
+> network is degraded -- most often after a quick-boot snapshot was restored.
+> Use the adb-reverse path instead, which does not depend on that stack:
+>
+> ```
+> scripts/android_dev_forward.sh            # adb reverse tcp:8000 -> host:8000
+> flutter run --dart-define-from-file=config/local.json
+> ```
+>
+> `config/local.json` targets `127.0.0.1:8000` for this reason. Re-run the
+> script after each emulator restart. Alternatively, cold-boot the AVD
+> (`emulator -avd Pulse_Android_API34 -no-snapshot-load`) to rebuild the
+> network stack and use `10.0.2.2` again.
+
 **No credentials are required to build or run the project at TASK 01.**
 
 ---

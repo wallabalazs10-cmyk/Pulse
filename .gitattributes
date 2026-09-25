@@ -1,0 +1,9 @@
+# Line-ending policy. Windows checkouts had rewritten eight shell/Python scripts
+# as CRLF with no content change, producing ~700 lines of phantom diff and a
+# \r in every shebang. Normalise everything git detects as text, force LF on
+# the files that must run under bash/python on Linux and in CI, and keep the
+# one Windows batch file CRLF so cmd.exe parses it.
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.cmd text eol=crlf

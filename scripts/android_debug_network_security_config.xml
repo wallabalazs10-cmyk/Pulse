@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only network policy.
+
+     Flutter disables insecure HTTP on Android by default (API 28+), so a
+     development build cannot reach the Pulse API at http://10.0.2.2:8000 or
+     open the voice socket at ws://10.0.2.2:8000 without this. The failure is
+     not a timeout; the connection is refused by policy before it is made.
+
+     Applied to the DEBUG source set only, by
+     scripts/android_debug_network_policy.sh. Release and profile builds keep
+     the platform default and are not weakened by this file.
+
+     Cleartext is permitted broadly rather than per host on purpose. The set of
+     hosts a development build may use is already constrained in code by
+     AppConfig._isLocalHost: loopback, the emulator aliases 10.0.2.2 and
+     10.0.3.2, and private LAN ranges for testing on a physical device. A fixed
+     domain list here would silently break the physical device path while
+     adding no protection a release build does not already have, because
+     AppConfig refuses a non-https endpoint outright for staging and
+     production. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

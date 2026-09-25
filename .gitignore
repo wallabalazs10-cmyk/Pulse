@@ -17,6 +17,10 @@ service-account*.json
 apps/pulse_client/config/staging.json
 apps/pulse_client/config/production.json
 
+# Local development overrides. Same variables as development.json, but this one
+# is where the Supabase values go -- so it must never be committed.
+apps/pulse_client/config/local.json
+
 # ---------------------------------------------------------------------------
 # Python
 # ---------------------------------------------------------------------------
