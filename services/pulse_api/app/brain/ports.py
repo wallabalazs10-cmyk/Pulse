@@ -181,7 +181,7 @@ class NullToolPort(NotImplementedPort):
     async def execute(
         self, tool_id: str, arguments: dict[str, Any], context: ExecutionContext
     ) -> dict[str, Any]:
-        raise NotImplementedError("Tool execution arrives in TASK 18.")
+        raise NotImplementedError("Tool execution is not wired for this turn")
 
     async def verify(
         self, tool_id: str, result: dict[str, Any], context: ExecutionContext

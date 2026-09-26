@@ -29,6 +29,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.brain.events import BrainEvent, ErrorCode, EventType, error
@@ -60,6 +61,8 @@ from app.conversation.repository import (
 )
 from app.model_gateway.gateway import ModelGateway
 from app.permissions.service import PermissionCenter
+from app.tools.gateway import BrainToolPort, ToolGateway
+from app.tools.registry import build_registry
 
 #: How many prior turns are replayed to the model. Bounded deliberately: the
 #: Context Engine (TASK 15) decides what is relevant, and until it exists a
@@ -368,6 +371,13 @@ class ConversationService:
         if self._knowledge is not None:
             ports.knowledge = BrainKnowledgePort(self._knowledge)  # type: ignore[assignment]
 
+        # Tools depend on nothing external: the registry, the gateway and the
+        # permission gate are all built from the caller's own session, so the
+        # port is supplied unconditionally. Nothing calls it until the
+        # orchestrator gains a write path; wiring it here means that path
+        # cannot later be added without the gateway in front of it.
+        ports.tools = _SessionScopedToolPort(self._database, user_id)
+
         return BrainOrchestrator(
             _SessionScopedPermissions(self._database, user_id),  # type: ignore[arg-type]
             ports,
@@ -396,6 +406,43 @@ class _SessionScopedPermissions:
             if scope is None:
                 return await center.check(capability)  # type: ignore[arg-type]
             return await center.check(capability, scope)  # type: ignore[arg-type]
+
+
+class _SessionScopedToolPort:
+    """Tool execution that opens its own short-lived session per call.
+
+    Same reasoning as :class:`_SessionScopedPermissions`: a streaming turn must
+    not hold a transaction, and the registry is built per authenticated
+    caller because every executor holds that caller's RLS-scoped session.
+    Each call therefore opens a session, builds the gateway in front of it and
+    delegates to :class:`BrainToolPort`, so the Brain reaches an executor only
+    through resolve, validation, permission, confirmation and verification.
+
+    The session closes when the call returns: a verified result is already
+    committed, and a refusal has written nothing.
+    """
+
+    __slots__ = ("_database", "_user_id")
+
+    def __init__(self, database: Database, user_id: UUID) -> None:
+        self._database = database
+        self._user_id = user_id
+
+    async def execute(
+        self, tool_id: str, arguments: dict[str, Any], context: ExecutionContext
+    ) -> dict[str, Any]:
+        async with self._database.authenticated_session(self._user_id) as session:
+            gateway = ToolGateway(build_registry(session), PermissionCenter(session))
+            return await BrainToolPort(gateway).execute(tool_id, arguments, context)
+
+    async def verify(self, tool_id: str, result: dict[str, Any], context: ExecutionContext) -> bool:
+        """Verification already happened inside :meth:`execute`.
+
+        Mirrors :meth:`BrainToolPort.verify`: a result only reaches the Brain
+        if the gateway verified it, so this needs no session of its own.
+        """
+        del tool_id, context
+        return bool(result)
 
 
 __all__ = ["HISTORY_WINDOW", "ConversationService", "TurnRequest", "TurnResult"]
