@@ -12,7 +12,10 @@ Two rules shape this module.
 permission, a capability or a risk level. Those are the routing table's to
 decide, and the orchestrator applies them through
 :meth:`Intent.with_server_authority` after this returns. The only fields this
-module fills are ``goal``, ``request_types`` and ``confidence``.
+module fills are ``goal``, ``request_types``, ``confidence`` and -- for an
+explicit request to remember something -- the ``entities`` that carry what to
+remember. Those entities are arguments, never authority: the tool gateway
+validates them against the tool's schema and checks the permission itself.
 
 **A failed understanding must not fail the turn.** Every error path -- provider
 unavailable, circuit open, malformed JSON, an unrecognised value -- falls back
@@ -26,7 +29,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Final
 
-from app.brain.intent import Confidence, ExecutionContext, Intent, RequestType
+from app.brain.intent import Confidence, Entity, ExecutionContext, Intent, RequestType
+from app.memory.repository import MemoryCategory
 from app.model_gateway.contracts import Message, ModelRequest
 from app.model_gateway.errors import ModelUnavailableError
 from app.model_gateway.gateway import ModelGateway
@@ -39,12 +43,11 @@ MAX_GOAL_LENGTH: Final = 200
 
 #: The only request types this extractor may produce.
 #:
-#: Write types (``MEMORY_UPDATE``, ``ACTION``, ``AUTOMATION``) are deliberately
-#: absent. ``Intent.is_write()`` makes the orchestrator stop the turn and ask
-#: for confirmation, and the tool execution that would follow does not exist
-#: yet. Classifying "remember that I prefer espresso" as a write would end that
-#: turn in a refusal rather than an answer -- worse than treating it as
-#: conversation. They become available when tools do.
+#: ``MEMORY_UPDATE`` is the one write: an explicit request to remember
+#: something, which the orchestrator executes through ``memory.save``. The
+#: other write types (``ACTION``, ``AUTOMATION``) stay absent until a tool
+#: exists behind them -- classifying a request as one would end the turn in a
+#: confirmation stop rather than an answer.
 #:
 #: ``VISION_ANALYSIS`` is absent because vision is out of MVP scope, and
 #: ``MIXED`` because it carries no routing information the union of real types
@@ -54,9 +57,22 @@ PERMITTED_REQUEST_TYPES: Final[frozenset[RequestType]] = frozenset(
         RequestType.CONVERSATION,
         RequestType.INFORMATION,
         RequestType.MEMORY_RETRIEVAL,
+        RequestType.MEMORY_UPDATE,
         RequestType.CLARIFICATION,
     }
 )
+
+#: Longest title the memory tool accepts (``memory.save`` schema).
+MAX_MEMORY_TITLE_LENGTH: Final = 200
+
+#: Longest summary the memory tool accepts.
+MAX_MEMORY_SUMMARY_LENGTH: Final = 4000
+
+#: Entity kinds that carry ``memory.save`` arguments. The ``memory.`` namespace
+#: is what the orchestrator maps onto the tool's arguments.
+MEMORY_TITLE_KIND: Final = "memory.title"
+MEMORY_SUMMARY_KIND: Final = "memory.summary"
+MEMORY_CATEGORY_KIND: Final = "memory.category"
 
 #: Classification instructions. Short on purpose: this call sits in front of
 #: every turn, and its latency is the user's latency.
@@ -66,7 +82,21 @@ EXTRACTION_PROMPT: Final = (
     "INFORMATION -- facts about the world that may need looking up.\n"
     "MEMORY_RETRIEVAL -- asking about something they told Pulse before, or "
     "about their own life, preferences or past.\n"
+    "MEMORY_UPDATE -- the person explicitly asks Pulse to remember, note or "
+    "save something for later, in any language. For example: "
+    "'Jegyezd meg, hogy szeretem a teát.' / 'Remember that I prefer tea.' / "
+    "'Merk dir, dass ich Tee mag.' / 'Souviens-toi que j'aime le thé.' / "
+    "'Recuerda que me gusta el té.' "
+    "Merely stating or discussing something is NOT a request to remember it: "
+    "'Szeretem a teát.', 'Miért szeretem a teát?' and 'Beszéljünk a teáról.' "
+    "are CONVERSATION.\n"
     "CLARIFICATION -- too ambiguous to act on without asking back.\n\n"
+    "When MEMORY_UPDATE applies, fill memory.title with the thing to remember "
+    "in the person's own words and language, without the request phrase "
+    "('szeretem a teát', not 'jegyezd meg, hogy szeretem a teát'). Never "
+    "invent or embellish; if the person did not say what to remember, leave "
+    "title null. summary is optional and only for detail the person gave. "
+    "category is optional; pick one only when it clearly fits.\n\n"
     "Several may apply. Judge the language the person used; do not translate. "
     "Set confidence HIGH only when the classification is obvious."
 )
@@ -88,13 +118,35 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
             "enum": ["HIGH", "MEDIUM", "LOW"],
             "description": "How sure the classification is.",
         },
+        "memory": {
+            "type": ["object", "null"],
+            "description": "Only for MEMORY_UPDATE: what the person asked to remember.",
+            "properties": {
+                "title": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": MAX_MEMORY_TITLE_LENGTH,
+                    "description": "The thing to remember, in the person's own words.",
+                },
+                "summary": {
+                    "type": ["string", "null"],
+                    "maxLength": MAX_MEMORY_SUMMARY_LENGTH,
+                    "description": "Optional detail the person gave. Never invented.",
+                },
+                "category": {
+                    "type": ["string", "null"],
+                    "enum": [*sorted(category.value for category in MemoryCategory), None],
+                },
+            },
+        },
     },
     "required": ["request_types", "confidence"],
 }
 
-#: Tokens allowed for the classification itself. A few enum values need very
-#: few; a larger budget would only buy latency.
-MAX_EXTRACTION_TOKENS: Final = 128
+#: Tokens allowed for the extraction itself. The classification needs very
+#: few; the budget exists for a memory title and summary in the person's own
+#: words, and a larger one would only buy latency.
+MAX_EXTRACTION_TOKENS: Final = 512
 
 
 def default_intent(text: str) -> Intent:
@@ -165,12 +217,21 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         return fallback
 
     request_types = _request_types_from(document.get("request_types"))
+    entities: tuple[Entity, ...] = ()
+    if RequestType.MEMORY_UPDATE in request_types:
+        entities = _memory_entities_from(document.get("memory"))
+        if not entities:
+            # A request to remember with nothing usable to remember. Rather
+            # than invent a title, the turn is answered as whatever else it
+            # was -- and as conversation when it was nothing else.
+            request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
     if not request_types:
         return fallback
 
     return Intent(
         goal=fallback.goal,
         request_types=request_types,
+        entities=entities,
         confidence=_confidence_from(document.get("confidence")),
     )
 
@@ -193,6 +254,48 @@ def _request_types_from(raw: object) -> tuple[RequestType, ...]:
     return tuple(kept)
 
 
+def _memory_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Entities carrying ``memory.save`` arguments, or nothing.
+
+    Nothing unless there is a usable title: a non-empty string within the
+    tool's limit. An over-long title is refused rather than truncated, because
+    a cut title can say something the person did not. Summary and category
+    are kept only when valid, and never substitute for a missing title.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    title = _bounded_text(raw.get("title"), MAX_MEMORY_TITLE_LENGTH)
+    if title is None:
+        return ()
+    entities = [Entity(MEMORY_TITLE_KIND, title)]
+    summary = _bounded_text(raw.get("summary"), MAX_MEMORY_SUMMARY_LENGTH)
+    if summary is not None:
+        entities.append(Entity(MEMORY_SUMMARY_KIND, summary))
+    category = _category_from(raw.get("category"))
+    if category is not None:
+        entities.append(Entity(MEMORY_CATEGORY_KIND, category.value))
+    return tuple(entities)
+
+
+def _bounded_text(raw: object, limit: int) -> str | None:
+    """``raw`` stripped, if it is a non-empty string no longer than ``limit``."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text or len(text) > limit:
+        return None
+    return text
+
+
+def _category_from(raw: object) -> MemoryCategory | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        return MemoryCategory(raw.strip().upper())
+    except ValueError:
+        return None
+
+
 def _confidence_from(raw: object) -> Confidence:
     """LOW unless the provider clearly said otherwise."""
     if not isinstance(raw, str):
@@ -206,6 +309,9 @@ def _confidence_from(raw: object) -> Confidence:
 __all__ = [
     "EXTRACTION_PROMPT",
     "INTENT_SCHEMA",
+    "MEMORY_CATEGORY_KIND",
+    "MEMORY_SUMMARY_KIND",
+    "MEMORY_TITLE_KIND",
     "PERMITTED_REQUEST_TYPES",
     "ModelIntentExtractor",
     "default_intent",

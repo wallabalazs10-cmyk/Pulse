@@ -79,6 +79,15 @@ Durable across replicas and restarts, because the guarantee lives in the
 database rather than in a process cache. A turn id belonging to another user
 simply is not visible under RLS, so guessing one gains nothing.
 
+**Scope limit (M7.2).** The turn id protects the *turn*, not what the Brain does
+during it. Two things follow:
+
+- a memory saved by a turn (`docs/brain.md` §11) is not keyed to the turn id;
+- the current client sends no `turn_id`.
+
+So a request retried after a successful save can save the memory twice. This is
+a known gap, not intended behaviour (ADR 0003, decision D).
+
 ---
 
 ## 4. Streaming and cancellation

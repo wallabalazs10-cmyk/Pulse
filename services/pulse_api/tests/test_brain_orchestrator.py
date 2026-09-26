@@ -293,23 +293,29 @@ def test_an_unimplemented_capability_is_still_routed_as_unavailable() -> None:
 # Writes and confidence
 # ---------------------------------------------------------------------------
 async def test_a_write_stops_for_confirmation() -> None:
-    """Brain v0.6 §52: side effects are not performed without confirmation."""
+    """Brain v0.6 §52: side effects are not performed without confirmation.
+
+    An ACTION has no tool behind it yet, so the run stops and asks. A write
+    that does have a tool (``memory.save``) is executed under the tool's own
+    confirmation policy -- see ``test_brain_write_execution.py``.
+    """
     brain = BrainOrchestrator(
-        FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
+        FakePermissions(),  # type: ignore[arg-type]
         BrainPorts(
             intent_extractor=StubExtractor(
                 Intent(
-                    request_types=(RequestType.MEMORY_UPDATE,),
+                    request_types=(RequestType.ACTION,),
                     confidence=Confidence.HIGH,
                 )
             )
         ),
     )
 
-    result = await brain.handle("remember that I like tea", context())
+    result = await brain.handle("turn on the lights", context())
 
     assert result.final_state is BrainState.CLARIFICATION
     assert result.succeeded is False
+    assert EventType.TOOL_STATUS not in [e.type for e in result.events]
 
 
 async def test_low_confidence_blocks_a_risky_request() -> None:

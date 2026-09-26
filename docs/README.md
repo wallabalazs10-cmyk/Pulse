@@ -2,7 +2,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `decisions/` | Architecture Decision Records. `0001` is the canonical baseline every task must respect. |
+| `decisions/` | Architecture Decision Records. `0001` is the canonical baseline every task must respect. `0003` records the explicit memory write path (M7.2). |
 | `environments.md` | Environment and configuration reference: variables, scopes, local/staging/production setup. |
 | `authentication.md` | Token verification, JWKS caching, device registration and revocation, the identity chain. |
 | `brain.md` | Orchestration boundary: intent schema, state machine, routing, ports, event contract, decision trace. |

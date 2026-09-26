@@ -22,9 +22,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.brain.intent import ExecutionContext, RiskLevel
-from app.permissions.capabilities import Capability
+from app.brain.errors import ToolFailed
+from app.brain.intent import ExecutionContext
 from app.permissions.service import PermissionCenter
+from app.telemetry.logging import log_event
+from app.telemetry.metrics import TOOL_INVOCATIONS, metrics
 from app.tools.contracts import (
     ToolDefinition,
     ToolInvocation,
@@ -38,8 +40,6 @@ from app.tools.errors import (
     ToolPermissionError,
     ToolVerificationError,
 )
-from app.telemetry.logging import log_event
-from app.telemetry.metrics import TOOL_INVOCATIONS, metrics
 from app.tools.registry import ToolRegistry
 from app.tools.validation import validate
 
@@ -211,8 +211,11 @@ class BrainToolPort:
 
     The port's ``execute`` returns a plain dict, so a refusal could easily be
     flattened into something that looks like a result. It is not: a refusal
-    raises, and the Brain's own state machine turns that into a failure rather
-    than a completed action.
+    raises :class:`~app.brain.errors.ToolFailed` -- a ``BrainError`` the
+    orchestrator already knows how to report, carrying ``TOOL_FAILED`` and the
+    gateway's user-safe message -- so the Brain's own state machine turns it
+    into a failure rather than a completed action, and never into an
+    ``INTERNAL_ERROR`` that hides which step refused.
     """
 
     __slots__ = ("_gateway",)
@@ -227,7 +230,13 @@ class BrainToolPort:
             ToolInvocation(tool_id=tool_id, arguments=arguments), context
         )
         if not result.succeeded:
-            raise ToolExecutionError(result.message)
+            # ``result.message`` is the gateway's user-safe text; the exception
+            # that caused the refusal, if any, stayed in the gateway's log.
+            raise ToolFailed(
+                result.message,
+                tool_id=result.tool_id,
+                failed_step=result.failed_step,
+            )
         return result.data
 
     async def verify(

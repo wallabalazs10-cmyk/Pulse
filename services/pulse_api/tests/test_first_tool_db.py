@@ -17,6 +17,8 @@ import pytest
 from pydantic import SecretStr
 
 from app.auth.devices import ProfileRegistry
+from app.brain.errors import BrainError, ToolFailed
+from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext, RiskLevel
 from app.common.config import Settings
 from app.common.database import Database
@@ -377,12 +379,18 @@ async def test_the_brain_port_can_run_the_tool(database: Database) -> None:
 async def test_the_brain_port_raises_without_permission(
     database: Database,
 ) -> None:
-    from app.tools.errors import ToolExecutionError
-
+    """The refusal reaches the Brain as ``ToolFailed`` -- a ``BrainError`` with
+    ``TOOL_FAILED`` -- carrying the gateway's safe permission message."""
     user_id = await _user(database, memory=False)
 
     async with database.authenticated_session(user_id) as session:
-        with pytest.raises(ToolExecutionError):
+        with pytest.raises(ToolFailed) as denied:
             await BrainToolPort(gateway(session)).execute(
                 TOOL_ID, ARGS, context(user_id)
             )
+
+    assert isinstance(denied.value, BrainError)
+    assert denied.value.code is ErrorCode.TOOL_FAILED
+    assert denied.value.failed_step == "permission"
+    assert denied.value.tool_id == TOOL_ID
+    assert denied.value.user_message == "I need permission for LONG_TERM_MEMORY to do that."

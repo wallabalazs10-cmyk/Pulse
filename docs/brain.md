@@ -49,7 +49,7 @@ RECEIVED
   → INFORMATION_GATHERING  independent reads in parallel
   → CONFIDENCE_EVALUATION  low confidence blocks risky action
   → [ACTION_CONFIRMATION]  writes only
-  → [EXECUTION]            tools (TASK 18)
+  → [EXECUTION]            tools (TASK 18; reached for memory.save from M7.2, §11)
   → [VERIFICATION]         confirm the result, don't trust it (v0.6 §53)
   → RESPONSE_GENERATION
   → COMPLETE
@@ -125,7 +125,7 @@ without the orchestrator changing shape (Brain v0.4 §32/§37).
 | `ContextResolver` | TASK 15 |
 | `MemoryPort` | TASK 12–13 |
 | `KnowledgePort` | TASK 16 |
-| `ToolPort` | TASK 18 |
+| `ToolPort` | TASK 18; supplied to every turn from M7.1 (`_SessionScopedToolPort`, §11) |
 
 Every port has a null implementation. **These are not test doubles** — they are
 what a build that has not reached that task actually runs, and each reports its
@@ -178,9 +178,12 @@ No model calls, no provider adapters, no model router scoring, no tool
 execution, no plan state machine, no routes. The Brain registers nothing —
 conversation endpoints arrive in TASK 08.
 
-`ACTION_CONFIRMATION` currently terminates in `CLARIFICATION`: the confirmation
-UI and the tool gateway do not exist, so a write stops and asks rather than
-pretending to act.
+`ACTION_CONFIRMATION` originally terminated in `CLARIFICATION`, because the
+confirmation UI and the tool gateway did not exist. **Superseded in M7.2 (§11):**
+a write with a tool behind it (`MEMORY_UPDATE` → `memory.save`) is executed. A
+write with no tool behind it (`ACTION`, `AUTOMATION`, or a mixed request that
+contains one) still terminates in `CLARIFICATION`, so it stops and asks rather
+than pretending to act.
 
 ---
 
@@ -194,3 +197,93 @@ pretending to act.
 | `test_brain_events.py` | 7 tests: the exact event and error-code sets, trace correlation, immutability |
 
 None need a database or a model.
+
+---
+
+## 11. Write execution (M7.1–M7.2)
+
+M7.1 gave every conversation turn a real `ToolPort`. M7.2 made one write reachable
+from it: an **explicit** request to remember something. The decisions behind it —
+confirmation, argument source, scope, and the known gaps — are recorded in
+`docs/decisions/0003-explicit-memory-write-path.md`. M7.1 and M7.2 are
+development milestones, not product versions.
+
+### The verified path
+
+```
+"Jegyezd meg, hogy szeretem a teát."
+  → ModelIntentExtractor              structured output, validated
+  → RequestType.MEMORY_UPDATE
+  → Intent.entities                   memory.title / memory.summary / memory.category
+  → BrainOrchestrator                 server authority → MEMORY_WRITE, LONG_TERM_MEMORY, MEDIUM
+  → PERMISSION_CHECK                  _SessionScopedPermissions
+  → CONFIDENCE_EVALUATION             LOW + MEDIUM is refused here
+  → ACTION_CONFIRMATION               per tool definition (gateway), no Brain round-trip
+  → EXECUTION                         _SessionScopedToolPort → authenticated_session(user_id)
+                                      → ToolGateway → PermissionCenter → memory.save → PostgreSQL
+  → VERIFICATION                      read-back inside the gateway; port.verify() must agree
+  → RESPONSE_GENERATION               deterministic "Saved: <title>", no model call
+  → COMPLETE
+```
+
+### Who is responsible for what
+
+| Stage | Where | What it guarantees |
+|---|---|---|
+| Extraction | `app/conversation/extraction.py` | Only `MEMORY_UPDATE` among write types. Title kept only if a non-empty string ≤ 200 chars (refused, never truncated); summary ≤ 4000; category only from `MemoryCategory`. No usable title → `MEMORY_UPDATE` is dropped, never invented. Proposes no permission, capability or risk. |
+| Authorization | routing table, `_SessionScopedPermissions`, `PermissionCenter`, `MemoryService` | `LONG_TERM_MEMORY` is required by server-side routing and checked by the Brain, again by the gateway, and again by `MemoryService`. A denial in the Brain answers with a permission explanation and never reaches the tool. |
+| Tool validation | `ToolGateway` | Arguments come from `memory.*` entities only and are validated against `memory.save`'s schema (`additionalProperties: false`). Confirmation follows the tool definition; `memory.save` requires none. |
+| Persistence | `_SessionScopedToolPort`, `memory.save`, `MemoryService` | One short-lived, RLS-scoped transaction per call, bound to the turn's user. Ownership comes from the session, never from the payload. The memory is labelled `EXPLICIT`, with a revision. |
+| Verification | `memory.save.verify`, `ToolGateway`, orchestrator | The gateway verifies by read-back before the transaction ends; the orchestrator also calls `ToolPort.verify()`, and `False` is a failure. |
+| Response | orchestrator | `Saved: <title>` from the executed arguments, then `response_completed`. The response generator is not called. |
+
+`handle()` and `stream()` share one helper (`_execute_write`), so the tool call,
+verification, error mapping and reply cannot drift between them.
+
+### Events and error mapping
+
+`tool_status` (the existing event) carries `started` before execution, then
+`completed` after verification or `failed` on any failure. A failure never
+yields `response_completed`, so no assistant turn is stored.
+
+| What happened | State | Error code | Message |
+|---|---|---|---|
+| Gateway refused (validation, permission, execution) | `FAILURE` | `TOOL_FAILED` | the gateway's user-safe `ToolResult.message` |
+| Executed but not verified | `FAILURE` | `TOOL_FAILED` | "The action ran but I couldn't confirm it worked." |
+| Tool definition requires confirmation | `FAILURE` | `VALIDATION_ERROR` | the gateway's question |
+| Unexpected exception | `FAILURE` | `INTERNAL_ERROR` | "Something went wrong on my side." |
+
+Tool refusals reach the Brain as `ToolFailed` (a `BrainError` carrying
+`tool_id` and `failed_step`). Exception text, stack traces and SQL stay in the
+server log. The decision trace records tool ids and step names, never the title.
+
+### Rollback boundary
+
+`_SessionScopedToolPort` runs each call inside `authenticated_session`, whose
+transaction rolls back when an exception leaves it. Any refusal is raised as
+`ToolFailed` *inside* that block, so a write that fails after its insert — or
+that is inserted but not verified — leaves **no memory row and no revision**.
+Consequence: the "action ran" wording for an unverified write is conservative.
+The row was rolled back, and the user is not told it was saved.
+
+### Verified by
+
+| File | What it proves |
+|---|---|
+| `test_brain_errors.py` | `ToolFailed` carries `TOOL_FAILED`; named failures have distinct codes |
+| `test_tool_gateway.py`, `test_tool_wiring.py` | The Brain port raises `ToolFailed` with the safe message and the failing step; success unchanged |
+| `test_brain_write_execution.py` | The write path through `handle()` and `stream()`: one execution, verification honoured, event order, error mapping, no leaked exception text, parity of events and payloads, no Brain confirmation round-trip |
+| `test_intent_extraction.py` | `MEMORY_UPDATE` extraction in five languages (scripted), conversation stays conversation, title/summary/category validation, no invented titles, `ACTION`/`AUTOMATION` still excluded |
+| `test_memory_write_contract.py` | Real extractor output consumed by the real orchestrator; the arguments pass `memory.save`'s schema |
+| `test_memory_write_pipeline_db.py` | 8 PostgreSQL tests through `ConversationService._build_brain`: save via `handle()` and `stream()`, a full `stream_turn` storing the reply, permission denial (Brain and gateway), RLS isolation, rollback after a mid-write failure, rollback of an unverified write |
+
+Only the model gateway is scripted. The real model's classification of explicit
+memory requests has **not** been measured.
+
+### Not done here
+
+Retry idempotency (a retried request can save twice) · `ACTION`, `AUTOMATION` or
+any other tool · a confirmation round-trip or UI · sensitive-content screening on
+the explicit path · localisation of the `Saved:` prefix · a dedicated
+low-confidence error code (a LOW-confidence `MEMORY_UPDATE` is refused, but with
+`INTERNAL_ERROR`). `FEATURE_ACTIONS` does not gate this path.

@@ -31,9 +31,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Any, Final
 
 from app.brain import routing
-from app.brain.errors import BrainError, CapabilityUnavailable, PermissionRequired
+from app.brain.errors import (
+    BrainError,
+    CapabilityUnavailable,
+    ConfirmationRequired,
+    PermissionRequired,
+    ToolFailed,
+)
 from app.brain.events import (
     BrainEvent,
     ErrorCode,
@@ -42,6 +49,7 @@ from app.brain.events import (
     response_completed,
     response_started,
     text_delta,
+    tool_status,
 )
 from app.brain.intent import (
     Confidence,
@@ -68,6 +76,23 @@ from app.brain.states import BrainState, StateMachine
 from app.brain.trace import DecisionTrace
 from app.permissions.capabilities import Capability, DecisionReason
 from app.permissions.service import PermissionCenter
+
+#: The one tool behind each write capability. A write capability with no entry
+#: here has no tool yet (``tools`` -- ACTION and AUTOMATION), and a request that
+#: needs it stops and asks rather than pretending to act.
+WRITE_TOOLS: Final[dict[str, str]] = {routing.BrainCapability.MEMORY_WRITE: "memory.save"}
+
+#: Every capability that implies a side effect, mapped or not.
+_WRITE_CAPABILITIES: Final[frozenset[str]] = frozenset(
+    {routing.BrainCapability.MEMORY_WRITE, routing.BrainCapability.TOOLS}
+)
+
+#: What an executed but unverified write reports. Mirrors the gateway's own
+#: wording so the two paths read the same to a user.
+UNVERIFIED_MESSAGE: Final = "The action ran but I couldn't confirm it worked."
+
+#: What a write with no tool behind it tells the user.
+CONFIRMATION_MESSAGE: Final = "This would change something, so I need you to confirm it first."
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,20 +189,29 @@ class BrainOrchestrator:
             self._evaluate_confidence(intent, machine, trace)
 
             if intent.is_write():
-                # Side effects need a confirmation step and a verified result
-                # (Brain v0.6 §52-53). Neither exists until TASK 18, so the run
-                # stops here rather than pretending to act.
-                machine.transition(BrainState.ACTION_CONFIRMATION)
-                trace.record(machine.state, "CONFIRMATION_REQUIRED")
-                machine.transition(BrainState.CLARIFICATION)
-                trace.record(machine.state, "AWAITING_USER_CONFIRMATION")
+                tool_id = _write_tool_for(intent)
+                if tool_id is None:
+                    # A write with no tool behind it (ACTION, AUTOMATION). The
+                    # run stops and asks rather than pretending to act.
+                    self._stop_for_confirmation(machine, trace)
+                    return BrainResult(
+                        final_state=machine.state,
+                        intent=intent,
+                        information=information,
+                        events=tuple(events),
+                        trace=trace,
+                        user_message=CONFIRMATION_MESSAGE,
+                    )
+
+                async for event in self._execute_write(tool_id, intent, context, machine, trace):
+                    events.append(event)
                 return BrainResult(
                     final_state=machine.state,
                     intent=intent,
                     information=information,
                     events=tuple(events),
                     trace=trace,
-                    user_message="This would change something, so I need you to confirm it first.",
+                    user_message=_text_of(events),
                 )
 
             machine.transition(BrainState.RESPONSE_GENERATION)
@@ -268,15 +302,14 @@ class BrainOrchestrator:
             self._evaluate_confidence(intent, machine, trace)
 
             if intent.is_write():
-                machine.transition(BrainState.ACTION_CONFIRMATION)
-                trace.record(machine.state, "CONFIRMATION_REQUIRED")
-                machine.transition(BrainState.CLARIFICATION)
-                trace.record(machine.state, "AWAITING_USER_CONFIRMATION")
-                yield error(
-                    context.trace_id,
-                    ErrorCode.VALIDATION_ERROR,
-                    "This would change something, so I need you to confirm it first.",
-                )
+                tool_id = _write_tool_for(intent)
+                if tool_id is None:
+                    self._stop_for_confirmation(machine, trace)
+                    yield error(context.trace_id, ErrorCode.VALIDATION_ERROR, CONFIRMATION_MESSAGE)
+                    return
+
+                async for event in self._execute_write(tool_id, intent, context, machine, trace):
+                    yield event
                 return
 
             machine.transition(BrainState.RESPONSE_GENERATION)
@@ -494,6 +527,98 @@ class BrainOrchestrator:
             unavailable=unavailable,
         )
 
+    def _stop_for_confirmation(self, machine: StateMachine, trace: DecisionTrace) -> None:
+        """End the run asking for confirmation (Brain v0.6 §52).
+
+        Used for a write that has no tool to run yet. The state machine ends in
+        ``CLARIFICATION``, a terminal state that did not deliver an answer, so
+        no caller can mistake it for success.
+        """
+        machine.transition(BrainState.ACTION_CONFIRMATION)
+        trace.record(machine.state, "CONFIRMATION_REQUIRED")
+        machine.transition(BrainState.CLARIFICATION)
+        trace.record(machine.state, "AWAITING_USER_CONFIRMATION")
+
+    async def _execute_write(
+        self,
+        tool_id: str,
+        intent: Intent,
+        context: ExecutionContext,
+        machine: StateMachine,
+        trace: DecisionTrace,
+    ) -> AsyncIterator[BrainEvent]:
+        """Run the one write the intent calls for, verify it, and answer.
+
+        Shared by :meth:`handle` and :meth:`stream` so the two cannot drift:
+        the same tool call, the same verification, the same error mapping and
+        the same reply. Yields the write's events; a failure raises, so the
+        caller's existing error handling reports it -- a failed write never
+        reaches ``COMPLETE`` and never yields ``response_completed``.
+
+        **Confirmation is decided by the tool definition, in the gateway.** The
+        Brain cannot see definitions, and a second copy of the policy here
+        would be a second place for it to drift. A tool whose definition
+        requires confirmation is refused at the gateway's ``confirmation`` step
+        before anything runs; that refusal comes back as
+        :class:`ConfirmationRequired`, not as a tool failure. ``memory.save``
+        declares no confirmation, so an explicit request to remember something
+        proceeds to execution.
+
+        **Verification is the port's contract** (Brain v0.6 §53). The gateway
+        verifies inside ``execute`` and the port's ``verify`` reports what it
+        established; a fake port may answer differently, and ``False`` is a
+        failure either way. Unknown is not success.
+
+        The reply is deterministic -- ``Saved: <title>`` from the arguments
+        that were actually executed -- so no second model call is made and
+        nothing is claimed that the tool did not do.
+        """
+        arguments = _tool_arguments(tool_id, intent)
+
+        machine.transition(BrainState.ACTION_CONFIRMATION)
+        trace.record(machine.state, "CONFIRMATION_PER_TOOL_DEFINITION", tool_id=tool_id)
+
+        machine.transition(BrainState.EXECUTION)
+        trace.record(machine.state, "TOOL_EXECUTING", tool_id=tool_id)
+        yield tool_status(context.trace_id, tool_id=tool_id, status="started")
+        try:
+            data = await self._ports.tools.execute(tool_id, arguments, context)
+        except ToolFailed as exc:
+            trace.record(
+                machine.state, "TOOL_REFUSED", tool_id=tool_id, step=exc.failed_step or "unknown"
+            )
+            yield tool_status(context.trace_id, tool_id=tool_id, status="failed")
+            if exc.failed_step == "confirmation":
+                raise ConfirmationRequired(exc.user_message) from exc
+            raise
+        except Exception:
+            # An unexpected error is reported by the caller as INTERNAL_ERROR,
+            # exactly as anywhere else in the loop. The tool did not complete.
+            trace.record(machine.state, "TOOL_ERROR", tool_id=tool_id)
+            yield tool_status(context.trace_id, tool_id=tool_id, status="failed")
+            raise
+
+        machine.transition(BrainState.VERIFICATION)
+        try:
+            verified = bool(await self._ports.tools.verify(tool_id, data, context))
+        except Exception:
+            trace.record(machine.state, "TOOL_VERIFICATION_ERROR", tool_id=tool_id)
+            yield tool_status(context.trace_id, tool_id=tool_id, status="failed")
+            raise
+        if not verified:
+            trace.record(machine.state, "TOOL_UNVERIFIED", tool_id=tool_id)
+            yield tool_status(context.trace_id, tool_id=tool_id, status="failed")
+            raise ToolFailed(UNVERIFIED_MESSAGE, tool_id=tool_id, failed_step="verification")
+        trace.record(machine.state, "TOOL_VERIFIED", tool_id=tool_id)
+        yield tool_status(context.trace_id, tool_id=tool_id, status="completed")
+
+        machine.transition(BrainState.RESPONSE_GENERATION)
+        trace.record(machine.state, "ASSEMBLE_ACTION_RESPONSE", tool_id=tool_id)
+        yield response_started(context.trace_id, response_mode=intent.response_mode.value)
+        yield text_delta(context.trace_id, _saved_message(arguments, data))
+        machine.transition(BrainState.COMPLETE)
+        yield response_completed(context.trace_id, state=machine.state.value)
+
     def _evaluate_confidence(
         self, intent: Intent, machine: StateMachine, trace: DecisionTrace
     ) -> None:
@@ -534,6 +659,57 @@ class BrainOrchestrator:
             trace=trace,
             user_message=message,
         )
+
+
+def _write_tool_for(intent: Intent) -> str | None:
+    """The tool to run for a write intent, or ``None`` when one is missing.
+
+    ``None`` whenever any required write capability has no tool: a mixed
+    request that needs both a memory write and an unimplemented action must
+    not half-run.
+    """
+    needed = intent.required_capabilities & _WRITE_CAPABILITIES
+    if not needed or not needed <= frozenset(WRITE_TOOLS):
+        return None
+    tools = {WRITE_TOOLS[capability] for capability in needed}
+    return tools.pop() if len(tools) == 1 else None
+
+
+def _tool_arguments(tool_id: str, intent: Intent) -> dict[str, Any]:
+    """Arguments for ``tool_id`` from the intent's entities.
+
+    An entity of kind ``<namespace>.<argument>`` -- ``memory.title`` for
+    ``memory.save`` -- becomes that argument. Nothing else is passed: the
+    gateway validates the result against the tool's schema, so an argument
+    the tool does not declare is refused there, not silently dropped here.
+    """
+    prefix = tool_id.split(".", 1)[0] + "."
+    return {
+        entity.kind[len(prefix) :]: entity.value
+        for entity in intent.entities
+        if entity.kind.startswith(prefix) and len(entity.kind) > len(prefix)
+    }
+
+
+def _saved_message(arguments: dict[str, Any], data: dict[str, Any]) -> str:
+    """The deterministic reply for a verified save: ``Saved: <title>``.
+
+    The title is the one that was executed, taken from the arguments; the
+    tool's own echo of it is the fallback. No model rephrases it.
+    """
+    title = arguments.get("title")
+    if not isinstance(title, str) or not title.strip():
+        title = data.get("title")
+    if isinstance(title, str) and title.strip():
+        return f"Saved: {title.strip()}"
+    return "Saved."
+
+
+def _text_of(events: list[BrainEvent]) -> str:
+    """The reply text carried by ``text_delta`` events, joined."""
+    return "".join(
+        str(event.payload.get("text", "")) for event in events if event.type is EventType.TEXT_DELTA
+    )
 
 
 def _permission_message(missing: frozenset[Capability]) -> str:

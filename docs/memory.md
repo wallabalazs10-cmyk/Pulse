@@ -209,6 +209,21 @@ repository with its own source type.
 For the same reason `SaveMemoryRequest` carries no `source_type`, `confidence`
 or `user_id`, and a structural test asserts it never gains one.
 
+### Explicit saves from conversation (M7.2)
+
+A person can also save a memory by asking in conversation (*"Jegyezd meg, hogy
+szeretem a teát."*). The Brain executes `memory.save` (`docs/tools.md` §9), which
+calls `MemoryService.save`. The result is therefore labelled `EXPLICIT` and gets
+its first revision like any other explicit save, and the same capability check
+applies. The title is the person's own words as extracted, and importance is
+the default 50.
+
+What this path does **not** do, by decision (ADR 0003): it runs no
+sensitive-content screening — that belongs to candidate detection (§8), not to a
+save the person asked for. It suppresses no duplicate titles. It is not
+idempotent under retry, so a retried request can create a second, identical
+memory. It is not automatic memory: §8 is unchanged and still unreachable.
+
 ### Content and index state are different facts
 
 The API reports `is_indexed` — whether a semantic vector exists — and never the

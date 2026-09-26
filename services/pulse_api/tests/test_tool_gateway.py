@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.brain.errors import BrainError, ToolFailed
+from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext, RiskLevel
 from app.permissions.capabilities import (
     Capability,
@@ -27,7 +29,7 @@ from app.tools.contracts import (
     ToolOutcome,
     ToolResult,
 )
-from app.tools.errors import ToolExecutionError, ToolValidationError
+from app.tools.errors import ToolValidationError
 from app.tools.gateway import BrainToolPort, ToolGateway
 from app.tools.registry import ToolRegistry, build_registry
 from app.tools.validation import validate
@@ -513,7 +515,7 @@ async def test_the_brain_port_raises_rather_than_returning_a_refusal() -> None:
     tools, _, _ = gateway()
     port = BrainToolPort(tools)
 
-    with pytest.raises(ToolExecutionError):
+    with pytest.raises(ToolFailed):
         await port.execute("unregistered", {}, context())
 
 
@@ -530,5 +532,94 @@ async def test_the_brain_port_raises_on_an_unverified_result() -> None:
     tools, _, _ = gateway(definition(), RecordingExecutor(verifies=False))
     port = BrainToolPort(tools)
 
-    with pytest.raises(ToolExecutionError):
+    with pytest.raises(ToolFailed):
         await port.execute("safe_tool", {"text": "hi"}, context())
+
+
+# ---------------------------------------------------------------------------
+# Brain port: failures reach the Brain as TOOL_FAILED, with a safe message
+# ---------------------------------------------------------------------------
+async def test_a_failed_execution_becomes_a_brain_error_with_tool_failed() -> None:
+    """The Brain reports ``BrainError`` by its ``code``. A tool refusal that is
+    not one falls through to ``INTERNAL_ERROR`` and hides which step refused."""
+    tools, _, _ = gateway(definition(), RecordingExecutor(fail=True))
+    port = BrainToolPort(tools)
+
+    with pytest.raises(ToolFailed) as failed:
+        await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert isinstance(failed.value, BrainError)
+    assert failed.value.code is ErrorCode.TOOL_FAILED
+    assert failed.value.tool_id == "safe_tool"
+    assert failed.value.failed_step == "execution"
+
+
+async def test_the_gateway_message_is_preserved_verbatim() -> None:
+    tools, _, _ = gateway(definition(), RecordingExecutor(fail=True))
+    port = BrainToolPort(tools)
+    result = await tools.invoke(
+        ToolInvocation(tool_id="safe_tool", arguments={"text": "hi"}), context()
+    )
+
+    with pytest.raises(ToolFailed) as failed:
+        await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert failed.value.user_message == result.message
+    assert str(failed.value) == result.message
+
+
+async def test_the_underlying_exception_does_not_leak_into_the_message() -> None:
+    """``RecordingExecutor`` raises ``RuntimeError("tool exploded")``. Neither
+    the type nor the text may reach the message the Brain shows the user."""
+    tools, _, _ = gateway(definition(), RecordingExecutor(fail=True))
+    port = BrainToolPort(tools)
+
+    with pytest.raises(ToolFailed) as failed:
+        await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert "exploded" not in failed.value.user_message
+    assert "RuntimeError" not in failed.value.user_message
+    assert "Traceback" not in failed.value.user_message
+
+
+async def test_a_verification_failure_is_distinguishable_from_execution() -> None:
+    tools, executor, _ = gateway(definition(), RecordingExecutor(verifies=False))
+    port = BrainToolPort(tools)
+
+    with pytest.raises(ToolFailed) as failed:
+        await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert executor.runs == 1
+    assert failed.value.code is ErrorCode.TOOL_FAILED
+    assert failed.value.failed_step == "verification"
+    assert failed.value.user_message == "The action ran but I couldn't confirm it worked."
+
+
+async def test_a_refusal_before_execution_names_its_own_step() -> None:
+    """Permission and validation refusals are not execution failures either."""
+    tools, executor, _ = gateway(definition(permissions=frozenset({Capability.LONG_TERM_MEMORY})))
+    port = BrainToolPort(tools)
+
+    with pytest.raises(ToolFailed) as denied:
+        await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert executor.runs == 0
+    assert denied.value.failed_step == "permission"
+
+    tools, executor, _ = gateway(definition())
+    with pytest.raises(ToolFailed) as invalid:
+        await BrainToolPort(tools).execute("safe_tool", {"text": 5}, context())
+
+    assert executor.runs == 0
+    assert invalid.value.failed_step == "validation"
+
+
+async def test_success_is_unchanged_by_the_error_mapping() -> None:
+    tools, executor, _ = gateway(definition(), RecordingExecutor(result={"id": "abc"}))
+    port = BrainToolPort(tools)
+
+    data = await port.execute("safe_tool", {"text": "hi"}, context())
+
+    assert data == {"id": "abc"}
+    assert executor.runs == 1
+    assert await port.verify("safe_tool", data, context()) is True

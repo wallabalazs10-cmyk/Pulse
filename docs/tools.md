@@ -71,6 +71,13 @@ Confirmation is carried on the invocation by the caller that obtained it from
 the user. The gateway cannot ask — and a gateway that assumed consent would
 defeat the purpose of asking.
 
+**From the Brain (M7.2).** The Brain adds no confirmation policy of its own; this
+section is the only one. Brain-originated invocations never carry `confirmed`,
+so a tool whose definition requires confirmation is refused at the
+`confirmation` step, and the question reaches the user as `VALIDATION_ERROR`.
+No such tool can yet complete through a conversation. `memory.save` requires
+none, so an explicit request to remember something is executed (ADR 0003).
+
 ---
 
 ## 5. Failure is never success
@@ -85,6 +92,13 @@ caller cannot read a failed operation as successful by checking the wrong one.
 not be confirmed is an attempt, not an outcome. A verifier that itself raises
 means *unverified*, because if the check is broken the honest answer is that
 Pulse does not know.
+
+**Into the Brain (M7.2).** `BrainToolPort.execute()` turns any refusal into
+`app.brain.errors.ToolFailed`. That is a `BrainError` carrying `TOOL_FAILED`,
+the result's user-safe `message`, and the `tool_id` and `failed_step`. The
+orchestrator reports it as a `TOOL_FAILED` error event rather than a generic
+`INTERNAL_ERROR`. The exception behind an execution failure stays in the
+gateway's log.
 
 ---
 
@@ -162,6 +176,17 @@ An executor holds the caller's RLS-scoped session, so the registry is built per
 request. A process-wide registry would need either a privileged connection — a
 security hole — or a session handed in at call time, which puts a database
 handle in every executor signature.
+
+### Reached from conversation (M7.2)
+
+A turn reaches `memory.save` through `_SessionScopedToolPort`
+(`app/conversation/service.py`). Each call opens one `authenticated_session` for
+the turn's user and builds the registry, the `PermissionCenter` and the gateway
+inside it. A refusal is raised inside that transaction, which therefore rolls
+back: a save that fails after its insert, or that is inserted but fails
+verification, leaves no memory and no revision. The database-backed tests in
+`test_memory_write_pipeline_db.py` prove both. The full path is in
+`docs/brain.md` §11.
 
 ### Routes
 

@@ -756,6 +756,65 @@ that documentation rather than pretending they are server vars.
 
 Still no staging, Supabase, provider, Flutter or PostgreSQL verification.
 
+## M7.2 — Explicit memory write path
+
+M7.2 is a development milestone, not a product version. Decisions:
+`docs/decisions/0003-explicit-memory-write-path.md`. Path and guarantees:
+`docs/brain.md` §11.
+
+Counts below are from one Windows run on 2026-09-26. The database tests ran
+against a **local, disposable** PostgreSQL 17 with pgvector (`TEST_DATABASE_URL`),
+never the Supabase project.
+
+| Item | Status |
+| --- | --- |
+| Real extractor → Brain → session-scoped port → gateway → `memory.save` → PostgreSQL (`test_memory_write_pipeline_db.py`) | **EXECUTED — 8 passed** |
+| Extraction, orchestrator write path, tool gateway and wiring, first-tool DB tests | **EXECUTED — 172 passed** |
+| Memory database suites | **EXECUTED — 98 passed** |
+| Conversation and Brain suites | **EXECUTED — 424 passed** |
+| Full backend suite | **EXECUTED — 1762 passed, 2 failed (both known, below)** |
+| `ruff check` with `src=["."]`, `ruff format --check`, `py_compile` on the M7.2 test module | **EXECUTED — clean** |
+| Real model classification of explicit memory requests (HU/EN/DE/FR/ES) | **PENDING — only a scripted model gateway was used** |
+| Live Supabase project | **PENDING — not exercised** |
+| Client handling of `tool_status` / the save reply on a device | **PENDING — no client change; unknown events are ignored by design** |
+| Cancellation or disconnect during `EXECUTION` | **PENDING — not tested** |
+
+What the database tests prove:
+
+- one memory per request, owned by the caller and labelled `EXPLICIT`;
+- the `Saved: <title>` reply, with no second model call;
+- the assistant turn is stored through `stream_turn`;
+- permission denial at the Brain and at the gateway, with no row written;
+- RLS isolation between two users;
+- **full rollback** of a write that fails after its insert, and of a write that
+  is inserted but not verified.
+
+**Known gaps, by decision (ADR 0003):**
+
+- no retry idempotency — a retried request can save twice, because `turn_id`
+  covers the turn only and the client does not send one;
+- no sensitive-content screening on the explicit path;
+- no duplicate-title suppression;
+- the `Saved:` prefix is not localised;
+- a LOW-confidence `MEMORY_UPDATE` is refused with `INTERNAL_ERROR` rather than
+  `INSUFFICIENT_CONFIDENCE`;
+- `FEATURE_ACTIONS` does not gate the path;
+- the reading of ADR 0001 invariant 5 is open for product-owner sign-off.
+
+**Known baseline, not caused by M7.2** — reported, not fixed:
+
+- full suite: `test_no_credential_shaped_string_in_templates_or_client` fails
+  because the local, gitignored `apps/pulse_client/config/local.json` holds a
+  JWT-shaped Supabase key;
+- full suite: `test_every_variable_in_the_backend_template_is_registered` fails
+  because `ANTHROPIC_WORKSPACE_ID` is in `.env.example` but not in
+  `app/common/env_registry.py`;
+- ruff with the repository config reports `I001` on test modules — an artifact
+  of `pyproject.toml` `src = ["app", "tests"]` (clean with `src = ["."]`);
+- `UP041` at `app/brain/orchestrator.py` (`asyncio.TimeoutError`);
+- pre-existing formatting drift (88-column wrapping against a 100-column limit);
+- the repository-wide mypy baseline.
+
 ---
 
 ## Open decisions, not defects
@@ -772,9 +831,9 @@ Still no staging, Supabase, provider, Flutter or PostgreSQL verification.
 | `SESSION` grants are not bound to a session id | Cleared at next session establishment. Binding to a specific session needs a column. |
 | Permission Center UI | TASK 05 delivers the backend only; the task specification also mentions client UI, but the canonical 30-task order gives it to TASK 22. |
 | Confidence is a band, not a number | Brain v0.5 §42 asks for calibration from evaluation data. Numeric thresholds arrive with TASK 13/14. |
-| Writes terminate in CLARIFICATION | Confirmation UI and the tool gateway do not exist until TASK 18/20, so a write stops and asks rather than pretending to act. |
+| Writes terminate in CLARIFICATION | **Partly resolved in M7.2.** `MEMORY_UPDATE` is executed through `memory.save` (ADR 0003). A write with no tool behind it (`ACTION`, `AUTOMATION`) still stops and asks. There is still no confirmation UI. |
 | No model router scoring | Brain v0.3/v0.5 specify weighted scoring. With one provider it is vacuous; the interface lands in TASK 07 and scoring when a second provider does. |
-| `MEMORY_WRITE` has no gathering path | Writes are executed, not gathered. The execution path arrives with TASK 12/18. |
+| `MEMORY_WRITE` has no gathering path | Writes are executed, not gathered. **Execution path resolved in M7.2** (`docs/brain.md` §11). |
 | Embedding Gateway | **Resolved.** Built as TASK 11-A. Provider OpenAI, model `text-embedding-3-small`, 1536 dimensions. |
 | Canonical memory task order | **TASK 11-A** Embedding Gateway · **TASK 11** schema + pgvector · **TASK 12** CRUD · **TASK 13** semantic retrieval + HNSW. |
 | HNSW recall under RLS | Deferred to TASK 13, which must include measured recall and mitigation (iterative index scans, exact fallback). Not solved in TASK 11. |

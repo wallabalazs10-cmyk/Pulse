@@ -17,10 +17,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.brain.errors import ToolFailed
+from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext
 from app.brain.ports import NullToolPort, ToolPort
 from app.conversation.service import ConversationService, _SessionScopedToolPort
-from app.tools.errors import ToolExecutionError
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 
@@ -88,15 +89,17 @@ def test_the_tool_port_is_bound_to_the_calling_user() -> None:
 # ---------------------------------------------------------------------------
 async def test_execute_opens_one_session_and_goes_through_the_gateway() -> None:
     """An unregistered tool is refused by the gateway's resolution step and the
-    port raises, exactly as ``BrainToolPort`` does. No executor is reached and
-    the session is released when the call returns."""
+    port raises ``ToolFailed``, exactly as ``BrainToolPort`` does. No executor
+    is reached and the session is released when the call returns."""
     database = FakeDatabase()
     port = _SessionScopedToolPort(database, USER)  # type: ignore[arg-type]
 
-    with pytest.raises(ToolExecutionError) as refused:
+    with pytest.raises(ToolFailed) as refused:
         await port.execute("not.a.tool", {}, context())
 
-    assert "isn't available" in str(refused.value)
+    assert "isn't available" in refused.value.user_message
+    assert refused.value.code is ErrorCode.TOOL_FAILED
+    assert refused.value.failed_step == "resolution"
     assert database.opened == 1
     assert database.closed == 1
     assert database.users == [USER]
@@ -108,7 +111,7 @@ async def test_a_second_call_opens_a_second_session() -> None:
     port = _SessionScopedToolPort(database, USER)  # type: ignore[arg-type]
 
     for _ in range(2):
-        with pytest.raises(ToolExecutionError):
+        with pytest.raises(ToolFailed):
             await port.execute("not.a.tool", {}, context())
 
     assert database.opened == 2

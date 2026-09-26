@@ -6,9 +6,10 @@ provider output, not about the provider.
 
 The rules under test:
 
-* only the four permitted request types survive, whatever the model says;
-* a write type can never be produced, so a turn cannot be diverted into a
-  confirmation path that has no implementation behind it;
+* only the permitted request types survive, whatever the model says;
+* the one write type, MEMORY_UPDATE, survives only with a usable title, and
+  the unimplemented writes (ACTION, AUTOMATION) never do, so a turn cannot be
+  diverted into a confirmation path that has no implementation behind it;
 * nothing the model returns becomes a permission, a capability or a risk level;
 * every failure -- unavailable, malformed, unrecognised -- leaves the turn with
   the same intent the Brain used before an extractor existed.
@@ -19,12 +20,20 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-from app.brain.intent import Confidence, ExecutionContext, Intent, RequestType
+import pytest
+
+from app.brain.intent import Confidence, Entity, ExecutionContext, Intent, RequestType
 from app.conversation.extraction import (
+    EXTRACTION_PROMPT,
+    INTENT_SCHEMA,
+    MEMORY_CATEGORY_KIND,
+    MEMORY_SUMMARY_KIND,
+    MEMORY_TITLE_KIND,
     PERMITTED_REQUEST_TYPES,
     ModelIntentExtractor,
     default_intent,
 )
+from app.memory.repository import MemoryCategory
 from app.model_gateway.contracts import ModelRequest, UnavailableReason
 from app.model_gateway.errors import ModelUnavailableError
 
@@ -54,10 +63,29 @@ def context() -> ExecutionContext:
     return ExecutionContext(request_id=uuid4(), user_id=uuid4())
 
 
-async def _extract(document: Any = None, error: Exception | None = None) -> Intent:
+async def _extract(
+    document: Any = None,
+    error: Exception | None = None,
+    text: str = "what did I want to buy?",
+) -> Intent:
     gateway = FakeGateway(document, error)
     extractor = ModelIntentExtractor(gateway)  # type: ignore[arg-type]
-    return await extractor.extract("what did I want to buy?", context())
+    return await extractor.extract(text, context())
+
+
+def memory_document(
+    title: object = "szeretem a teát",
+    *,
+    summary: object = None,
+    category: object = None,
+    request_types: list[str] | None = None,
+    confidence: str = "HIGH",
+) -> dict[str, Any]:
+    return {
+        "request_types": request_types or ["MEMORY_UPDATE"],
+        "confidence": confidence,
+        "memory": {"title": title, "summary": summary, "category": category},
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -99,17 +127,26 @@ async def test_several_types_are_kept_without_duplicates() -> None:
 # ---------------------------------------------------------------------------
 # The model cannot widen its own authority
 # ---------------------------------------------------------------------------
-async def test_a_write_type_is_dropped() -> None:
-    """A write would stop the turn for a confirmation nothing can complete."""
-    intent = await _extract(
-        {"request_types": ["MEMORY_UPDATE", "CONVERSATION"], "confidence": "HIGH"}
-    )
+async def test_an_unimplemented_write_type_is_dropped() -> None:
+    """ACTION would stop the turn for a confirmation nothing can complete."""
+    intent = await _extract({"request_types": ["ACTION", "CONVERSATION"], "confidence": "HIGH"})
 
     assert intent.request_types == (RequestType.CONVERSATION,)
     assert not intent.is_write()
 
 
-async def test_a_document_of_only_write_types_falls_back() -> None:
+async def test_a_memory_update_without_a_title_is_dropped() -> None:
+    """A request to remember with nothing to remember is not a write."""
+    intent = await _extract(
+        {"request_types": ["MEMORY_UPDATE", "CONVERSATION"], "confidence": "HIGH"}
+    )
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.entities == ()
+    assert not intent.is_write()
+
+
+async def test_a_document_of_only_unimplemented_write_types_falls_back() -> None:
     intent = await _extract({"request_types": ["ACTION", "AUTOMATION"], "confidence": "HIGH"})
 
     assert intent.request_types == (RequestType.CONVERSATION,)
@@ -143,6 +180,195 @@ async def test_only_permitted_types_are_offered_to_the_provider() -> None:
     assert gateway.schema is not None
     offered = gateway.schema["properties"]["request_types"]["items"]["enum"]
     assert set(offered) == {str(t) for t in PERMITTED_REQUEST_TYPES}
+
+
+# ---------------------------------------------------------------------------
+# MEMORY_UPDATE: an explicit request to remember, in any language
+# ---------------------------------------------------------------------------
+async def test_an_explicit_hungarian_memory_request_becomes_a_write() -> None:
+    intent = await _extract(
+        memory_document("szeretem a teát"), text="Jegyezd meg, hogy szeretem a teát."
+    )
+
+    assert intent.request_types == (RequestType.MEMORY_UPDATE,)
+    assert intent.is_write()
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
+    assert intent.confidence is Confidence.HIGH
+
+
+async def test_an_explicit_english_memory_request_becomes_a_write() -> None:
+    intent = await _extract(memory_document("I prefer tea"), text="Remember that I prefer tea.")
+
+    assert RequestType.MEMORY_UPDATE in intent.request_types
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "I prefer tea"),)
+
+
+@pytest.mark.parametrize(
+    ("text", "title"),
+    [
+        ("Merk dir, dass ich Tee mag.", "ich mag Tee"),
+        ("Souviens-toi que j'aime le thé.", "j'aime le thé"),
+        ("Recuerda que me gusta el té.", "me gusta el té"),
+    ],
+)
+async def test_the_contract_is_language_agnostic(text: str, title: str) -> None:
+    """The extractor carries whatever title the model returned, in the
+    person's language; nothing here matches on words."""
+    intent = await _extract(memory_document(title), text=text)
+
+    assert intent.request_types == (RequestType.MEMORY_UPDATE,)
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, title),)
+
+
+@pytest.mark.parametrize(
+    "text", ["Szeretem a teát.", "Miért szeretem a teát?", "Beszéljünk a teáról."]
+)
+async def test_ordinary_conversation_is_not_a_write(text: str) -> None:
+    """When the model classifies a statement as conversation, no memory
+    entity appears even if it filled the memory object anyway."""
+    document = {
+        "request_types": ["CONVERSATION"],
+        "confidence": "HIGH",
+        "memory": {"title": "szeretem a teát", "summary": None, "category": None},
+    }
+
+    intent = await _extract(document, text=text)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.entities == ()
+    assert not intent.is_write()
+
+
+async def test_the_prompt_defines_memory_update_as_explicit_and_multilingual() -> None:
+    assert "MEMORY_UPDATE" in EXTRACTION_PROMPT
+    for example in (
+        "Jegyezd meg, hogy szeretem a teát.",
+        "Remember that I prefer tea.",
+        "Merk dir, dass ich Tee mag.",
+        "Souviens-toi que j'aime le thé.",
+        "Recuerda que me gusta el té.",
+    ):
+        assert example in EXTRACTION_PROMPT
+    for counter_example in ("Szeretem a teát.", "Miért szeretem a teát?", "Beszéljünk a teáról."):
+        assert counter_example in EXTRACTION_PROMPT
+    assert "invent" in EXTRACTION_PROMPT
+
+
+async def test_a_title_alone_is_enough() -> None:
+    intent = await _extract(memory_document("szeretem a teát"))
+
+    assert [e.kind for e in intent.entities] == [MEMORY_TITLE_KIND]
+
+
+async def test_a_summary_is_carried_with_the_title() -> None:
+    intent = await _extract(memory_document("szeretem a teát", summary="főleg zöld teát"))
+
+    assert intent.entities == (
+        Entity(MEMORY_TITLE_KIND, "szeretem a teát"),
+        Entity(MEMORY_SUMMARY_KIND, "főleg zöld teát"),
+    )
+
+
+async def test_a_category_is_carried_from_the_existing_vocabulary() -> None:
+    intent = await _extract(
+        memory_document("szeretem a teát", summary="főleg zöld teát", category="preference")
+    )
+
+    assert intent.entities == (
+        Entity(MEMORY_TITLE_KIND, "szeretem a teát"),
+        Entity(MEMORY_SUMMARY_KIND, "főleg zöld teát"),
+        Entity(MEMORY_CATEGORY_KIND, MemoryCategory.PREFERENCE.value),
+    )
+
+
+async def test_an_unknown_category_is_dropped_not_invented() -> None:
+    intent = await _extract(memory_document("szeretem a teát", category="BEVERAGES"))
+
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
+
+
+async def test_the_schema_offers_only_the_existing_categories() -> None:
+    offered = INTENT_SCHEMA["properties"]["memory"]["properties"]["category"]["enum"]
+
+    assert set(offered) == {c.value for c in MemoryCategory} | {None}
+
+
+@pytest.mark.parametrize("title", [None, "", "   ", 42, ["szeretem a teát"]])
+async def test_a_missing_or_invalid_title_drops_the_write(title: object) -> None:
+    """No placeholder is ever manufactured for a title the person did not give."""
+    intent = await _extract(memory_document(title, summary="részlet", category="PREFERENCE"))
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.confidence is Confidence.LOW
+    assert intent.entities == ()
+
+
+async def test_a_missing_title_keeps_the_other_classifications() -> None:
+    intent = await _extract(
+        memory_document(None, request_types=["MEMORY_UPDATE", "MEMORY_RETRIEVAL"])
+    )
+
+    assert intent.request_types == (RequestType.MEMORY_RETRIEVAL,)
+    assert intent.entities == ()
+    assert intent.confidence is Confidence.HIGH
+
+
+async def test_a_memory_object_that_is_not_an_object_drops_the_write() -> None:
+    document = {"request_types": ["MEMORY_UPDATE"], "confidence": "HIGH", "memory": "tea"}
+
+    intent = await _extract(document)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.entities == ()
+
+
+async def test_an_over_long_title_is_refused_not_truncated() -> None:
+    """A cut title can say something the person did not (memory.save's own
+    limit is 200); the write is dropped instead."""
+    intent = await _extract(memory_document("x" * 201))
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.entities == ()
+
+
+async def test_a_title_at_the_limit_is_kept_verbatim() -> None:
+    intent = await _extract(memory_document("x" * 200))
+
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "x" * 200),)
+
+
+async def test_a_title_is_stripped_but_not_rewritten() -> None:
+    intent = await _extract(memory_document("  szeretem a teát  "))
+
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
+
+
+async def test_an_over_long_summary_is_dropped_but_the_title_kept() -> None:
+    intent = await _extract(memory_document("szeretem a teát", summary="y" * 4001))
+
+    assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
+
+
+async def test_action_and_automation_remain_excluded() -> None:
+    assert RequestType.ACTION not in PERMITTED_REQUEST_TYPES
+    assert RequestType.AUTOMATION not in PERMITTED_REQUEST_TYPES
+    assert RequestType.VISION_ANALYSIS not in PERMITTED_REQUEST_TYPES
+    assert RequestType.MEMORY_UPDATE in PERMITTED_REQUEST_TYPES
+
+    intent = await _extract(memory_document("x", request_types=["MEMORY_UPDATE", "ACTION"]))
+
+    assert intent.request_types == (RequestType.MEMORY_UPDATE,)
+
+
+async def test_a_memory_write_still_proposes_no_authority() -> None:
+    """Master §7 holds for the write too: the entities are arguments, and the
+    permission, capability and risk still come from the routing table."""
+    intent = await _extract(memory_document("szeretem a teát"))
+    empty = Intent()
+
+    assert intent.required_permissions == empty.required_permissions
+    assert intent.required_capabilities == empty.required_capabilities
+    assert intent.risk_level is empty.risk_level
 
 
 # ---------------------------------------------------------------------------
