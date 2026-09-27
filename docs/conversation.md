@@ -79,14 +79,22 @@ Durable across replicas and restarts, because the guarantee lives in the
 database rather than in a process cache. A turn id belonging to another user
 simply is not visible under RLS, so guessing one gains nothing.
 
-**Scope limit (M7.2).** The turn id protects the *turn*, not what the Brain does
-during it. Two things follow:
+**Since M8.1 the turn id keys the whole turn** (ADR 0003 addendum). A memory
+saved by the turn is stored under an id derived from the turn id, the assistant
+reply under `uuid5(ASSISTANT_TURN_NAMESPACE, user_turn_id)`, and a replayed
+`turn_id` *completes* the turn instead of refusing it:
 
-- a memory saved by a turn (`docs/brain.md` §11) is not keyed to the turn id;
-- the current client sends no `turn_id`.
+- reply stored → streamed back verbatim, no model call (`response_started`
+  carries `replayed: true`);
+- no reply but the turn's memory exists → `Saved: <title>` reconstructed from it,
+  persisted as the reply, no model call;
+- neither → the Brain runs again for the same turn; its write is idempotent, so
+  the outcome is one memory and one reply.
 
-So a request retried after a successful save can save the memory twice. This is
-a known gap, not intended behaviour (ADR 0003, decision D).
+A `turn_id` naming a reply or another conversation's turn is still refused as
+already sent. **The current client sends no `turn_id`** (M8.2), so from the app a
+re-send is still a new turn; from any caller that supplies one, the guarantee is
+end to end.
 
 ---
 
@@ -251,9 +259,11 @@ reached and no completion is invented.
 
 ### Idempotency
 
-The assistant turn id is `uuid5` of the request id. Deterministic, so a
-duplicated or retried request derives the same id and the primary key refuses
-the second — idempotency in the database, exactly as for user turns.
+The assistant turn id is `uuid5` of the **user turn id** (M8.1; it was the
+request id before). Deterministic, so a duplicated or retried request for the
+same turn derives the same id and the primary key refuses the second — and a
+replay finds the stored reply under it. Idempotency in the database, exactly as
+for user turns.
 
 ### Retry compatibility
 

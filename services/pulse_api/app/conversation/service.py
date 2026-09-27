@@ -33,11 +33,19 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
-from app.brain.events import BrainEvent, ErrorCode, EventType, error
-from app.brain.intent import ExecutionContext
+from app.brain.events import (
+    BrainEvent,
+    ErrorCode,
+    EventType,
+    error,
+    response_completed,
+    text_delta,
+)
+from app.brain.intent import ExecutionContext, ResponseMode
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
-from app.common.database import Database
-from app.conversation.completion import TurnCompletion
+from app.brain.states import BrainState
+from app.common.database import AuthenticatedSession, Database
+from app.conversation.completion import TurnCompletion, assistant_turn_id_for
 from app.conversation.extraction import ModelIntentExtractor
 from app.conversation.generation import ModelResponseGenerator
 from app.context.resolver import (
@@ -48,7 +56,9 @@ from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.brain_port import BrainKnowledgePort
 from app.knowledge.gateway import KnowledgeGateway
 from app.memory.brain_port import BrainMemoryPort
+from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.indexing import schedule_index_after_commit
+from app.memory.service import MemoryService
 from app.telemetry.logging import log_event
 from app.telemetry.metrics import (
     TIME_TO_FIRST_TOKEN,
@@ -164,40 +174,60 @@ class ConversationService:
            what was stored.
         3. **Run the Brain**, which decides and streams.
         4. **Persist the assistant turn** only on ``response_completed``, in a
-           fresh transaction.
-        """
-        context = ExecutionContext(
-            request_id=request_id or uuid4(),
-            user_id=user_id,
-            conversation_id=request.conversation_id,
-        )
+           fresh transaction, under an id derived from the user turn's id.
 
-        # -- 1 and 2: persist the user turn, read history, then let go of the
-        # transaction. Nothing below this block holds a database connection.
+        **A replayed ``turn_id`` completes the turn instead of refusing it**
+        (M8.1, ADR 0003 addendum). The client retries after a cut-off with the
+        same id, and what it needs is the answer to that turn, not an error:
+
+        - the reply is already stored -> it is streamed back verbatim, with no
+          model call and nothing written (D1);
+        - no reply, but the turn already saved its memory -> the deterministic
+          ``Saved: <title>`` is reconstructed from that memory and persisted as
+          the reply, with no model call (D2');
+        - neither -> the Brain runs again for the *same* turn. Its write is
+          keyed to the turn id, so a memory it saves is the one it would have
+          saved the first time, never a second one.
+
+        A ``turn_id`` that names another conversation's turn, or a reply, is
+        still refused as already sent: it cannot be this request's turn.
+        """
+        request_id = request_id or uuid4()
+        trace_id = str(request_id)
+
+        # -- 1 and 2: persist the user turn (or find it, on replay), read
+        # history, then let go of the transaction. Nothing below this block
+        # holds a database connection.
         async with self._database.authenticated_session(user_id) as session:
             repository = ConversationRepository(session)
+            user_turn: Turn | None = None
+            recovered: str | None = None
 
             if request.turn_id is not None:
                 existing = await repository.find_turn(request.turn_id)
                 if existing is not None:
-                    # Replay. The turn is already recorded; re-running the
-                    # model would bill twice and could contradict what the user
-                    # already saw.
-                    yield error(
-                        context.trace_id,
-                        ErrorCode.VALIDATION_ERROR,
-                        "That message was already sent.",
-                        turn_id=str(existing.id),
-                    )
-                    return
+                    if (
+                        existing.role != USER_ROLE
+                        or existing.conversation_id != request.conversation_id
+                    ):
+                        yield error(
+                            trace_id,
+                            ErrorCode.VALIDATION_ERROR,
+                            "That message was already sent.",
+                            turn_id=str(existing.id),
+                        )
+                        return
+                    user_turn = existing
+                    recovered = await self._recover_reply(session, repository, existing)
 
-            await repository.append_turn(
-                conversation_id=request.conversation_id,
-                role=USER_ROLE,
-                content=request.text,
-                language=request.language,
-                turn_id=request.turn_id,
-            )
+            if user_turn is None:
+                user_turn = await repository.append_turn(
+                    conversation_id=request.conversation_id,
+                    role=USER_ROLE,
+                    content=request.text,
+                    language=request.language,
+                    turn_id=request.turn_id,
+                )
             # Only the window, and from the correct end. Fetching ascending
             # and slicing the tail returned the oldest-of-the-first-hundred
             # once a conversation passed the limit, so the model stopped
@@ -206,38 +236,54 @@ class ConversationService:
                 request.conversation_id, limit=self._history_window or 1
             )
 
-        window = history if self._history_window else []
-
-        # -- 3: orchestrate. The Brain owns every decision; the generator only
-        # turns an approved intent into words.
-        brain = self._build_brain(user_id, window)
         completion = TurnCompletion()
-
         started = time.monotonic()
-        first_token_recorded = False
 
-        try:
-            async for event in brain.stream(request.text, context):
+        if recovered is not None:
+            # D1 / D2': the answer exists; say it again. No model, no Brain --
+            # but the same convergence rule and the same persistence gate as
+            # a fresh answer, so a replay cannot store what a run could not.
+            for event in _recovered_events(trace_id, recovered):
                 completion.observe(event)
-
-                if not first_token_recorded and event.type is EventType.TEXT_DELTA:
-                    # Measured at the first token the user could actually see,
-                    # not at the first event: response_started arrives before
-                    # any content and would flatter the number.
-                    metrics.observe(
-                        TIME_TO_FIRST_TOKEN,
-                        (time.monotonic() - started) * 1000,
-                    )
-                    first_token_recorded = True
-
                 yield event
             completion.close()
-        except (asyncio.CancelledError, GeneratorExit):
-            # The client disconnected or the user interrupted. Cancellation is
-            # recorded rather than swallowed, so the persistence check below is
-            # skipped by the raise -- and no completion is ever fabricated.
-            completion.cancel()
-            raise
+        else:
+            context = ExecutionContext(
+                request_id=request_id,
+                user_id=user_id,
+                conversation_id=request.conversation_id,
+                turn_id=user_turn.id,
+            )
+            window = history if self._history_window else []
+
+            # -- 3: orchestrate. The Brain owns every decision; the generator
+            # only turns an approved intent into words.
+            brain = self._build_brain(user_id, window)
+            first_token_recorded = False
+
+            try:
+                async for event in brain.stream(request.text, context):
+                    completion.observe(event)
+
+                    if not first_token_recorded and event.type is EventType.TEXT_DELTA:
+                        # Measured at the first token the user could actually
+                        # see, not at the first event: response_started arrives
+                        # before any content and would flatter the number.
+                        metrics.observe(
+                            TIME_TO_FIRST_TOKEN,
+                            (time.monotonic() - started) * 1000,
+                        )
+                        first_token_recorded = True
+
+                    yield event
+                completion.close()
+            except (asyncio.CancelledError, GeneratorExit):
+                # The client disconnected or the user interrupted. Cancellation
+                # is recorded rather than swallowed, so the persistence check
+                # below is skipped by the raise -- and no completion is ever
+                # fabricated.
+                completion.cancel()
+                raise
 
         # -- 4: persist only a genuinely finished answer.
         #
@@ -255,11 +301,11 @@ class ConversationService:
 
         async with self._database.authenticated_session(user_id) as session:
             repository = ConversationRepository(session)
-            assistant_turn_id = completion.assistant_turn_id(context.request_id)
+            assistant_turn_id = completion.assistant_turn_id(user_turn.id)
 
-            # Idempotent by primary key: a duplicated or retried request derives
-            # the same id and the second write is refused rather than producing
-            # two replies to one question.
+            # Idempotent by primary key: a duplicated or retried request for
+            # the same user turn derives the same id and the second write is
+            # refused rather than producing two replies to one question.
             if await repository.find_turn(assistant_turn_id) is not None:
                 return
 
@@ -270,6 +316,36 @@ class ConversationService:
                 language=request.language,
                 turn_id=assistant_turn_id,
             )
+
+    async def _recover_reply(
+        self,
+        session: AuthenticatedSession,
+        repository: ConversationRepository,
+        user_turn: Turn,
+    ) -> str | None:
+        """The reply to a replayed turn, without a model call -- or ``None``.
+
+        D1: the stored reply. D2': the deterministic reply reconstructed from
+        the memory this turn saved under its turn-keyed id; the caller stores
+        it through the ordinary persistence gate, so the next replay is D1.
+        ``None`` when neither exists (the first run got nowhere), or when
+        long-term memory has since been switched off -- a person who opted
+        out gets no memory content back, so the turn is run again and the
+        gate decides. Reads only; nothing is written here.
+        """
+        stored = await repository.find_turn(assistant_turn_id_for(user_turn.id))
+        if stored is not None:
+            log_event(logger, "conversation.turn_replayed", outcome="stored_reply")
+            return stored.content
+
+        try:
+            memory = await MemoryService(session).get(memory_save.turn_memory_id(user_turn.id))
+        except (MemoryNotFoundError, MemoryPermissionError):
+            log_event(logger, "conversation.turn_replayed", outcome="rerun")
+            return None
+
+        log_event(logger, "conversation.turn_replayed", outcome="reconstructed")
+        return saved_reply(memory.title)
 
     async def run_turn(
         self, user_id: UUID, request: TurnRequest, *, request_id: UUID | None = None
@@ -294,14 +370,13 @@ class ConversationService:
         completion.close()
         completed = completion.may_persist
         replayed = any(
-            event.type is EventType.ERROR and "turn_id" in event.payload
+            (event.type is EventType.ERROR and "turn_id" in event.payload)
+            or (event.type is EventType.RESPONSE_STARTED and event.payload.get("replayed"))
             for event in events
         )
 
         async with self._database.authenticated_session(user_id) as session:
-            turns = await ConversationRepository(session).list_turns(
-                request.conversation_id
-            )
+            turns = await ConversationRepository(session).list_turns(request.conversation_id)
 
         user_turns = [turn for turn in turns if turn.role == USER_ROLE]
         assistant_turns = [turn for turn in turns if turn.role == ASSISTANT_ROLE]
@@ -399,6 +474,39 @@ class ConversationService:
             _SessionScopedPermissions(self._database, user_id),  # type: ignore[arg-type]
             ports,
         )
+
+
+#: The deterministic reply for a verified save, as the orchestrator words it.
+#: Kept identical on purpose: a replay must say what the first run said.
+SAVED_PREFIX = "Saved: "
+
+
+def saved_reply(title: str | None) -> str:
+    """``Saved: <title>``, or ``Saved.`` when the memory has no title left."""
+    text = (title or "").strip()
+    return f"{SAVED_PREFIX}{text}" if text else "Saved."
+
+
+def _recovered_events(trace_id: str, reply: str) -> tuple[BrainEvent, ...]:
+    """The three events a recovered reply is streamed as (D1 / D2')."""
+    return (
+        _replayed_response_started(trace_id),
+        text_delta(trace_id, reply),
+        response_completed(trace_id, state=BrainState.COMPLETE.value),
+    )
+
+
+def _replayed_response_started(trace_id: str) -> BrainEvent:
+    """``response_started`` for a replayed turn.
+
+    The payload carries ``replayed`` so the non-streaming result can report it
+    and a client that reads only ``response_mode`` sees an ordinary start.
+    """
+    return BrainEvent(
+        EventType.RESPONSE_STARTED,
+        trace_id,
+        {"response_mode": ResponseMode.TEXT.value, "replayed": True},
+    )
 
 
 class _SessionScopedPermissions:
@@ -513,4 +621,11 @@ class _SessionScopedToolPort:
         return bool(result)
 
 
-__all__ = ["HISTORY_WINDOW", "ConversationService", "TurnRequest", "TurnResult"]
+__all__ = [
+    "HISTORY_WINDOW",
+    "SAVED_PREFIX",
+    "ConversationService",
+    "TurnRequest",
+    "TurnResult",
+    "saved_reply",
+]

@@ -280,6 +280,18 @@ The row was rolled back, and the user is not told it was saved.
 Only the model gateway is scripted. The real model's classification of explicit
 memory requests has **not** been measured.
 
+### The write is keyed to the turn (M8.1, ADR 0003 addendum)
+
+`ExecutionContext.turn_id` — the persisted user turn, set by the conversation
+service and never model-derived — keys the write: `memory.save` stores under
+`uuid5(TURN_MEMORY_NAMESPACE, turn_id)`, and a supplied id is idempotent by
+get-then-create (same content → the existing memory; different content → a
+deterministic `TOOL_FAILED`). Running the same turn twice therefore saves once
+and answers `Saved:` both times. The id is not an argument and not an entity:
+the tool schema refuses undeclared arguments and the extractor's entity kinds
+are fixed, so the model cannot choose or change it. Without a turn (the direct
+tool route) the behaviour is unchanged.
+
 ### After the save: the loop closes (Closed Memory Loop, ADR 0004)
 
 `_SessionScopedToolPort` runs an optional follow-up **after** its session has

@@ -68,6 +68,9 @@ remains unreachable (`FEATURE_AUTO_MEMORY=false`). Ordinary statements
 
 ### D. No retry idempotency — a known gap
 
+*Superseded on the server by the M8.1 addendum below; the client half remains
+open (M8.2).*
+
 M7.2 does **not** make `memory.save` idempotent under retry. There is no
 `turn_id`-derived memory id and no `tool_operations` table. `turn_id` protects
 the conversation turn only (`docs/conversation.md` §3), and the current client
@@ -134,7 +137,7 @@ does not add the missing setting.
 
 ## Not implemented by M7.2
 
-Retry idempotency · automatic memory · `ACTION` / `AUTOMATION` or any other tool ·
+Retry idempotency (server half closed by M8.1) · automatic memory · `ACTION` / `AUTOMATION` or any other tool ·
 a confirmation UI or confirmation round-trip · sensitive-content screening on the
 explicit path · semantic retrieval changes · localisation of the save reply ·
 a dedicated low-confidence error code.
@@ -147,3 +150,68 @@ database-backed tests run the real extractor, Brain, session-scoped tool port,
 gateway, `PermissionCenter` and `memory.save` against a disposable local
 PostgreSQL, with only the model gateway scripted. The real model's
 classification of the multilingual examples has **not** been verified.
+
+## Addendum M8.1 — Turn-scoped idempotent memory writes (server side)
+
+- **Status:** Accepted
+- **Date:** 2026-09-27
+- **Applies from:** M8.1 (a development milestone, not a product version)
+
+Decision D recorded that a retried request could save the same memory twice.
+At `97a8173` the same *turn* could not run twice — a replayed `turn_id` was
+refused before the Brain ran — so the duplicate always came from a *new* turn:
+the client sends no `turn_id`, and after "My answer was cut short. Try again?"
+the person re-sends. Closing that needs three things; this addendum delivers
+the server's share, so that a client which sends and reuses a `turn_id` gets a
+real end-to-end guarantee.
+
+### F. The memory a turn saves is keyed to the turn
+
+`ExecutionContext` carries the persisted user turn's id (`turn_id`, set by the
+conversation service after the turn commits, `None` for the direct tool route).
+`memory.save` derives its memory id as
+`uuid5(TURN_MEMORY_NAMESPACE, str(turn_id))` with a fixed, documented namespace
+(`app/tools/builtin/memory_save.py`). The id is never an argument: the tool
+schema declares none and refuses undeclared ones, the extractor's entity kinds
+are fixed in code, and the context is server-owned — the model has no path to
+it. Without a turn nothing changes.
+
+### G. A supplied memory id is idempotent by get-then-create
+
+`MemoryService.save` with a `memory_id` first reads the row under row level
+security. Same title, summary and category → the existing memory is returned,
+no revision written. Anything else, or a deleted tombstone → `MemoryConflictError`,
+which `memory.save` turns into a deterministic tool failure ("this turn already
+saved a different memory"); nothing is overwritten. The repository stays a plain
+insert. Two identical saves racing for one id leave exactly one memory; the loser
+meets the primary key. Another user's row under the same id is invisible, so the
+insert meets the primary key too — the id is not a way to touch anyone else's
+memory.
+
+### H. The assistant turn id is anchored to the user turn
+
+`uuid5(ASSISTANT_TURN_NAMESPACE, str(user_turn_id))` instead of the per-request
+id: a retry is a new HTTP request but the same turn, and its reply must be found
+under the same id. This is what lets a replay find the stored reply without a
+parent column or a migration.
+
+### I. A replayed `turn_id` completes the turn instead of refusing it
+
+- **D1** — the reply is stored: it is streamed back verbatim; no model call,
+  nothing written. `response_started` carries `replayed: true`.
+- **D2′** — no reply, but the turn's memory exists under its turn-keyed id: the
+  deterministic `Saved: <title>` is reconstructed from it, persisted as the
+  reply, and streamed; no model call.
+- **Fallback** — neither exists (the first run got nowhere), or long-term memory
+  has since been switched off: the Brain runs again for the *same* turn (a second
+  model call, accepted — the first produced no answer). Its write is keyed to the
+  turn, so it saves what the first run would have saved, never a second memory.
+- A `turn_id` naming a reply, or a turn of another conversation, is still refused
+  as already sent.
+
+### Not done here (M8.2)
+
+The client still sends no `turn_id`. Until it generates one per message and
+reuses it on "Try again", none of the above is reachable from the app; it is
+reachable by any API caller today. Duplicate-title suppression, a
+`tool_operations` table and confirmation UI remain out of scope.

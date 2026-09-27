@@ -27,7 +27,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.common.database import AuthenticatedSession
-from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
+from app.memory.errors import MemoryConflictError, MemoryNotFoundError, MemoryPermissionError
 from app.telemetry.validation import (
     TrustSignal,
     record_memory_stored,
@@ -142,8 +142,22 @@ class MemoryService:
 
         Confidence is ``HIGH`` and confirmation ``CONFIRMED``: the user said it
         in so many words, which is the strongest signal available.
+
+        **A supplied ``memory_id`` makes the save idempotent** (M8.1): if a
+        memory with that id already exists for this user with the same title,
+        summary and category, it is returned as it is -- no second row, no new
+        revision. The same id with different content raises
+        :class:`MemoryConflictError`. Get-then-create, not an upsert, so the
+        repository stays a plain insert; two identical saves racing for the
+        same id leave exactly one memory and the loser sees the primary key
+        refuse it.
         """
         await self._require_memory_permission()
+
+        if memory_id is not None:
+            existing = await self._find_same(memory_id, category, title, summary)
+            if existing is not None:
+                return existing
 
         memory = await self._repository.create(
             category=category,
@@ -163,6 +177,30 @@ class MemoryService:
         # an operation that happened.
         record_memory_stored(source=memory.source_type.value)
         return memory
+
+    async def _find_same(
+        self, memory_id: UUID, category: MemoryCategory, title: str, summary: str | None
+    ) -> Memory | None:
+        """The memory already stored under ``memory_id``, if it says the same thing.
+
+        Absent (or another user's, which row level security makes the same
+        thing) -> ``None`` and the caller creates it. Present with the same
+        title, summary and category -> returned. Present with anything else,
+        or already deleted -> :class:`MemoryConflictError`.
+        """
+        try:
+            existing = await self._repository.get(memory_id, include_deleted=True)
+        except MemoryNotFoundError:
+            return None
+        same = (
+            not existing.is_deleted
+            and existing.category is category
+            and (existing.title or "") == title.strip()
+            and (existing.summary or None) == ((summary or "").strip() or None)
+        )
+        if not same:
+            raise MemoryConflictError("A different memory already has this id.")
+        return existing
 
     async def edit(
         self,

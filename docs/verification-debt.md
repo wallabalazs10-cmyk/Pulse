@@ -869,6 +869,22 @@ A development milestone, not a product version. Decisions: ADR 0004 addendum
 (bounded to one batch); a person who never saves or asks again keeps a pending
 memory until the manual drain; no failed-attempt bookkeeping, no scheduler.
 
+## M8.1 — Turn-scoped idempotent memory writes (server side)
+
+A development milestone, not a product version. Decisions: ADR 0003 addendum
+(F–I). Behaviour: `docs/brain.md` §11, `docs/conversation.md` §3.
+
+| Item | Status |
+| --- | --- |
+| Unit: `ExecutionContext.turn_id` optional; fixed `TURN_MEMORY_NAMESPACE`; deterministic id per turn, distinct from the assistant id; the tool passes the derived id / none without a turn; conflict → tool failure; no door for the model; assistant id anchored to the user turn; reconstructed reply matches the orchestrator's wording (`test_turn_memory_identity.py`, `test_turn_convergence.py`) | PENDING VERIFICATION |
+| PostgreSQL, service: same id + same content → same row, no revision; different title/summary/category → `MemoryConflictError`; another user cannot take or touch the id; concurrent identical saves → one memory (`test_memory_service_db.py`) | PENDING VERIFICATION |
+| PostgreSQL, pipeline: same turn twice → one memory, `Saved:` both times; different content on the same turn → `TOOL_FAILED`, first save stands; D1 replay streams the stored reply, no model call, stable assistant id; D2′ completes a cut-off turn from its memory, no model call, one reply; fallback re-runs with a turn-idempotent write; two turns → two memories; two users → isolated; direct tool route unchanged; reply/foreign ids refused (`test_turn_idempotency_db.py`) | PENDING VERIFICATION |
+| Existing pipeline (8), loop (9), edit (6), catch-up (6) database tests still pass | PENDING VERIFICATION |
+
+**Known gaps, by decision:** the client sends no `turn_id` (M8.2); the
+get-then-create race leaves the losing concurrent caller with a primary-key
+error; a fallback replay makes a second model call.
+
 ---
 
 ## Open decisions, not defects

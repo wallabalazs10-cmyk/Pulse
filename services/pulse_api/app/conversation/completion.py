@@ -40,9 +40,11 @@ from app.brain.events import BrainEvent, EventType
 #: Namespace for deriving a deterministic assistant turn id.
 #:
 #: Deterministic on purpose: the id is the idempotency key, so two runs of the
-#: same request produce the same id and the primary key refuses the second.
+#: same user turn produce the same id and the primary key refuses the second.
 #: A random id per run would let a retried or duplicated request write two
-#: assistant turns for one question.
+#: assistant turns for one question. Since M8.1 the id is anchored to the
+#: **user turn's id** rather than the per-request id: a retry is a new HTTP
+#: request but the same turn, and the reply must be found again under it.
 ASSISTANT_TURN_NAMESPACE: Final = uuid5(NAMESPACE_URL, "pulse.assistant-turn")
 
 
@@ -195,15 +197,21 @@ class TurnCompletion:
         if not self.is_terminal:
             self.phase = TurnPhase.FAILED
 
-    def assistant_turn_id(self, request_id: UUID) -> UUID:
-        """The deterministic id for this turn's assistant reply.
+    def assistant_turn_id(self, user_turn_id: UUID) -> UUID:
+        """The deterministic id for the reply to ``user_turn_id``.
 
-        Derived from the request id, so a duplicated or retried request writes
-        the same id twice and the primary key refuses the second. Idempotency
-        lives in the database rather than in a process, exactly as it does for
-        user turns.
+        Derived from the user turn's id, so a duplicated or retried request
+        for the same turn writes the same id twice and the primary key refuses
+        the second -- and a replay can find the stored reply without a parent
+        column. Idempotency lives in the database rather than in a process,
+        exactly as it does for user turns.
         """
-        return uuid5(ASSISTANT_TURN_NAMESPACE, str(request_id))
+        return assistant_turn_id_for(user_turn_id)
+
+
+def assistant_turn_id_for(user_turn_id: UUID) -> UUID:
+    """:meth:`TurnCompletion.assistant_turn_id` as a plain function, for lookups."""
+    return uuid5(ASSISTANT_TURN_NAMESPACE, str(user_turn_id))
 
 
 __all__ = [
@@ -212,4 +220,5 @@ __all__ = [
     "RejectionReason",
     "TurnCompletion",
     "TurnPhase",
+    "assistant_turn_id_for",
 ]

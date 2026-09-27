@@ -207,15 +207,15 @@ def test_cancellation_after_completion_is_ignored() -> None:
 # Idempotency
 # ---------------------------------------------------------------------------
 def test_the_assistant_turn_id_is_deterministic() -> None:
-    """The id is the idempotency key, so a retry derives the same one."""
-    request_id = uuid4()
-    first = TurnCompletion().assistant_turn_id(request_id)
-    second = TurnCompletion().assistant_turn_id(request_id)
+    """The id is the idempotency key, so a retry of the same user turn derives the same one."""
+    user_turn_id = uuid4()
+    first = TurnCompletion().assistant_turn_id(user_turn_id)
+    second = TurnCompletion().assistant_turn_id(user_turn_id)
 
     assert first == second
 
 
-def test_different_requests_get_different_assistant_turn_ids() -> None:
+def test_different_user_turns_get_different_assistant_turn_ids() -> None:
     completion = TurnCompletion()
 
     assert completion.assistant_turn_id(uuid4()) != completion.assistant_turn_id(uuid4())

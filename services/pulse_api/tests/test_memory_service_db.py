@@ -19,7 +19,7 @@ from pydantic import SecretStr
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
-from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
+from app.memory.errors import MemoryConflictError, MemoryNotFoundError, MemoryPermissionError
 from app.memory.repository import (
     ChangedBy,
     ConfirmationState,
@@ -454,18 +454,84 @@ async def test_another_users_explanation_is_not_available(
 async def test_a_supplied_memory_id_makes_a_save_idempotent(
     database: Database,
 ) -> None:
-    import asyncpg
-
+    """M8.1: same id + same content returns the row; different content is refused."""
     user_id = await _user_with_memory_enabled(database)
     memory_id = uuid4()
     async with database.authenticated_session(user_id) as session:
         service = MemoryService(session)
         created = await service.save(
-            category=MemoryCategory.OTHER, title="Once", memory_id=memory_id
+            category=MemoryCategory.OTHER, title="Once", summary="kept", memory_id=memory_id
+        )
+        assert created.id == memory_id
+
+        again = await service.save(
+            category=MemoryCategory.OTHER, title=" Once ", summary="kept ", memory_id=memory_id
+        )
+        assert again.id == memory_id
+        assert again.revision == created.revision  # nothing was written
+        assert len(await service.revisions(memory_id)) == 1
+
+        with pytest.raises(MemoryConflictError):  # different title
+            await service.save(category=MemoryCategory.OTHER, title="Twice", memory_id=memory_id)
+        with pytest.raises(MemoryConflictError):  # different summary
+            await service.save(
+                category=MemoryCategory.OTHER, title="Once", summary="changed", memory_id=memory_id
+            )
+        with pytest.raises(MemoryConflictError):  # different category
+            await service.save(
+                category=MemoryCategory.PERSONAL, title="Once", summary="kept", memory_id=memory_id
+            )
+        assert len(await service.revisions(memory_id)) == 1  # a refusal writes nothing
+
+
+async def test_a_supplied_memory_id_never_crosses_users(database: Database) -> None:
+    """Another user's memory under the same id is invisible, so the id is simply taken."""
+    owner = await _user_with_memory_enabled(database)
+    other = await _user_with_memory_enabled(database)
+    memory_id = uuid4()
+    async with database.authenticated_session(owner) as session:
+        await MemoryService(session).save(
+            category=MemoryCategory.OTHER, title="Mine", memory_id=memory_id
         )
 
-        assert created.id == memory_id
+    import asyncpg
+
+    async with database.authenticated_session(other) as session:
+        # RLS hides the owner's row, so the lookup finds nothing and the insert
+        # meets the primary key: refused, and the owner's memory untouched.
         with pytest.raises(asyncpg.PostgresError):
-            await service.save(
-                category=MemoryCategory.OTHER, title="Twice", memory_id=memory_id
+            await MemoryService(session).save(
+                category=MemoryCategory.OTHER, title="Mine", memory_id=memory_id
             )
+
+    async with database.authenticated_session(owner) as session:
+        assert (await MemoryService(session).get(memory_id)).title == "Mine"
+    async with database.authenticated_session(other) as session:
+        with pytest.raises(MemoryNotFoundError):
+            await MemoryService(session).get(memory_id)
+
+
+async def test_concurrent_identical_saves_leave_exactly_one_memory(database: Database) -> None:
+    """The documented get-then-create race: one winner, the loser sees the primary key."""
+    import asyncpg
+
+    user_id = await _user_with_memory_enabled(database)
+    memory_id = uuid4()
+
+    async def attempt() -> BaseException | None:
+        try:
+            async with database.authenticated_session(user_id) as session:
+                await MemoryService(session).save(
+                    category=MemoryCategory.OTHER, title="Race", memory_id=memory_id
+                )
+        except asyncpg.PostgresError as error:
+            return error
+        return None
+
+    outcomes = await asyncio.gather(*(attempt() for _ in range(4)))
+
+    assert sum(outcome is None for outcome in outcomes) >= 1
+    assert all(o is None or isinstance(o, asyncpg.PostgresError) for o in outcomes)
+    async with database.authenticated_session(user_id) as session:
+        count = await session.fetchval("select count(*) from memories where id = $1", memory_id)
+    assert count == 1

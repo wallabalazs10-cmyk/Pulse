@@ -16,16 +16,24 @@ The tool never touches the database directly. It goes through
 :class:`MemoryService`, so the permission check, validation, source labelling
 and revision history from TASK 12 all still apply — the gateway's permission
 gate and the service's own check are independent, and both must pass.
+
+**The memory's id is keyed to the turn** (M8.1, ADR 0003 addendum). When the
+execution context carries a persisted user turn, the memory id is
+``uuid5(TURN_MEMORY_NAMESPACE, str(turn_id))``, so running the same turn again
+finds the same memory instead of creating a second one. The id is never an
+argument: the schema below does not declare one, the gateway refuses
+undeclared arguments, and the context is server-owned -- the model has no path
+to it. Without a turn (the direct tool route, tests) nothing changes.
 """
 
 from __future__ import annotations
 
-from typing import Any
-from uuid import UUID
+from typing import Any, Final
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.brain.intent import ExecutionContext, RiskLevel
 from app.common.database import AuthenticatedSession
-from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
+from app.memory.errors import MemoryConflictError, MemoryNotFoundError, MemoryPermissionError
 from app.memory.repository import MemoryCategory
 from app.memory.service import MemoryService
 from app.permissions.capabilities import Capability
@@ -38,6 +46,18 @@ TOOL_ID = "memory.save"
 #: believes about them -- recoverable, since memories are editable and
 #: deletable, but not nothing. LOW is for operations that leave no trace.
 RISK = RiskLevel.MEDIUM
+
+#: Namespace for the turn-keyed memory id (M8.1). Fixed for the lifetime of
+#: the product: changing it would make every earlier turn's replay create a
+#: second memory. Distinct from the assistant-turn namespace on purpose, so
+#: the two derived ids of one turn can never coincide.
+TURN_MEMORY_NAMESPACE: Final = uuid5(NAMESPACE_URL, "pulse.turn-memory")
+
+
+def turn_memory_id(turn_id: UUID) -> UUID:
+    """The one memory id a given user turn may save under."""
+    return uuid5(TURN_MEMORY_NAMESPACE, str(turn_id))
+
 
 DEFINITION = ToolDefinition(
     tool_id=TOOL_ID,
@@ -86,9 +106,10 @@ class MemorySaveTool:
         ``context`` is deliberately not used to choose an owner: ownership
         comes from the session's identity, which row level security enforces.
         Taking the user id from the invocation would make the tool's ownership
-        a function of whatever the caller passed in.
+        a function of whatever the caller passed in. It *is* used for the
+        turn: a turn-keyed id makes a re-run of the same turn idempotent.
         """
-        del context
+        memory_id = turn_memory_id(context.turn_id) if context.turn_id is not None else None
 
         category = MemoryCategory(
             arguments.get("category") or MemoryCategory.OTHER.value
@@ -100,12 +121,19 @@ class MemorySaveTool:
                 title=str(arguments["title"]),
                 summary=arguments.get("summary"),
                 importance=int(arguments.get("importance", 50)),
+                memory_id=memory_id,
             )
         except MemoryPermissionError as exc:
             # The gateway already checked, but the service checks again. If the
             # two ever disagree the service wins, because it is closer to the
             # data.
             raise ToolPermissionError(str(exc)) from None
+        except MemoryConflictError:
+            # This turn already saved something else under its id. A
+            # deterministic refusal, not a crash: nothing is overwritten.
+            raise ToolExecutionError(
+                "This turn already saved a different memory; nothing was changed."
+            ) from None
         except ValueError as exc:
             raise ToolExecutionError(str(exc)) from None
 
@@ -142,4 +170,11 @@ class MemorySaveTool:
         return memory.title == result.get("title") and memory.deleted_at is None
 
 
-__all__ = ["DEFINITION", "RISK", "TOOL_ID", "MemorySaveTool"]
+__all__ = [
+    "DEFINITION",
+    "RISK",
+    "TOOL_ID",
+    "TURN_MEMORY_NAMESPACE",
+    "MemorySaveTool",
+    "turn_memory_id",
+]

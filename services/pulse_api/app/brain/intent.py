@@ -171,6 +171,15 @@ class ExecutionContext:
     approved_permissions: frozenset[Capability] = frozenset()
     selected_model: str | None = None
     tool_plan: tuple[str, ...] = ()
+    turn_id: UUID | None = None
+    """The persisted user turn this execution belongs to (M8.1).
+
+    Set by the conversation service after the turn is committed; ``None`` for
+    callers that have no turn, such as the direct tool route. Server-owned
+    like everything else here -- it keys the turn's side effects (a memory
+    saved by this turn gets an id derived from it) and the model can neither
+    see nor set it.
+    """
 
     @property
     def trace_id(self) -> str:

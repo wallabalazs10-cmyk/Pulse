@@ -29,4 +29,19 @@ class MemoryPermissionError(MemoryError_):
         super().__init__(message)
 
 
-__all__ = ["MemoryError_", "MemoryNotFoundError", "MemoryPermissionError"]
+class MemoryConflictError(MemoryError_):
+    """A supplied memory id already names a memory with different content.
+
+    Raised by the idempotent save (M8.1): the same id with the same title,
+    summary and category returns the existing memory; the same id with
+    anything else is a contradiction, and refusing it is the only answer that
+    neither overwrites what the user has nor invents a second memory.
+    """
+
+
+__all__ = [
+    "MemoryConflictError",
+    "MemoryError_",
+    "MemoryNotFoundError",
+    "MemoryPermissionError",
+]
