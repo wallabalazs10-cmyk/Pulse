@@ -356,8 +356,15 @@ conversation turn as a tracked background task (the `Saved: <title>` reply is
 not delayed), from `POST /v1/memories` as a Starlette background task after
 the response. A provider failure logs `memory.index_failed` with the memory id,
 the reason code and whether a retry could help — never content, never a
-credential — and leaves the row pending for the drain. An edit does not
-re-index; the vector is stale until the row is re-indexed.
+credential — and leaves the row pending for the drain.
+
+**An edit that changes the title or the summary clears the vector in the edit's
+own transaction (CML.1, ADR 0004 D4/D5).** The `PATCH` response then reports
+`is_indexed: false` truthfully, and the same `index_after_commit` runs after the
+response under the caller's session to rebuild it — so recall follows the new
+text, never the replaced one. Edits to category, tags, importance or expiry
+leave the vector alone. A memory is therefore briefly not searchable by meaning
+after a text edit, rather than searchable by stale meaning.
 
 When embeddings are unavailable, search returns **503** rather than an empty
 list — an empty result means "you have nothing like that", and reporting an

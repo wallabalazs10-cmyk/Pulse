@@ -519,9 +519,23 @@ async def read_memory(
 async def edit_memory(
     memory_id: UUID,
     payload: EditMemoryRequest,
+    background: BackgroundTasks,
+    database: Annotated[Database, Depends(get_database)],
+    embeddings: Annotated[EmbeddingGateway, Depends(get_embedding_gateway)],
     session: AuthenticatedSession = Depends(get_authenticated_session),
     _: PermissionDecision = Depends(_memory_permitted),
 ) -> MemoryResponse:
+    """Apply the edit now; rebuild the vector after the response (CML.1).
+
+    A changed title or summary clears the embedding inside the edit's own
+    transaction (``MemoryRepository.update``), so the response's ``is_indexed``
+    is truthful at the moment it is sent. Re-indexing is scheduled only when a
+    textual field was supplied and the returned memory has no vector -- which
+    also gives a still-pending memory a catch-up attempt when its text is
+    re-sent unchanged. Edits to category, tags, importance or expiry schedule
+    nothing. The task runs after the response, under the caller's own session,
+    through the same ``index_after_commit`` the save path uses.
+    """
     try:
         memory = await MemoryService(session).edit(
             memory_id,
@@ -540,6 +554,9 @@ async def edit_memory(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from None
+    text_supplied = payload.title is not None or payload.summary is not None
+    if text_supplied and not memory.is_indexed:
+        background.add_task(index_after_commit, database, embeddings, session.user_id, memory.id)
     return _to_response(memory)
 
 

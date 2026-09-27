@@ -76,8 +76,9 @@ else in the body never leave the adapter.
   `FAILED`) is logged and counted (`memory_indexing`, `memory_indexing_ms`).
 - Without an embedding gateway (no `OPENAI_API_KEY`) nothing is scheduled;
   memories are stored and pending, as before.
-- Editing a memory's title or summary does **not** re-index it: the vector
-  goes stale until the row is re-indexed by hand. Pre-existing, now recorded.
+- ~~Editing a memory's title or summary does **not** re-index it: the vector
+  goes stale until the row is re-indexed by hand.~~ Superseded by the CML.1
+  addendum below.
 - No retry idempotency, no duplicate suppression, no automatic memory, no
   reranking — unchanged from ADR 0003 and out of scope here.
 
@@ -88,3 +89,48 @@ indexing primitives, the follow-up and the route; database-backed tests of the
 whole loop with a keyword embedder, including isolation and the outage path;
 and an opt-in test against the real provider
 (`PULSE_LIVE_EMBEDDING_TEST=1`), never run by default.
+
+## Addendum CML.1 — Edits clear the vector and re-index the same way
+
+- **Status:** Accepted
+- **Date:** 2026-09-27
+- **Applies from:** CML.1 (a development milestone, not a product version)
+
+The vector is computed from the title and the summary. After the loop closed,
+an edit to either left the old vector in place with `is_indexed: true`, so a
+memory question could rank a memory by words the user had replaced — the same
+kind of trust failure this ADR's D2 exists to avoid.
+
+### D4. A text edit invalidates in the edit's own transaction
+
+`MemoryRepository.update` compares the supplied title and summary with the
+current row and, when either actually changes, sets `embedding = null` **in the
+same `UPDATE` that bumps the revision** — atomic with the revision append, so
+no state exists in which the content and the vector disagree. The returned row
+therefore reports `is_indexed: false` truthfully, and the client already renders
+that state ("Not yet searchable by meaning"). Edits to category, tags,
+importance or expiry do not touch the vector. No column and no migration: a
+cleared vector is the pending state a fresh save already has.
+
+### D5. Re-indexing reuses the save path's post-commit step
+
+`PATCH /v1/memories/{id}` schedules `index_after_commit` through Starlette
+`BackgroundTasks` — after the response, under the caller's own authenticated
+session — exactly as `POST /v1/memories` does. It schedules only when a textual
+field was supplied **and** the returned memory has no vector. That condition is
+exact for every indexed memory; its one deliberate side effect is that a
+still-pending memory whose text is re-sent unchanged gets a catch-up attempt,
+which is the loop's normal behaviour for a pending row. A provider failure
+leaves the memory pending with its new text; `POST /v1/memories/index` drains
+it. There is no Brain edit tool, so the tool port is unchanged.
+
+### Consequences
+
+- The repository writes the embedding column only to clear it (edit, delete);
+  it still never reads a vector.
+- A text edit makes the memory briefly unsearchable by meaning (between the
+  commit and the background re-index) instead of searchable by stale meaning.
+- Verification: `docs/verification-debt.md` (CML.1) — route tests on the
+  scheduling condition and the truthful response, PostgreSQL tests of the
+  atomic invalidation, ranking after re-index, isolation, the outage path and
+  rollback.

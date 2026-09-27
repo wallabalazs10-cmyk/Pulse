@@ -1,8 +1,12 @@
 """Memory persistence.
 
 TASK 11's repository layer: the data access primitives the later memory tasks
-build on. **No retrieval, no ranking, no similarity** — TASK 13 owns those, and
-nothing here reads or writes the embedding column.
+build on. **No retrieval, no ranking, no similarity** — TASK 13 owns those.
+Nothing here reads the vector; the embedding column is written only to *clear*
+it — when a delete purges the content, and when an edit changes the title or
+summary the vector was built from (CML.1, ADR 0004 addendum). A cleared vector
+is the same pending state a fresh save has, and the same post-commit indexing
+rebuilds it.
 
 Every operation runs through :class:`AuthenticatedSession`, so row level
 security is the ownership boundary. No query trusts a client-supplied identity:
@@ -220,10 +224,20 @@ class MemoryRepository:
         A deleted memory cannot be edited: resurrecting a tombstone would
         undo a deletion the user asked for and, worse, might do so on one
         device while another still shows it gone.
+
+        A change to the title or the summary clears the embedding in the same
+        statement: the vector was computed from that text, so keeping it would
+        let recall rank the memory by words the user has replaced. The returned
+        row then reports ``is_indexed=False`` truthfully, and the caller
+        re-indexes after the commit exactly as it does after a save. Edits to
+        category, tags, importance or expiry leave the vector alone.
         """
         current = await self.get(memory_id)
         if current.is_deleted:
             raise MemoryNotFoundError("Memory not found.")
+        text_changed = (title is not None and title != current.title) or (
+            summary is not None and summary != current.summary
+        )
 
         if title is not None:
             _validate_title(title)
@@ -245,6 +259,7 @@ class MemoryRepository:
               confidence = coalesce($7, confidence),
               confirmation_state = coalesce($8, confirmation_state),
               expires_at = coalesce($9, expires_at),
+              embedding = case when $11 then null else embedding end,
               revision = revision + 1
             where id = $1 and user_id = $10 and deleted_at is null
             returning {_COLUMNS}
@@ -259,6 +274,7 @@ class MemoryRepository:
             confirmation_state.value if confirmation_state else None,
             expires_at,
             self._session.user_id,
+            text_changed,
         )
         if row is None:
             raise MemoryNotFoundError("Memory not found.")

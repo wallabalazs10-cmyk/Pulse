@@ -111,9 +111,15 @@ def test_task_11_does_not_write_embeddings() -> None:
     """The repository must not populate the column -- that is TASK 13.
 
     ``embedding = null`` in the delete path is a purge, not a write, so an
-    assignment of a value is what this looks for.
+    assignment of a value is what this looks for. CML.1's edit path uses the
+    same purge made conditional -- ``embedding = case when $n then null else
+    embedding end`` clears or keeps the vector and never assigns a value -- so
+    that exact form is allowed too. Anything else after ``=`` still fails.
     """
     source = code_only((API_ROOT / "memory" / "repository.py").read_text("utf-8"))
-    writes = re.findall(r"embedding\s*=\s*(?!null)\S+", source)
+    writes = re.findall(
+        r"embedding\s*=\s*(?!null\b|case\s+when\s+\$\d+\s+then\s+null\s+else\s+embedding\s+end)\S+",
+        source,
+    )
 
     assert writes == []

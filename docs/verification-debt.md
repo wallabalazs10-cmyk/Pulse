@@ -831,11 +831,27 @@ A development milestone, not a product version. Decisions: ADR 0004. Behaviour:
 Counts are from the first executed run (targeted suite 100 passed; full suite 1794 passed,
 2 known baseline failures, 1 skipped = the opt-in live test).
 
-**Known gaps, by decision (ADR 0004):** no implicit recall on ordinary turns; an
-edit does not re-index (stale vector until re-indexed); no failed-attempt
+**Known gaps, by decision (ADR 0004):** no implicit recall on ordinary turns;
+~~an edit does not re-index~~ (closed by CML.1 below); no failed-attempt
 bookkeeping — a memory whose indexing keeps failing is retried by every drain;
 no retry idempotency or duplicate suppression (unchanged); a background indexing
 task cancelled at shutdown after the ten-second grace leaves its memory pending.
+
+## CML.1 — Edit consistency: re-index after a memory edit
+
+A development milestone, not a product version. Decisions: ADR 0004 addendum
+(D4, D5). Behaviour: `docs/memory.md` §7.
+
+| Item | Status |
+| --- | --- |
+| Route: text edit clears the vector, truthful `is_indexed`, one re-index after the response under the caller; non-text edits and identical text schedule nothing; refusal and unusable gateway paths (`test_memory_edit_reindex.py`) | PENDING VERIFICATION |
+| PostgreSQL: atomic invalidation + revision, absence from semantic search until re-indexed, recall follows the new text (direct and Brain), importance-only and identical-title edits keep the vector, isolation, outage + drain, rollback (`test_memory_edit_reindex_db.py`) | PENDING VERIFICATION |
+| Existing loop (9) and M7.2 pipeline (8) database tests still pass | PENDING VERIFICATION |
+
+**Known gaps, by decision:** a text edit leaves the memory unsearchable by
+meaning until the background re-index lands (or the drain runs); an identical
+text re-sent for a still-pending memory triggers a catch-up indexing attempt
+(intended); no failed-attempt bookkeeping (unchanged).
 
 ---
 
