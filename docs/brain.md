@@ -290,7 +290,11 @@ is never delayed by a provider round trip. A later turn the extractor classifies
 as `MEMORY_RETRIEVAL` routes to `memory.read`, passes the permission gate, and
 `BrainMemoryPort` recalls the indexed memory through `MemoryRetrieval` under
 the caller's own session; what comes back is fenced as untrusted `MEMORY`
-content before it reaches the model. Recall is **not** performed on ordinary
+content before it reaches the model. Since CML.2 (ADR 0004 D7) that recall
+first indexes up to eight of the person's pending memories — only when the
+gateway is usable and long-term memory is still enabled, in its own session,
+with any failure swallowed — so a memory saved during a provider outage is
+found the first time it is asked about. Recall is **not** performed on ordinary
 conversation turns (ADR 0004, D1).
 
 ### Not done here

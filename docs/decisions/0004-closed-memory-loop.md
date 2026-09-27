@@ -134,3 +134,60 @@ it. There is no Brain edit tool, so the tool port is unchanged.
   scheduling condition and the truthful response, PostgreSQL tests of the
   atomic invalidation, ranking after re-index, isolation, the outage path and
   rollback.
+
+## Addendum CML.2 — The backlog catches up without an operator
+
+- **Status:** Accepted
+- **Date:** 2026-09-27
+- **Applies from:** CML.2 (a development milestone, not a product version)
+
+D2 made a failed index recoverable: the memory stays stored and pending, and
+`POST /v1/memories/index` drains it. Nothing in production calls that route —
+not the client, not the server, and there is no scheduler by decision. So one
+429, one open circuit breaker or one restart inside the shutdown grace left a
+memory that would never be recalled. Two bounded, opportunistic catch-ups close
+that gap. Neither is a scheduler, neither adds infrastructure, and both keep
+the owner-session model.
+
+### D6. A successful index drains the owner's backlog
+
+When `index_after_commit` stores a vector, it goes on — in a second, separate
+owner session, after the vector has committed — to `MemoryIndexer.index_pending`
+for the same user, bounded by `INDEX_BATCH_SIZE` (32), oldest first. The
+provider has just worked for this person, so their backlog can clear now. A
+`SKIPPED` or `FAILED` index never drains: the provider just failed or is
+unusable, and a second attempt would only fail again. A failure inside the
+catch-up is logged and swallowed and cannot touch the `INDEXED` outcome already
+recorded.
+
+### D7. A memory question catches up before it recalls
+
+A memory saved during an outage matters most when the person asks about it.
+So `BrainMemoryPort` — reached only on `MEMORY_RETRIEVAL` turns, after the
+orchestrator's permission gate; D1 is untouched — first indexes up to
+`RECALL_CATCH_UP_LIMIT` (8) of the owner's pending memories, then searches.
+Conditions, in order: the gateway must be usable (checked without a session);
+long-term memory must still be enabled for the person, decided by
+`MemoryService.is_memory_enabled` in its own session so no provider call is
+made on behalf of someone who opted out; then `catch_up_pending` runs in its
+own session. Every failure on that path is swallowed and recall proceeds over
+whatever is indexed. The cap is the whole budget this adds to a turn: one
+provider call of at most eight texts.
+
+### Observability
+
+A catch-up that did anything logs `memory.index_catch_up` with the trigger
+(`index` / `recall`) as `outcome`, the number indexed as `count`, `state`
+`backlog` or `clear`, and `reason=embed_failed` when the provider refused the
+batch — counts and fixed words only. It is counted once under
+`memory_indexing{outcome=CATCH_UP}`. A catch-up with nothing pending logs
+nothing. The redaction allow-list is unchanged.
+
+### Consequences and known limitations
+
+- A memory that cannot be indexed (no indexable text, or content the provider
+  rejects) is retried by every catch-up, bounded to one batch. Accepted; a
+  `failed_attempts` column is still not needed.
+- A person who saved during an outage and never saves or asks again keeps a
+  pending memory until they do, or until the drain route is called. Accepted.
+- Verification: `docs/verification-debt.md` (CML.2).

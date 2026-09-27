@@ -16,6 +16,15 @@ up by the next :meth:`MemoryIndexer.index_pending` drain. The caller decides
 how to run it: a request path hands it to Starlette's ``BackgroundTasks``; the
 conversation turn schedules it with :func:`schedule_index_after_commit` so the
 reply is not delayed by a provider round trip.
+
+**The backlog catches up on its own** (CML.2, ADR 0004 D6/D7). Nothing in
+production calls the drain route, so a memory left pending by one failure
+would otherwise stay pending. Two bounded, opportunistic catch-ups close that
+gap without a scheduler: after every successful post-commit index the same
+owner's remaining pending memories are drained (the provider is demonstrably
+healthy at that moment), and a memory question drains a small number before
+recalling (see :mod:`app.memory.brain_port`). Both run under the owner's own
+session, both are bounded, and a failure in either is logged and swallowed.
 """
 
 from __future__ import annotations
@@ -39,6 +48,10 @@ logger = logging.getLogger("pulse-api")
 #: Embedded per call. Matches the adapter's batch ceiling; smaller than the
 #: provider allows so one failure loses less work.
 INDEX_BATCH_SIZE = 32
+
+#: ``outcome`` label under which a catch-up run is counted; the log event
+#: ``memory.index_catch_up`` carries which trigger ran it.
+CATCH_UP_OUTCOME = "CATCH_UP"
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +226,67 @@ async def index_after_commit(
 
     if not stored:
         return _finish(IndexOutcome.SKIPPED, memory_id, started, reason="no_indexable_text")
-    return _finish(IndexOutcome.INDEXED, memory_id, started)
+    outcome = _finish(IndexOutcome.INDEXED, memory_id, started)
+    # D6: the provider just worked for this owner, so drain what they still
+    # have pending. Its own session, after the vector above has committed, so
+    # nothing it does can undo the success just recorded.
+    await catch_up_pending(database, embeddings, user_id, limit=INDEX_BATCH_SIZE, trigger="index")
+    return outcome
+
+
+async def catch_up_pending(
+    database: Database,
+    embeddings: EmbeddingGateway,
+    user_id: UUID,
+    *,
+    limit: int,
+    trigger: str,
+) -> IndexingResult | None:
+    """Index up to ``limit`` of one owner's pending memories. Never raises.
+
+    The opportunistic drain behind CML.2 (ADR 0004 D6/D7). Skipped without a
+    session when the gateway is unusable. Runs in its own authenticated
+    session under the owner's row level security, oldest memory first, and
+    reports what it did as ``memory.index_catch_up`` -- counts and a trigger
+    name only -- but says nothing when there was nothing pending. ``None``
+    means the run could not happen or failed; the memories are then exactly as
+    they were, still pending, and the next catch-up or the drain route owns
+    them.
+    """
+    if not embeddings.status().usable:
+        return None
+    try:
+        async with database.authenticated_session(user_id) as session:
+            result = await MemoryIndexer(session, embeddings).index_pending(limit=limit)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Pending-memory catch-up failed; memories stay pending.")
+        log_event(
+            logger,
+            "memory.index_catch_up",
+            level=logging.WARNING,
+            outcome=trigger,
+            reason="unexpected_error",
+        )
+        return None
+    _record_catch_up(result, trigger)
+    return result
+
+
+def _record_catch_up(result: IndexingResult, trigger: str) -> None:
+    if result.indexed == 0 and result.failed == 0:
+        return  # nothing was pending: not worth a line
+    metrics.increment(MEMORY_INDEXING, outcome=CATCH_UP_OUTCOME)
+    fields: dict[str, object] = {
+        "outcome": trigger,
+        "count": result.indexed,
+        "state": "backlog" if result.remaining else "clear",
+    }
+    if result.failed:
+        fields["reason"] = "embed_failed"
+    level = logging.WARNING if result.failed else logging.INFO
+    log_event(logger, "memory.index_catch_up", level=level, **fields)
 
 
 def _finish(
@@ -281,10 +354,12 @@ def _indexable_text(row: dict[str, object]) -> str:
 
 
 __all__ = [
+    "CATCH_UP_OUTCOME",
     "INDEX_BATCH_SIZE",
     "IndexOutcome",
     "IndexingResult",
     "MemoryIndexer",
+    "catch_up_pending",
     "index_after_commit",
     "schedule_index_after_commit",
     "wait_for_background_indexing",

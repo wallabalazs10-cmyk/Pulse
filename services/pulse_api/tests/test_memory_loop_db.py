@@ -388,7 +388,13 @@ async def test_an_unindexed_memory_is_not_recalled_but_the_turn_still_answers(
     await save_through_conversation(database, embedding_gateway(outage), user_id)
     await wait_for_background_indexing()
 
-    events, model = await recall_through_conversation(database, embedding_gateway(), user_id)
+    # The provider is still down when the question comes: the recall-time
+    # catch-up (CML.2, D7) cannot index it either, and the turn still answers.
+    # With a working provider that question would catch up and recall it --
+    # proven in test_memory_catch_up_db.
+    events, model = await recall_through_conversation(database, embedding_gateway(outage), user_id)
 
     assert [e.type for e in events][-1] is EventType.RESPONSE_COMPLETED
     assert TEA not in fenced_memories_in(model)
+    memory = await the_only_memory(database, user_id)
+    assert await is_indexed(database, user_id, memory.id) is False

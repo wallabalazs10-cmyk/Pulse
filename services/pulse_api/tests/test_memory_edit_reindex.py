@@ -95,8 +95,9 @@ def test_a_title_change_clears_the_vector_and_reindexes_after_the_response(
     assert response.json()["is_indexed"] is False  # cleared in the edit's own statement
     [args] = indexed.update_args
     assert args[_TEXT_CHANGED_ARG] is True
-    [index_session] = database.sessions  # exactly one re-indexing session ...
+    index_session, catch_up = database.sessions  # the re-index, then the D6 catch-up (CML.2)
     assert index_session.user_id == USER  # ... opened as the caller, not a service role
+    assert catch_up.user_id == USER and catch_up.writes == []  # nothing else was pending
     vector = stored_vector(index_session)
     assert vector is not None and len(vector) == DIMS
     assert database.open == 0
@@ -107,7 +108,7 @@ def test_a_summary_change_is_treated_the_same_way(indexed: EditingSession) -> No
 
     assert response.status_code == 200
     assert response.json()["is_indexed"] is False
-    assert len(database.sessions) == 1
+    assert len(database.sessions) == 2  # re-index + D6 catch-up
 
 
 def test_an_importance_only_edit_keeps_the_vector_and_schedules_nothing(
@@ -155,7 +156,7 @@ def test_an_identical_title_on_a_pending_memory_gets_a_catch_up_attempt() -> Non
 
     assert response.status_code == 200
     assert response.json()["is_indexed"] is False
-    assert len(database.sessions) == 1  # the approved G condition: text supplied, no vector
+    assert len(database.sessions) == 2  # G: text supplied, no vector -> re-index + catch-up
 
 
 def test_a_non_text_edit_on_a_pending_memory_schedules_nothing() -> None:

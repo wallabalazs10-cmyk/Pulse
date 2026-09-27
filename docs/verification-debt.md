@@ -853,6 +853,22 @@ meaning until the background re-index lands (or the drain runs); an identical
 text re-sent for a still-pending memory triggers a catch-up indexing attempt
 (intended); no failed-attempt bookkeeping (unchanged).
 
+## CML.2 — Backlog catch-up: pending memories become recallable without an operator
+
+A development milestone, not a product version. Decisions: ADR 0004 addendum
+(D6, D7). Behaviour: `docs/memory.md` §7, `docs/brain.md` §11.
+
+| Item | Status |
+| --- | --- |
+| Unit: a successful index drains the owner's backlog in a second session, bounded by the batch size; no drain after FAILED/SKIPPED; a drain failure leaves INDEXED; `catch_up_pending` alone (`test_memory_indexing.py`) | PENDING VERIFICATION |
+| Unit: a memory question catches up first with the cap of 8, in its own session, only when usable and enabled; failures swallowed; blank goal does nothing (`test_memory_brain_port.py`) | PENDING VERIFICATION |
+| PostgreSQL: outage leftover drained by the next successful index, other user untouched, recall finds both; no catch-up after FAILED/SKIPPED; failing catch-up keeps INDEXED and the backlog; a memory question drains then recalls; cap of 8 oldest first; failed catch-up does not break recall (`test_memory_catch_up_db.py`) | PENDING VERIFICATION |
+| Existing loop (9), edit (6) and M7.2 pipeline (8) database tests still pass (one loop test now asserts the still-down provider case) | PENDING VERIFICATION |
+
+**Known gaps, by decision:** unindexable rows are retried by every catch-up
+(bounded to one batch); a person who never saves or asks again keeps a pending
+memory until the manual drain; no failed-attempt bookkeeping, no scheduler.
+
 ---
 
 ## Open decisions, not defects

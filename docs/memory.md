@@ -366,6 +366,14 @@ text, never the replaced one. Edits to category, tags, importance or expiry
 leave the vector alone. A memory is therefore briefly not searchable by meaning
 after a text edit, rather than searchable by stale meaning.
 
+**The backlog catches up on its own (CML.2, ADR 0004 D6/D7).** Every
+successful post-commit index goes on to drain the same owner's pending
+memories, up to one batch, in a second owner session; and a memory question
+first indexes up to eight pending memories, then recalls. Both are bounded,
+both run only when the gateway is usable, and a failure in either is logged
+(`memory.index_catch_up`, counts only) and swallowed. `POST /v1/memories/index`
+remains the manual drain; nothing schedules it.
+
 When embeddings are unavailable, search returns **503** rather than an empty
 list — an empty result means "you have nothing like that", and reporting an
 outage that way would teach a user their memories had vanished.

@@ -22,6 +22,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
+import pytest
+
 from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation, NullMemoryPort
@@ -30,6 +32,7 @@ from app.conversation.service import ConversationService
 from app.memory import brain_port as brain_port_module
 from app.memory.brain_port import (
     PERMISSION_NOTE,
+    RECALL_CATCH_UP_LIMIT,
     UNAVAILABLE_NOTE,
     BrainMemoryPort,
 )
@@ -63,6 +66,19 @@ class FakeDatabase:
             yield object()
         finally:
             self.closed += 1
+
+
+class FakeEmbeddings:
+    """Only what the port asks a gateway: whether it is usable right now."""
+
+    def __init__(self, *, usable: bool) -> None:
+        self.usable = usable
+
+    def status(self) -> Any:
+        return self
+
+
+UNUSABLE = FakeEmbeddings(usable=False)
 
 
 class FakeMemory:
@@ -176,7 +192,7 @@ async def _retrieve(
     retrieval: FakeRetrieval, monkeypatched: Any, intent: Intent | None = None
 ) -> tuple[str, ...]:
     database = FakeDatabase()
-    port = BrainMemoryPort(database, USER, object())  # type: ignore[arg-type]
+    port = BrainMemoryPort(database, USER, UNUSABLE)  # type: ignore[arg-type]
     result = await port.retrieve(intent or memory_intent(), context())
     monkeypatched.database = database
     return result
@@ -253,7 +269,7 @@ async def test_a_blank_goal_never_opens_a_session() -> None:
     retrieval = FakeRetrieval((FakeMemory("a thing"),))
     database = FakeDatabase()
     with _Patch(retrieval):
-        port = BrainMemoryPort(database, USER, object())  # type: ignore[arg-type]
+        port = BrainMemoryPort(database, USER, UNUSABLE)  # type: ignore[arg-type]
         memories = await port.retrieve(Intent(goal="   "), context())
 
     assert memories == ()
@@ -287,6 +303,130 @@ async def test_a_retrieval_failure_degrades_to_a_note() -> None:
 async def test_the_two_notes_are_distinguishable() -> None:
     """A choice the person made must not read like Pulse being broken."""
     assert PERMISSION_NOTE != UNAVAILABLE_NOTE
+
+
+# ---------------------------------------------------------------------------
+# D7: a memory question first catches up on pending memories (CML.2)
+# ---------------------------------------------------------------------------
+class FakeMemoryService:
+    """Stands in for MemoryService at the module seam: just the enabled check."""
+
+    enabled: bool = True
+    error: Exception | None = None
+    checks: int = 0
+
+    def __init__(self, session: Any) -> None:
+        self.session = session
+
+    async def is_memory_enabled(self) -> bool:
+        FakeMemoryService.checks += 1
+        if FakeMemoryService.error is not None:
+            raise FakeMemoryService.error
+        return FakeMemoryService.enabled
+
+
+class RecordingCatchUp:
+    """Stands in for catch_up_pending at the module seam and records the call."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(
+        self, database: Any, embeddings: Any, user_id: Any, *, limit: int, trigger: str
+    ) -> None:
+        self.calls.append(
+            {
+                "database": database,
+                "embeddings": embeddings,
+                "user_id": user_id,
+                "limit": limit,
+                "trigger": trigger,
+            }
+        )
+
+
+class _CatchUpPatch:
+    """Swaps the two D7 seams for the duration of a test."""
+
+    def __init__(self, *, enabled: bool = True, error: Exception | None = None) -> None:
+        self.catch_up = RecordingCatchUp()
+        self._enabled = enabled
+        self._error = error
+        self._monkeypatch = pytest.MonkeyPatch()
+
+    def __enter__(self) -> _CatchUpPatch:
+        FakeMemoryService.enabled = self._enabled
+        FakeMemoryService.error = self._error
+        FakeMemoryService.checks = 0
+        self._monkeypatch.setattr(brain_port_module, "MemoryService", FakeMemoryService)
+        self._monkeypatch.setattr(brain_port_module, "catch_up_pending", self.catch_up)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._monkeypatch.undo()
+
+
+async def _retrieve_with(embeddings: FakeEmbeddings) -> tuple[tuple[str, ...], FakeDatabase]:
+    database = FakeDatabase()
+    port = BrainMemoryPort(database, USER, embeddings)  # type: ignore[arg-type]
+    return await port.retrieve(memory_intent(), context()), database
+
+
+async def test_a_memory_question_catches_up_pending_memories_before_recalling() -> None:
+    retrieval = FakeRetrieval((FakeMemory("Prefers espresso"),))
+    usable = FakeEmbeddings(usable=True)
+    with _Patch(retrieval), _CatchUpPatch() as seams:
+        memories, database = await _retrieve_with(usable)
+
+    [call] = seams.catch_up.calls
+    assert call["user_id"] == USER and call["embeddings"] is usable
+    assert call["limit"] == RECALL_CATCH_UP_LIMIT == 8
+    assert call["trigger"] == "recall"
+    assert FakeMemoryService.checks == 1  # the enabled check ran, in its own session ...
+    assert database.opened == database.closed == 2  # ... then the search in another
+    assert retrieval.calls == 1  # the search still ran, after the catch-up
+    assert len(memories) == 1 and "Prefers espresso" in memories[0]
+
+
+async def test_no_catch_up_when_the_gateway_is_unusable() -> None:
+    retrieval = FakeRetrieval((FakeMemory("a thing"),))
+    with _Patch(retrieval), _CatchUpPatch() as seams:
+        memories, database = await _retrieve_with(UNUSABLE)
+
+    assert seams.catch_up.calls == []
+    assert FakeMemoryService.checks == 0  # not even the permission session
+    assert database.opened == 1  # only the search
+    assert len(memories) == 1
+
+
+async def test_no_catch_up_when_long_term_memory_is_switched_off() -> None:
+    retrieval = FakeRetrieval(error=MemoryPermissionError("NOT_GRANTED", "off"))
+    with _Patch(retrieval), _CatchUpPatch(enabled=False) as seams:
+        memories, _ = await _retrieve_with(FakeEmbeddings(usable=True))
+
+    assert seams.catch_up.calls == []  # no provider call on behalf of a person who opted out
+    assert memories == (PERMISSION_NOTE,)
+
+
+async def test_a_failing_permission_check_skips_the_catch_up_and_recall_proceeds() -> None:
+    retrieval = FakeRetrieval((FakeMemory("still recalled"),))
+    with _Patch(retrieval), _CatchUpPatch(error=RuntimeError("db gone")) as seams:
+        memories, _ = await _retrieve_with(FakeEmbeddings(usable=True))
+
+    assert seams.catch_up.calls == []
+    assert retrieval.calls == 1
+    assert len(memories) == 1 and "still recalled" in memories[0]
+
+
+async def test_a_blank_goal_never_catches_up_either() -> None:
+    retrieval = FakeRetrieval()
+    with _Patch(retrieval), _CatchUpPatch() as seams:
+        database = FakeDatabase()
+        usable = FakeEmbeddings(usable=True)
+        port = BrainMemoryPort(database, USER, usable)  # type: ignore[arg-type]
+        assert await port.retrieve(Intent(goal=" "), context()) == ()
+
+    assert seams.catch_up.calls == [] and database.opened == 0
 
 
 # ---------------------------------------------------------------------------
