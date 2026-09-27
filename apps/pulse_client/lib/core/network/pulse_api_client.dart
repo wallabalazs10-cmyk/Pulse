@@ -100,9 +100,14 @@ class PulseApiClient {
   /// invent one. A stream that ends without `response_completed` yields no
   /// completion event, and the controller treats that as a cut-off reply
   /// rather than a finished one.
+  ///
+  /// [turnId] is the turn's client-generated identity (M8.2), sent as the
+  /// server's `turn_id` idempotency key. The caller owns it: the same turn
+  /// retried must pass the same value, and this method transmits it unchanged.
   Stream<ConversationEvent> streamTurn({
     required String conversationId,
     required String text,
+    required String turnId,
   }) async* {
     final Uri uri = Uri.parse(
       '${_config.apiBaseUrl}/v1/conversations/$conversationId/turns/stream',
@@ -113,7 +118,7 @@ class PulseApiClient {
         ...await _headers(),
         'accept': 'text/event-stream',
       })
-      ..body = jsonEncode(<String, Object?>{'text': text});
+      ..body = jsonEncode(<String, Object?>{'text': text, 'turn_id': turnId});
 
     late final http.StreamedResponse response;
     try {

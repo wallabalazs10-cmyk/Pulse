@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/errors/app_exception.dart';
 import '../../core/network/providers.dart';
@@ -17,22 +18,70 @@ class ConversationController extends StateNotifier<ConversationState> {
 
   final PulseApiClient _client;
 
+  /// Random (v4) identities for new user turns. Never derived from the text:
+  /// two messages that read the same are still two turns.
+  static const Uuid _uuid = Uuid();
+
   /// Send a message and stream the reply.
+  ///
+  /// A **new** user turn: it gets exactly one identity here, once, and keeps
+  /// it through whatever happens to the request. Re-running the same turn
+  /// goes through [retryLastTurn], never through a second `send`.
   Future<void> send(String text) async {
     final String message = text.trim();
     if (message.isEmpty || !state.canSend) {
       return;
     }
 
+    final ConversationTurn userTurn = ConversationTurn(
+      role: TurnRole.user,
+      text: message,
+      turnId: _uuid.v4(),
+    );
     state = state.copyWith(
-      turns: <ConversationTurn>[
-        ...state.turns,
-        ConversationTurn(role: TurnRole.user, text: message),
-      ],
+      turns: <ConversationTurn>[...state.turns, userTurn],
       phase: ConversationPhase.sending,
       clearError: true,
       clearPermission: true,
     );
+
+    await _stream(userTurn);
+  }
+
+  /// Re-send the last user turn after a failure, under its original identity.
+  ///
+  /// The smallest explicit retry there is: no scheduler, no backoff, no new
+  /// user turn. The turn already on screen is sent again with the `turn_id`
+  /// it was given the first time, so the server can recognise it — and never
+  /// answer or save it twice. Does nothing unless the last message failed.
+  Future<void> retryLastTurn() async {
+    if (state.phase != ConversationPhase.failed) {
+      return;
+    }
+    final ConversationTurn? userTurn = _lastUserTurnAwaitingReply();
+    if (userTurn == null || userTurn.turnId == null) {
+      return;
+    }
+
+    state = state.copyWith(
+      turns: _withoutPendingReply(),
+      phase: ConversationPhase.sending,
+      clearError: true,
+      clearPermission: true,
+    );
+
+    await _stream(userTurn);
+  }
+
+  /// Stream the reply to [userTurn], which is already in [state].
+  ///
+  /// Shared by a first send and a retry, so the identity the server sees is
+  /// always the turn's own and the two paths cannot drift.
+  Future<void> _stream(ConversationTurn userTurn) async {
+    final String message = userTurn.text;
+    // Every user turn the controller creates carries an id; a turn without
+    // one cannot be sent, because the server could not recognise a retry.
+    final String turnId = userTurn.turnId!;
 
     try {
       final String conversationId =
@@ -42,8 +91,11 @@ class ConversationController extends StateNotifier<ConversationState> {
       final StringBuffer reply = StringBuffer();
       bool completed = false;
 
-      await for (final ConversationEvent event
-          in _client.streamTurn(conversationId: conversationId, text: message)) {
+      await for (final ConversationEvent event in _client.streamTurn(
+        conversationId: conversationId,
+        text: message,
+        turnId: turnId,
+      )) {
         switch (event.type) {
           case ConversationEventType.textDelta:
             reply.write(event.text);
@@ -107,6 +159,15 @@ class ConversationController extends StateNotifier<ConversationState> {
       ...turns,
       ConversationTurn(role: TurnRole.assistant, text: text, pending: true),
     ];
+  }
+
+  /// The last user turn, when nothing settled has been said in reply to it.
+  ConversationTurn? _lastUserTurnAwaitingReply() {
+    final List<ConversationTurn> settled = _withoutPendingReply();
+    if (settled.isEmpty || settled.last.role != TurnRole.user) {
+      return null;
+    }
+    return settled.last;
   }
 
   List<ConversationTurn> _settledReply(String text) {

@@ -62,4 +62,58 @@ void main() {
       throwsA(isA<ApiUnavailableException>()),
     );
   });
+
+  group('streamTurn turn identity (M8.2)', () {
+    // Deterministic on purpose: the client must transmit what it is given,
+    // byte for byte, so a fixed value is the strongest possible check.
+    const String turnId = '9f1c2b3a-4d5e-4f60-8a71-b2c3d4e5f607';
+    const String sse = 'event: response_completed\ndata: {}\n\n';
+
+    Future<(Map<String, Object?>, http.BaseRequest)> capture() async {
+      late final Map<String, Object?> body;
+      late final http.BaseRequest seen;
+      final PulseApiClient client = PulseApiClient(
+        config: config,
+        httpClient: MockClient.streaming(
+          (http.BaseRequest request, http.ByteStream bodyStream) async {
+            seen = request;
+            body = jsonDecode(await bodyStream.bytesToString())
+                as Map<String, Object?>;
+            return http.StreamedResponse(
+              Stream<List<int>>.value(utf8.encode(sse)),
+              200,
+            );
+          },
+        ),
+      );
+      await client
+          .streamTurn(conversationId: 'conv-1', text: 'hello', turnId: turnId)
+          .toList();
+      return (body, seen);
+    }
+
+    test('sends turn_id', () async {
+      final (Map<String, Object?> body, _) = await capture();
+
+      expect(body.containsKey('turn_id'), isTrue);
+    });
+
+    test('transmits the supplied turn_id unchanged', () async {
+      final (Map<String, Object?> body, _) = await capture();
+
+      expect(body['turn_id'], turnId);
+    });
+
+    test('keeps the existing request fields as they were', () async {
+      final (Map<String, Object?> body, http.BaseRequest request) =
+          await capture();
+
+      expect(body['text'], 'hello');
+      expect(body.keys.toSet(), <String>{'text', 'turn_id'});
+      expect(request.method, 'POST');
+      expect(request.url.path, '/v1/conversations/conv-1/turns/stream');
+      expect(request.headers['accept'], 'text/event-stream');
+      expect(request.headers['content-type'], startsWith('application/json'));
+    });
+  });
 }

@@ -46,6 +46,12 @@ dependencies:
   # in the Authorization header rather than the query string.
   web_socket_channel: ^3.0.1
 
+  # Turn identity (M8.2). Every user turn gets one random UUID on this device
+  # and sends it as the server's `turn_id` idempotency key. Already resolved
+  # transitively at this version; declared directly because the client now
+  # imports it. No second UUID implementation is permitted.
+  uuid: ^4.6.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

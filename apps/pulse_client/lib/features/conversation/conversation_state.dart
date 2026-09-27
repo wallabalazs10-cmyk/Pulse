@@ -11,11 +11,23 @@ class ConversationTurn {
   const ConversationTurn({
     required this.role,
     required this.text,
+    this.turnId,
     this.pending = false,
   });
 
   final TurnRole role;
   final String text;
+
+  /// The turn's identity, generated on this device when the user sends it
+  /// (M8.2). It is sent to the server as `turn_id`, the idempotency key that
+  /// keys everything the turn does there — so a retry of the *same* turn must
+  /// carry the *same* id, and two different turns must never share one.
+  ///
+  /// Only user turns have one: every user turn the controller creates does,
+  /// and it is never regenerated for that turn. Replies are identified by the
+  /// server, from the user turn's id, so an assistant turn carries none.
+  /// It is identity, not content — the text is never part of it.
+  final String? turnId;
 
   /// Still arriving. Rendered differently so a half-finished reply is never
   /// mistaken for a complete one.
@@ -24,6 +36,7 @@ class ConversationTurn {
   ConversationTurn copyWith({String? text, bool? pending}) => ConversationTurn(
         role: role,
         text: text ?? this.text,
+        turnId: turnId,
         pending: pending ?? this.pending,
       );
 }
