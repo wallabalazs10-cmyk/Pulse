@@ -280,10 +280,24 @@ The row was rolled back, and the user is not told it was saved.
 Only the model gateway is scripted. The real model's classification of explicit
 memory requests has **not** been measured.
 
+### After the save: the loop closes (Closed Memory Loop, ADR 0004)
+
+`_SessionScopedToolPort` runs an optional follow-up **after** its session has
+closed — after the tool's transaction committed — and the conversation
+service supplies one when an embedding gateway exists: for `memory.save` it
+schedules `index_after_commit` as a tracked background task, so the reply above
+is never delayed by a provider round trip. A later turn the extractor classifies
+as `MEMORY_RETRIEVAL` routes to `memory.read`, passes the permission gate, and
+`BrainMemoryPort` recalls the indexed memory through `MemoryRetrieval` under
+the caller's own session; what comes back is fenced as untrusted `MEMORY`
+content before it reaches the model. Recall is **not** performed on ordinary
+conversation turns (ADR 0004, D1).
+
 ### Not done here
 
 Retry idempotency (a retried request can save twice) · `ACTION`, `AUTOMATION` or
 any other tool · a confirmation round-trip or UI · sensitive-content screening on
 the explicit path · localisation of the `Saved:` prefix · a dedicated
 low-confidence error code (a LOW-confidence `MEMORY_UPDATE` is refused, but with
-`INTERNAL_ERROR`). `FEATURE_ACTIONS` does not gate this path.
+`INTERNAL_ERROR`) · implicit recall on ordinary turns. `FEATURE_ACTIONS` does not
+gate this path.

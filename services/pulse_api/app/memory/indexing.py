@@ -7,17 +7,34 @@ immediately and becomes searchable when indexing catches up.
 Indexing is therefore **never** on the save path. A user who asks Pulse to
 remember something should not wait on an embedding API, and should certainly
 not lose the memory if that API is unavailable.
+
+**After the commit, not inside it** (Closed Memory Loop, ADR 0004). A save's
+own transaction commits first; only then does :func:`index_after_commit` open
+a second, short-lived session and write the vector. A failure there leaves the
+memory exactly as the save left it -- stored, ``is_indexed: false``, and picked
+up by the next :meth:`MemoryIndexer.index_pending` drain. The caller decides
+how to run it: a request path hands it to Starlette's ``BackgroundTasks``; the
+conversation turn schedules it with :func:`schedule_index_after_commit` so the
+reply is not delayed by a provider round trip.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from dataclasses import dataclass
+from enum import StrEnum
 from uuid import UUID
 
-from app.common.database import AuthenticatedSession
+from app.common.database import AuthenticatedSession, Database
 from app.embedding_gateway.errors import EmbeddingUnavailableError
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.memory.errors import MemoryNotFoundError
+from app.telemetry.logging import log_event
+from app.telemetry.metrics import MEMORY_INDEXING, MEMORY_INDEXING_LATENCY, metrics
+
+logger = logging.getLogger("pulse-api")
 
 #: Embedded per call. Matches the adapter's batch ceiling; smaller than the
 #: provider allows so one failure loses less work.
@@ -142,6 +159,116 @@ class MemoryIndexer:
         return int(value or 0)
 
 
+class IndexOutcome(StrEnum):
+    """What one post-commit indexing attempt did."""
+
+    INDEXED = "INDEXED"
+    """A vector was stored."""
+
+    SKIPPED = "SKIPPED"
+    """Nothing to do: no provider, no indexable text, or the memory is gone."""
+
+    FAILED = "FAILED"
+    """The provider could not embed. The memory stays stored and pending."""
+
+
+async def index_after_commit(
+    database: Database, embeddings: EmbeddingGateway, user_id: UUID, memory_id: UUID
+) -> IndexOutcome:
+    """Index one memory whose save has already committed. Never raises.
+
+    Opens its own authenticated session, so the vector is written under the
+    same row level security as the save and no transaction outlives a request.
+    Every failure is logged as a structured event carrying the memory id, the
+    provider's reason code and whether a retry could help -- never the memory's
+    content, the provider's response or a credential -- and leaves the memory
+    stored and ``is_indexed: false`` for the backlog drain.
+    """
+    started = time.monotonic()
+    status = embeddings.status()
+    if not status.usable:
+        reason = status.unavailability.reason.value if status.unavailability else "unknown"
+        return _finish(IndexOutcome.SKIPPED, memory_id, started, reason=reason)
+
+    try:
+        async with database.authenticated_session(user_id) as session:
+            stored = await MemoryIndexer(session, embeddings).index_memory(memory_id)
+    except MemoryNotFoundError:
+        # Deleted between the commit and now, or never this user's. Not an error.
+        return _finish(IndexOutcome.SKIPPED, memory_id, started, reason="not_found")
+    except EmbeddingUnavailableError as error:
+        return _finish(
+            IndexOutcome.FAILED,
+            memory_id,
+            started,
+            reason=error.unavailability.reason.value,
+            retryable=error.unavailability.retryable,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # The type reaches the log through the formatter; the message does not.
+        logger.exception("Post-commit indexing failed.")
+        return _finish(IndexOutcome.FAILED, memory_id, started, reason="unexpected_error")
+
+    if not stored:
+        return _finish(IndexOutcome.SKIPPED, memory_id, started, reason="no_indexable_text")
+    return _finish(IndexOutcome.INDEXED, memory_id, started)
+
+
+def _finish(
+    outcome: IndexOutcome,
+    memory_id: UUID,
+    started: float,
+    *,
+    reason: str | None = None,
+    retryable: bool | None = None,
+) -> IndexOutcome:
+    duration_ms = (time.monotonic() - started) * 1000
+    metrics.increment(MEMORY_INDEXING, outcome=outcome.value)
+    metrics.observe(MEMORY_INDEXING_LATENCY, duration_ms, outcome=outcome.value)
+    fields: dict[str, object] = {"memory_id": str(memory_id), "duration_ms": round(duration_ms, 1)}
+    if reason is not None:
+        fields["reason"] = reason
+    if retryable is not None:
+        fields["retryable"] = retryable
+    level = logging.WARNING if outcome is IndexOutcome.FAILED else logging.INFO
+    log_event(logger, f"memory.index_{outcome.value.lower()}", level=level, **fields)
+    return outcome
+
+
+#: Strong references to in-flight indexing tasks. ``asyncio`` keeps only weak
+#: references to tasks, so without this a task could be collected mid-flight.
+_BACKGROUND: set[asyncio.Task[IndexOutcome]] = set()
+
+
+def schedule_index_after_commit(
+    database: Database, embeddings: EmbeddingGateway, user_id: UUID, memory_id: UUID
+) -> asyncio.Task[IndexOutcome]:
+    """Run :func:`index_after_commit` in the background of the current loop.
+
+    For callers that have already committed and must not wait -- a streamed
+    reply, whose ``Saved: <title>`` would otherwise arrive one provider round
+    trip late. The task is tracked so it cannot be garbage-collected, and
+    :func:`wait_for_background_indexing` lets shutdown and tests drain it. A
+    task cancelled at shutdown leaves the memory pending, which is the same
+    state a provider failure leaves it in.
+    """
+    task = asyncio.create_task(
+        index_after_commit(database, embeddings, user_id, memory_id),
+        name=f"memory-index:{memory_id}",
+    )
+    _BACKGROUND.add(task)
+    task.add_done_callback(_BACKGROUND.discard)
+    return task
+
+
+async def wait_for_background_indexing() -> None:
+    """Wait for every scheduled indexing task to finish. Never raises."""
+    while _BACKGROUND:
+        await asyncio.gather(*tuple(_BACKGROUND), return_exceptions=True)
+
+
 def _indexable_text(row: dict[str, object]) -> str:
     """What gets embedded.
 
@@ -153,4 +280,12 @@ def _indexable_text(row: dict[str, object]) -> str:
     return f"{title}\n{summary}".strip() if summary else title
 
 
-__all__ = ["INDEX_BATCH_SIZE", "IndexingResult", "MemoryIndexer"]
+__all__ = [
+    "INDEX_BATCH_SIZE",
+    "IndexOutcome",
+    "IndexingResult",
+    "MemoryIndexer",
+    "index_after_commit",
+    "schedule_index_after_commit",
+    "wait_for_background_indexing",
+]

@@ -203,6 +203,10 @@ ROUTING_OVERHEAD: Final = "model_routing_ms"
 PROVIDER_HEALTH: Final = "provider_health"
 TOOL_INVOCATIONS: Final = "tool_invocations"
 
+#: Post-commit memory indexing, labelled by outcome (INDEXED / SKIPPED / FAILED).
+MEMORY_INDEXING: Final = "memory_indexing"
+MEMORY_INDEXING_LATENCY: Final = "memory_indexing_ms"
+
 
 def record_provider_health(provider: str, *, healthy: bool, component: str) -> None:
     """Record a provider's health as a gauge.
@@ -218,6 +222,8 @@ def record_provider_health(provider: str, *, healthy: bool, component: str) -> N
 
 __all__ = [
     "LATENCY_BUCKETS_MS",
+    "MEMORY_INDEXING",
+    "MEMORY_INDEXING_LATENCY",
     "PROVIDER_HEALTH",
     "REQUEST_COUNT",
     "REQUEST_ERRORS",

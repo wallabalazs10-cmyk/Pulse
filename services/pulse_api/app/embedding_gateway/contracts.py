@@ -44,6 +44,10 @@ class EmbeddingUnavailableReason(StrEnum):
     PROVIDER_ERROR = "PROVIDER_ERROR"
     TIMEOUT = "TIMEOUT"
     RATE_LIMITED = "RATE_LIMITED"
+    """Too many requests. A retry after a pause can succeed."""
+
+    QUOTA_EXHAUSTED = "QUOTA_EXHAUSTED"
+    """The account has no credit or hit a spend limit. No retry will succeed."""
     CIRCUIT_OPEN = "CIRCUIT_OPEN"
     INVALID_RESPONSE = "INVALID_RESPONSE"
     DIMENSION_MISMATCH = "DIMENSION_MISMATCH"

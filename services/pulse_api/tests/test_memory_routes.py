@@ -7,13 +7,14 @@ coming from the body, and that a vector is never exposed.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx import Response
 
@@ -40,7 +41,7 @@ def request_without_body_on_bodyless_methods(
     for the methods that accept it; for the rest the assertion is about the
     status code, which does not depend on a payload.
     """
-    send = getattr(client, method)
+    send: Callable[..., Response] = getattr(client, method)
     if method in ("get", "delete", "head", "options"):
         return send(path)
     return send(path, json=body)
@@ -358,7 +359,9 @@ def test_static_routes_are_declared_before_the_parameterised_one() -> None:
     away and compared an empty list. It failed while the ordering it guards was
     perfectly correct — and it would break again on the next internal change.
     """
-    paths = [route.path for route in memories.router.routes]
+    routes = memories.router.routes
+    paths = [route.path for route in routes if isinstance(route, APIRoute)]
+    assert len(paths) == len(routes)  # every route of this router is a real APIRoute
     parameterised = paths.index("/v1/memories/{memory_id}")
 
     # Each static route individually, so a regression names the one that moved.

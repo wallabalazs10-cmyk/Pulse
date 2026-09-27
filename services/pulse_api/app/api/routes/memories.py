@@ -25,18 +25,28 @@ route here refuses, reads included.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import (
     get_authenticated_session,
+    get_database,
     get_embedding_gateway,
     get_settings_dependency,
 )
 from app.common.config import Settings
-from app.common.database import AuthenticatedSession
+from app.common.database import AuthenticatedSession, Database
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.ranking import MatchConfidence
 from app.memory.retrieval import RetrievalStrategy
@@ -55,7 +65,7 @@ from app.memory.candidates import (
     CandidateOutcome,
 )
 from app.memory.detection import CandidateConfidence, CandidateDisposition
-from app.memory.indexing import MemoryIndexer
+from app.memory.indexing import MemoryIndexer, index_after_commit
 from app.memory.retrieval import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -209,9 +219,21 @@ async def list_memories(
 )
 async def save_memory(
     payload: SaveMemoryRequest,
+    background: BackgroundTasks,
+    database: Annotated[Database, Depends(get_database)],
+    embeddings: Annotated[EmbeddingGateway, Depends(get_embedding_gateway)],
     session: AuthenticatedSession = Depends(get_authenticated_session),
     _: PermissionDecision = Depends(_memory_permitted),
 ) -> MemoryResponse:
+    """Store the memory now; index it after the response.
+
+    The session is a dependency, so its transaction commits when the handler
+    returns and before the response is sent. A background task runs after
+    that, which makes it the earliest point at which a new session can see
+    the row. The response therefore reports ``is_indexed: false`` honestly:
+    the vector does not exist yet, and a client that needs it polls or calls
+    ``POST /v1/memories/index``.
+    """
     try:
         memory = await MemoryService(session).save(
             category=payload.category,
@@ -228,6 +250,7 @@ async def save_memory(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from None
+    background.add_task(index_after_commit, database, embeddings, session.user_id, memory.id)
     return _to_response(memory)
 
 

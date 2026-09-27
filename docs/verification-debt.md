@@ -815,6 +815,28 @@ What the database tests prove:
 - pre-existing formatting drift (88-column wrapping against a 100-column limit);
 - the repository-wide mypy baseline.
 
+## CLOSED MEMORY LOOP — Save → Index → Recall
+
+A development milestone, not a product version. Decisions: ADR 0004. Behaviour:
+`docs/memory.md` §7 ("Indexing is never on the save path") and `docs/brain.md`
+§11.
+
+| Item | Status |
+| --- | --- |
+| Post-commit indexing primitives, follow-up ordering, route background task (`test_memory_indexing.py`) | VERIFIED 2026-09-27 — 13 passed (verifier `cml_verify`, HEAD d25bc63, uncommitted working tree) |
+| OpenAI adapter against a fake transport incl. both 429 meanings (`test_openai_embedding_adapter.py`) | VERIFIED 2026-09-27 — 10 passed |
+| Save → index → recall on PostgreSQL with a keyword embedder, isolation, outage + drain (`test_memory_loop_db.py`) | VERIFIED 2026-09-27 — 9 passed on a local disposable PostgreSQL |
+| The same loop against the real provider (`test_memory_loop_live.py`, opt-in `PULSE_LIVE_EMBEDDING_TEST=1`) | NOT RUN — skipped by default; run once before release with the opt-in flag |
+
+Counts are from the first executed run (targeted suite 100 passed; full suite 1794 passed,
+2 known baseline failures, 1 skipped = the opt-in live test).
+
+**Known gaps, by decision (ADR 0004):** no implicit recall on ordinary turns; an
+edit does not re-index (stale vector until re-indexed); no failed-attempt
+bookkeeping — a memory whose indexing keeps failing is retried by every drain;
+no retry idempotency or duplicate suppression (unchanged); a background indexing
+task cancelled at shutdown after the ten-second grace leaves its memory pending.
+
 ---
 
 ## Open decisions, not defects

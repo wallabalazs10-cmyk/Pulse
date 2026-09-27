@@ -26,8 +26,9 @@ and no assistant turn is written.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -47,6 +48,8 @@ from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.brain_port import BrainKnowledgePort
 from app.knowledge.gateway import KnowledgeGateway
 from app.memory.brain_port import BrainMemoryPort
+from app.memory.indexing import schedule_index_after_commit
+from app.telemetry.logging import log_event
 from app.telemetry.metrics import (
     TIME_TO_FIRST_TOKEN,
     TURN_DURATION,
@@ -61,8 +64,11 @@ from app.conversation.repository import (
 )
 from app.model_gateway.gateway import ModelGateway
 from app.permissions.service import PermissionCenter
+from app.tools.builtin import memory_save
 from app.tools.gateway import BrainToolPort, ToolGateway
 from app.tools.registry import build_registry
+
+logger = logging.getLogger("pulse-api")
 
 #: How many prior turns are replayed to the model. Bounded deliberately: the
 #: Context Engine (TASK 15) decides what is relevant, and until it exists a
@@ -373,10 +379,21 @@ class ConversationService:
 
         # Tools depend on nothing external: the registry, the gateway and the
         # permission gate are all built from the caller's own session, so the
-        # port is supplied unconditionally. Nothing calls it until the
-        # orchestrator gains a write path; wiring it here means that path
-        # cannot later be added without the gateway in front of it.
-        ports.tools = _SessionScopedToolPort(self._database, user_id)
+        # port is supplied unconditionally. The orchestrator reaches it for a
+        # write with a tool behind it (``memory.save``), always through the
+        # gateway in front of it.
+        #
+        # A saved memory is indexed after its transaction commits, in the
+        # background, so the reply never waits on the embedding provider. The
+        # follow-up exists only when an embedding gateway does -- without one
+        # the memory is stored, reported ``is_indexed: false`` and picked up by
+        # the backlog drain later, exactly as a provider outage leaves it.
+        after_commit = (
+            _MemoryIndexingFollowUp(self._database, self._embeddings, user_id)
+            if self._embeddings is not None
+            else None
+        )
+        ports.tools = _SessionScopedToolPort(self._database, user_id, after_commit=after_commit)
 
         return BrainOrchestrator(
             _SessionScopedPermissions(self._database, user_id),  # type: ignore[arg-type]
@@ -408,6 +425,44 @@ class _SessionScopedPermissions:
             return await center.check(capability, scope)  # type: ignore[arg-type]
 
 
+#: Called after a tool's transaction commits, with the tool id and its
+#: verified result. Must not raise: the write already happened and has been
+#: reported to the user.
+ToolFollowUp = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+class _MemoryIndexingFollowUp:
+    """Schedules post-commit indexing for a memory ``memory.save`` just wrote.
+
+    Knows exactly one tool. When a second tool needs a follow-up this becomes
+    a table; until then a table would be a fiction about generality.
+
+    Scheduling is fire-and-forget on purpose (ADR 0004): the reply has already
+    been decided, and holding it for an embedding round trip would put the
+    provider's latency on every remembered fact. Failure is logged by the task
+    itself and the memory stays pending for the backlog drain.
+    """
+
+    __slots__ = ("_database", "_embeddings", "_user_id")
+
+    def __init__(self, database: Database, embeddings: EmbeddingGateway, user_id: UUID) -> None:
+        self._database = database
+        self._embeddings = embeddings
+        self._user_id = user_id
+
+    async def __call__(self, tool_id: str, result: dict[str, Any]) -> None:
+        if tool_id != memory_save.TOOL_ID:
+            return
+        try:
+            memory_id = UUID(str(result.get("memory_id")))
+        except ValueError:
+            # A verified result always carries the id; a malformed one is a
+            # tool bug worth a log line, never a failed turn.
+            log_event(logger, "memory.index_unscheduled", level=logging.WARNING, tool_id=tool_id)
+            return
+        schedule_index_after_commit(self._database, self._embeddings, self._user_id, memory_id)
+
+
 class _SessionScopedToolPort:
     """Tool execution that opens its own short-lived session per call.
 
@@ -420,20 +475,33 @@ class _SessionScopedToolPort:
 
     The session closes when the call returns: a verified result is already
     committed, and a refusal has written nothing.
+
+    ``after_commit`` runs once the session has closed -- that is, after the
+    tool's transaction committed -- with the tool id and the verified result.
+    It is the one place a follow-up can rely on the write being visible to a
+    new session, which is what post-commit indexing needs. A refusal raises
+    before it, so nothing follows a write that did not happen.
     """
 
-    __slots__ = ("_database", "_user_id")
+    __slots__ = ("_after_commit", "_database", "_user_id")
 
-    def __init__(self, database: Database, user_id: UUID) -> None:
+    def __init__(
+        self, database: Database, user_id: UUID, *, after_commit: ToolFollowUp | None = None
+    ) -> None:
         self._database = database
         self._user_id = user_id
+        self._after_commit = after_commit
 
     async def execute(
         self, tool_id: str, arguments: dict[str, Any], context: ExecutionContext
     ) -> dict[str, Any]:
         async with self._database.authenticated_session(self._user_id) as session:
             gateway = ToolGateway(build_registry(session), PermissionCenter(session))
-            return await BrainToolPort(gateway).execute(tool_id, arguments, context)
+            result = await BrainToolPort(gateway).execute(tool_id, arguments, context)
+        # The transaction is committed here. Only now may a follow-up act on it.
+        if self._after_commit is not None:
+            await self._after_commit(tool_id, result)
+        return result
 
     async def verify(self, tool_id: str, result: dict[str, Any], context: ExecutionContext) -> bool:
         """Verification already happened inside :meth:`execute`.

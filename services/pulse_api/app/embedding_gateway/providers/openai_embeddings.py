@@ -23,6 +23,7 @@ width is checked regardless.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any, Final
 
@@ -47,6 +48,24 @@ MAX_BATCH_SIZE: Final = 64
 
 #: Roughly the model's 8191-token ceiling in characters, with headroom.
 MAX_INPUT_CHARACTERS: Final = 24_000
+
+#: ``error.code`` / ``error.type`` values the provider sends with a 429 that
+#: no retry can fix: the account, not the request rate, is the problem.
+#: Anything else on a 429 is a rate limit and is retried.
+_QUOTA_CODES: Final[frozenset[str]] = frozenset(
+    {
+        "insufficient_quota",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+        "credit_balance_exhausted",
+        "project_spend_limit_exceeded",
+        "organization_spend_limit_exceeded",
+    }
+)
+
+#: The only shape of provider error code that is ever echoed into a detail:
+#: a short snake_case token. A message, a body or anything with spaces is not.
+_ERROR_CODE: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 _STATUS_REASONS: Final[dict[int, tuple[EmbeddingUnavailableReason, bool]]] = {
     400: (EmbeddingUnavailableReason.PROVIDER_ERROR, False),
@@ -163,7 +182,7 @@ class OpenAIEmbeddingAdapter:
                 await client.aclose()
 
         if response.status_code >= 400:
-            raise self._status_error(response.status_code)
+            raise self._status_error(response.status_code, _error_code(response))
 
         try:
             document = response.json()
@@ -230,15 +249,28 @@ class OpenAIEmbeddingAdapter:
             input_tokens=int(usage.get("prompt_tokens") or 0),
         )
 
-    def _status_error(self, status_code: int) -> EmbeddingUnavailableError:
-        """Map a status without echoing the provider's body."""
+    def _status_error(
+        self, status_code: int, error_code: str | None = None
+    ) -> EmbeddingUnavailableError:
+        """Map a status without echoing the provider's body.
+
+        ``error_code`` is the provider's own vocabulary token, already checked
+        against :data:`_ERROR_CODE`; it is the one fragment of the body that
+        reaches a detail. It matters for 429, which the provider uses both for
+        "slow down" and for "no credit": the first is retried, the second is
+        not, and telling them apart is what lets an indexing backlog stop
+        hammering a dead account.
+        """
         reason, retryable = _STATUS_REASONS.get(
             status_code,
             (EmbeddingUnavailableReason.PROVIDER_ERROR, status_code >= 500),
         )
-        return EmbeddingUnavailableError.of(
-            reason, f"Provider returned HTTP {status_code}.", retryable=retryable
-        )
+        if status_code == 429 and error_code in _QUOTA_CODES:
+            reason, retryable = EmbeddingUnavailableReason.QUOTA_EXHAUSTED, False
+        detail = f"Provider returned HTTP {status_code}"
+        if error_code:
+            detail += f" ({error_code})"
+        return EmbeddingUnavailableError.of(reason, detail + ".", retryable=retryable)
 
     def _require_configuration(self) -> None:
         if not self._api_key:
@@ -253,6 +285,28 @@ class OpenAIEmbeddingAdapter:
                 "EMBEDDING_DIMENSIONS is not set.",
                 retryable=False,
             )
+
+
+def _error_code(response: httpx.Response) -> str | None:
+    """The provider's ``error.code`` (or ``error.type``) from an error body.
+
+    Best effort and deliberately narrow: only a short snake_case token is
+    returned, so a message, a request id or anything resembling a credential
+    can never travel out of the body on this path. Any failure to parse is
+    simply "no code".
+    """
+    try:
+        document = response.json()
+    except ValueError:
+        return None
+    error = document.get("error") if isinstance(document, dict) else None
+    if not isinstance(error, dict):
+        return None
+    for field in ("code", "type"):
+        value = error.get(field)
+        if isinstance(value, str) and _ERROR_CODE.match(value):
+            return value
+    return None
 
 
 __all__ = ["MAX_BATCH_SIZE", "MAX_INPUT_CHARACTERS", "OpenAIEmbeddingAdapter"]

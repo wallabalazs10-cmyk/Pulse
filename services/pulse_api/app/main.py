@@ -26,6 +26,7 @@ Run locally:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -51,12 +52,16 @@ from app.conversation.streams import StreamRegistry
 from app.voice.factory import build_stt_provider, build_tts_provider, voice_status
 from app.embedding_gateway.gateway import build_embedding_gateway
 from app.knowledge.gateway import build_knowledge_gateway
+from app.memory.indexing import wait_for_background_indexing
 from app.telemetry.logging import configure_logging
 from app.telemetry.metrics import metrics, record_provider_health
 from app.model_gateway.gateway import build_gateway
 
 configure_logging(SERVICE_NAME)
 logger = logging.getLogger(SERVICE_NAME)
+
+#: How long shutdown waits for in-flight post-commit indexing.
+INDEXING_SHUTDOWN_GRACE_SECONDS = 10.0
 
 
 @asynccontextmanager
@@ -211,6 +216,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Let post-commit memory indexing finish before the pool goes away. A
+        # task still running after the grace period is cancelled with the loop
+        # and its memory stays pending -- the same state a provider outage
+        # leaves it in, and the backlog drain picks it up.
+        try:
+            await asyncio.wait_for(
+                wait_for_background_indexing(), timeout=INDEXING_SHUTDOWN_GRACE_SECONDS
+            )
+        except TimeoutError:
+            logger.warning("Background memory indexing did not finish before shutdown")
         await database.disconnect()
         logger.info("Database pool closed")
 

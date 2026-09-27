@@ -12,6 +12,7 @@ similarity** — those are TASK 13.
 | **TASK 11-A** | Embedding Gateway |
 | **TASK 11** | Memory schema + pgvector extension + vector column + repository |
 | **TASK 12** | Explicit memory CRUD |
+| **Closed Memory Loop** | Post-commit indexing after every save; recall on memory questions (ADR 0004) |
 | **TASK 13** | Semantic retrieval + HNSW index + embedding population |
 
 The HNSW index is deliberately not created in TASK 11. Building it against an
@@ -347,6 +348,16 @@ A user asking Pulse to remember something must not wait on an embedding
 provider, and must not lose the memory if that provider is down. `POST
 /v1/memories/index` drains the backlog; a save stores content immediately with
 `is_indexed: false`.
+
+**Since the Closed Memory Loop (ADR 0004) indexing follows every save on its
+own.** Once the save's transaction has committed, `index_after_commit` opens a
+second short-lived session as the owner and writes the vector: from a
+conversation turn as a tracked background task (the `Saved: <title>` reply is
+not delayed), from `POST /v1/memories` as a Starlette background task after
+the response. A provider failure logs `memory.index_failed` with the memory id,
+the reason code and whether a retry could help — never content, never a
+credential — and leaves the row pending for the drain. An edit does not
+re-index; the vector is stale until the row is re-indexed.
 
 When embeddings are unavailable, search returns **503** rather than an empty
 list — an empty result means "you have nothing like that", and reporting an
