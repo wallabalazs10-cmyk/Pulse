@@ -313,7 +313,7 @@ conversation turns (ADR 0004, D1).
 
 Retry idempotency (a retried request can save twice) · `ACTION`, `AUTOMATION` or
 any other tool · a confirmation round-trip or UI · sensitive-content screening on
-the explicit path · localisation of the `Saved:` prefix · a dedicated
-low-confidence error code (a LOW-confidence `MEMORY_UPDATE` is refused, but with
-`INTERNAL_ERROR`) · implicit recall on ordinary turns. `FEATURE_ACTIONS` does not
-gate this path.
+the explicit path · localisation of the `Saved:` prefix · implicit recall on
+ordinary turns. (A LOW-confidence `MEMORY_UPDATE` is refused with
+`INSUFFICIENT_CONFIDENCE` since M8.3; it was `INTERNAL_ERROR` before.)
+`FEATURE_ACTIONS` does not gate this path.

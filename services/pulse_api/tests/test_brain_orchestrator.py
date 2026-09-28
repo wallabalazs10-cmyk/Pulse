@@ -338,6 +338,50 @@ async def test_low_confidence_blocks_a_risky_request() -> None:
     assert result.final_state is BrainState.FAILURE
 
 
+def _low_confidence_risky_brain() -> BrainOrchestrator:
+    """A LOW-confidence AUTOMATION request: server risk is MEDIUM, so it is refused."""
+    return BrainOrchestrator(
+        FakePermissions(granted={Capability.NOTIFICATIONS}),  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(
+                Intent(
+                    request_types=(RequestType.AUTOMATION,),
+                    confidence=Confidence.LOW,
+                )
+            )
+        ),
+    )
+
+
+async def test_a_low_confidence_refusal_is_named_not_internal_in_handle() -> None:
+    """M8.3: "not sure" and "broken" must not share an error code."""
+    result = await _low_confidence_risky_brain().handle("do something every day", context())
+
+    [failure] = [e for e in result.events if e.type is EventType.ERROR]
+    assert failure.payload["code"] == ErrorCode.INSUFFICIENT_CONFIDENCE.value
+    assert failure.payload["code"] != ErrorCode.INTERNAL_ERROR.value
+    assert failure.payload["message"] == "I'm not sure enough about that to go ahead."
+    assert result.user_message == "I'm not sure enough about that to go ahead."
+    assert result.final_state is BrainState.FAILURE
+    codes = result.trace.rationale_codes()
+    assert "LOW_CONFIDENCE_BLOCKS_RISKY_ACTION" in codes
+    assert "FAILED_INSUFFICIENT_CONFIDENCE" in codes
+    assert "FAILED_INTERNAL_ERROR" not in codes
+    assert EventType.RESPONSE_COMPLETED not in [e.type for e in result.events]
+
+
+async def test_a_low_confidence_refusal_is_named_not_internal_in_stream() -> None:
+    """The streaming path maps the same refusal to the same code."""
+    events = [e async for e in _low_confidence_risky_brain().stream("do it daily", context())]
+
+    [failure] = [e for e in events if e.type is EventType.ERROR]
+    assert failure.payload["code"] == ErrorCode.INSUFFICIENT_CONFIDENCE.value
+    assert failure.payload["message"] == "I'm not sure enough about that to go ahead."
+    assert events[-1] is failure  # the refusal ends the stream
+    assert EventType.RESPONSE_COMPLETED not in [e.type for e in events]
+    assert EventType.TOOL_STATUS not in [e.type for e in events]  # nothing ran
+
+
 async def test_low_confidence_does_not_block_a_low_risk_request() -> None:
     brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
 

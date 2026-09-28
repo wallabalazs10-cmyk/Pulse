@@ -796,8 +796,9 @@ What the database tests prove:
 - no sensitive-content screening on the explicit path;
 - no duplicate-title suppression;
 - the `Saved:` prefix is not localised;
-- a LOW-confidence `MEMORY_UPDATE` is refused with `INTERNAL_ERROR` rather than
-  `INSUFFICIENT_CONFIDENCE`;
+- ~~a LOW-confidence `MEMORY_UPDATE` is refused with `INTERNAL_ERROR` rather than
+  `INSUFFICIENT_CONFIDENCE`~~ (closed by M8.3: `InsufficientConfidence`, covered
+  by `test_brain_orchestrator.py` for `handle()` and `stream()`);
 - `FEATURE_ACTIONS` does not gate the path;
 - the reading of ADR 0001 invariant 5 is open for product-owner sign-off.
 

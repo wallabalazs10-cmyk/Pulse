@@ -80,6 +80,9 @@ future gap, recorded here so it is never mistaken for intended behaviour.
 
 ### E. Low confidence surfaces the generic error code
 
+*Closed by M8.3: the refusal is raised as `InsufficientConfidence` and carries
+`INSUFFICIENT_CONFIDENCE`; message, trace event and terminal state unchanged.*
+
 A LOW-confidence intent with MEDIUM risk — which includes a LOW-confidence
 `MEMORY_UPDATE` — is refused before anything executes, with the message *"I'm
 not sure enough about that to go ahead."* The refusal is raised as a bare
@@ -140,7 +143,7 @@ does not add the missing setting.
 Retry idempotency (server half closed by M8.1) · automatic memory · `ACTION` / `AUTOMATION` or any other tool ·
 a confirmation UI or confirmation round-trip · sensitive-content screening on the
 explicit path · semantic retrieval changes · localisation of the save reply ·
-a dedicated low-confidence error code.
+a dedicated low-confidence error code (closed by M8.3).
 
 ## Verification
 

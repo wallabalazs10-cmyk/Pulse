@@ -38,6 +38,7 @@ from app.brain.errors import (
     BrainError,
     CapabilityUnavailable,
     ConfirmationRequired,
+    InsufficientConfidence,
     PermissionRequired,
     ToolFailed,
 )
@@ -633,7 +634,9 @@ class BrainOrchestrator:
 
         if intent.confidence is Confidence.LOW and intent.risk_level is not RiskLevel.LOW:
             trace.record(machine.state, "LOW_CONFIDENCE_BLOCKS_RISKY_ACTION")
-            raise BrainError("I'm not sure enough about that to go ahead.")
+            # A named refusal, not the catch-all: the person, the trace and the
+            # metrics must all be able to tell "not sure" from "broken" (M8.3).
+            raise InsufficientConfidence("I'm not sure enough about that to go ahead.")
 
     # ------------------------------------------------------------------
     def _fail(
