@@ -174,6 +174,50 @@ migrated to asymmetric keys.
 | `test_auth_tokens.py` | No | 19 tests: real RSA signatures, `alg: none`, algorithm confusion, wrong issuer/audience, expiry, non-UUID subject, JWKS caching and cooldown |
 | `test_auth_routes.py` | No | 12 tests: authenticated/unauthenticated separation, 401 vs 503, no-oracle rejections, ownership never from the body |
 | `test_auth_devices_db.py` | Yes | 9 tests: profile creation, registration, revocation, cross-user isolation |
+| `test_supabase_auth_e2e.py` | Real project, opt-in | 5 tests: real sign-in, real token, `POST`/`GET /v1/auth/session` against a running Pulse API, a forged-token control, cleanup — see §9 |
 
 The database-backed suite skips without `TEST_DATABASE_URL` and runs against
 `postgres:16` in CI.
+
+## 9. Real-project verification (G3)
+
+> **Verified** 2026-10-05 — the opt-in test ran against the dedicated development Supabase project with `PRODUCTION_PROJECT_REFS` active: 5 passed, 0 skipped. G3 is closed; `docs/verification-debt.md` carries the record.
+
+Everything above is proven with locally generated keys and stubbed
+dependencies. One test proves the chain with nothing faked —
+`tests/test_supabase_auth_e2e.py`: Supabase Auth issues a real access token
+for a real user, and the running Pulse API verifies it through the real JWKS,
+establishes the session and reports the same `user_id` back.
+
+**What it proves.** `signInWithPassword` (the REST call the Flutter SDK makes)
+→ real JWT → `POST /v1/auth/session` with the client's payload shape → `200`
+with the verified `user_id` → `GET /v1/auth/session` → the same `user_id`; a
+forged token gets `401` from the same verifier; the device the test registered
+is revoked again.
+
+**It never runs by itself.** Skipped unless all of these are set, in the
+environment only — no file, no fixture, no default:
+
+| Variable | Meaning |
+|---|---|
+| `SUPABASE_E2E_TEST=1` | the explicit opt-in; never set in CI |
+| `SUPABASE_E2E_TEST_EMAIL`, `SUPABASE_E2E_TEST_PASSWORD` | a throwaway user in the configured project |
+| `PULSE_E2E_API_BASE_URL` (optional) | the running API, default `http://127.0.0.1:8000` |
+
+Credentials, the anon key and the token never appear in output: assertion
+messages carry status codes and the server's `detail` only.
+
+**Safety boundary.** The test loads `Settings` from `.env` exactly as the app
+does, so the existing `_reject_production_target` guard applies (`SUPABASE_URL`
+naming a project in `PRODUCTION_PROJECT_REFS` refuses to load). It additionally
+requires that guard to be *active* — `PRODUCTION_PROJECT_REFS` non-empty — and
+`APP_ENV != production`, and skips before any request otherwise. No second
+production-detection mechanism exists.
+
+**How to run.** Start the API from the same `.env` (`scripts\run_api.cmd`),
+set the three variables in that shell, then:
+
+```
+cd services\pulse_api
+.venv\Scripts\python.exe -m pytest tests\test_supabase_auth_e2e.py -q --tb=short
+```

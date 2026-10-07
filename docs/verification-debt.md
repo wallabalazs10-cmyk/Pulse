@@ -700,9 +700,9 @@ wired, no sign-in existed, no auth SDK was declared, and nothing called
 | Tightened auth gate, incl. negative control | **EXECUTED** |
 | Release checklist re-run | **EXECUTED — 10 pass, 0 fail, 4 skip** |
 | 6 Dart auth tests | **PENDING — no Flutter SDK** |
-| **Real Supabase sign-in end to end** | **PENDING — provider never contacted** |
+| **Real Supabase sign-in end to end** | EXECUTED 2026-10-05 — real sign-in, `POST`/`GET /v1/auth/session`, forged-token refusal and device revocation passed (5 passed) against the dedicated development project; G3 closed |
 | Token refresh against a real expiring session | PENDING |
-| `POST /v1/auth/session` against a live server | PENDING |
+| `POST /v1/auth/session` against a live server | EXECUTED 2026-10-05 — real sign-in, `POST`/`GET /v1/auth/session`, forged-token refusal and device revocation passed (5 passed) against the dedicated development project; G3 closed |
 | `supabase_flutter` resolves and builds | **PENDING — no pub network** |
 
 **End-to-end authentication is NOT verified.** No Supabase project was
