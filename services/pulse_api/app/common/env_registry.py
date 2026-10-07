@@ -234,6 +234,17 @@ REGISTRY: tuple[EnvVar, ...] = (
         owner_task="TASK 07-A",
     ),
     EnvVar(
+        name="ANTHROPIC_WORKSPACE_ID",
+        scope=Scope.SERVER_ONLY,
+        secret=False,
+        description=(
+            "Anthropic workspace id, only when ANTHROPIC_API_KEY is not already "
+            "scoped to a workspace. Blank for a workspace-scoped key."
+        ),
+        required_in=NOT_REQUIRED_YET,
+        owner_task="TASK 07-A",
+    ),
+    EnvVar(
         name="ANTHROPIC_MODEL",
         scope=Scope.SERVER_ONLY,
         secret=False,

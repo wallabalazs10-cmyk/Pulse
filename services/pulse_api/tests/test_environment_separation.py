@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -74,12 +76,37 @@ CREDENTIAL_PATTERNS = (
 )
 
 
+def _git_ignored(path: Path) -> bool:
+    """True when git ignores ``path``.
+
+    A git-ignored file never ships, so a credential in it is a local matter,
+    not a repository one. Fail-closed: when git is unavailable or errors, the
+    file counts as tracked and is scanned.
+    """
+    git = shutil.which("git")
+    if git is None:
+        return False
+    try:
+        # Fixed argv, resolved executable, no shell: nothing here is untrusted input.
+        result = subprocess.run(  # noqa: S603
+            [git, "-C", str(REPO_ROOT), "check-ignore", "-q", "--", str(path)],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def _client_source_files() -> list[Path]:
     files = list((CLIENT_ROOT / "lib").rglob("*.dart"))
     files += list((CLIENT_ROOT / "test").rglob("*.dart"))
     config_dir = CLIENT_ROOT / "config"
     if config_dir.exists():
-        files += list(config_dir.iterdir())
+        # local.json and friends are git-ignored by design: they hold the
+        # developer's own Supabase values and never reach the repository.
+        files += [p for p in config_dir.iterdir() if not _git_ignored(p)]
     pubspec = CLIENT_ROOT / "pubspec.yaml"
     if pubspec.exists():
         files.append(pubspec)
