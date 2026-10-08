@@ -75,6 +75,7 @@ from app.brain.ports import (
 )
 from app.brain.states import BrainState, StateMachine
 from app.brain.trace import DecisionTrace
+from app.language.messages import message
 from app.permissions.capabilities import Capability, DecisionReason
 from app.permissions.service import PermissionCenter
 
@@ -88,12 +89,12 @@ _WRITE_CAPABILITIES: Final[frozenset[str]] = frozenset(
     {routing.BrainCapability.MEMORY_WRITE, routing.BrainCapability.TOOLS}
 )
 
-#: What an executed but unverified write reports. Mirrors the gateway's own
-#: wording so the two paths read the same to a user.
-UNVERIFIED_MESSAGE: Final = "The action ran but I couldn't confirm it worked."
+#: What an executed but unverified write reports (English; see
+#: :mod:`app.language.messages` for the localised form the Brain actually sends).
+UNVERIFIED_MESSAGE: Final = message("unverified", None)
 
-#: What a write with no tool behind it tells the user.
-CONFIRMATION_MESSAGE: Final = "This would change something, so I need you to confirm it first."
+#: What a write with no tool behind it tells the user (English form, as above).
+CONFIRMATION_MESSAGE: Final = message("confirmation", None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +202,7 @@ class BrainOrchestrator:
                         information=information,
                         events=tuple(events),
                         trace=trace,
-                        user_message=CONFIRMATION_MESSAGE,
+                        user_message=message("confirmation", context.language),
                     )
 
                 async for event in self._execute_write(tool_id, intent, context, machine, trace):
@@ -257,7 +258,7 @@ class BrainOrchestrator:
                 intent,
                 information,
                 ErrorCode.INTERNAL_ERROR,
-                "Something went wrong on my side.",
+                message("internal_error", context.language),
             )
 
 
@@ -306,7 +307,11 @@ class BrainOrchestrator:
                 tool_id = _write_tool_for(intent)
                 if tool_id is None:
                     self._stop_for_confirmation(machine, trace)
-                    yield error(context.trace_id, ErrorCode.VALIDATION_ERROR, CONFIRMATION_MESSAGE)
+                    yield error(
+                        context.trace_id,
+                        ErrorCode.VALIDATION_ERROR,
+                        message("confirmation", context.language),
+                    )
                     return
 
                 async for event in self._execute_write(tool_id, intent, context, machine, trace):
@@ -355,7 +360,7 @@ class BrainOrchestrator:
             yield error(
                 context.trace_id,
                 ErrorCode.INTERNAL_ERROR,
-                "Something went wrong on my side.",
+                message("internal_error", context.language),
             )
 
     # ------------------------------------------------------------------
@@ -609,14 +614,18 @@ class BrainOrchestrator:
         if not verified:
             trace.record(machine.state, "TOOL_UNVERIFIED", tool_id=tool_id)
             yield tool_status(context.trace_id, tool_id=tool_id, status="failed")
-            raise ToolFailed(UNVERIFIED_MESSAGE, tool_id=tool_id, failed_step="verification")
+            raise ToolFailed(
+                message("unverified", context.language),
+                tool_id=tool_id,
+                failed_step="verification",
+            )
         trace.record(machine.state, "TOOL_VERIFIED", tool_id=tool_id)
         yield tool_status(context.trace_id, tool_id=tool_id, status="completed")
 
         machine.transition(BrainState.RESPONSE_GENERATION)
         trace.record(machine.state, "ASSEMBLE_ACTION_RESPONSE", tool_id=tool_id)
         yield response_started(context.trace_id, response_mode=intent.response_mode.value)
-        yield text_delta(context.trace_id, _saved_message(arguments, data))
+        yield text_delta(context.trace_id, _saved_message(arguments, data, context.language))
         machine.transition(BrainState.COMPLETE)
         yield response_completed(context.trace_id, state=machine.state.value)
 
@@ -694,18 +703,21 @@ def _tool_arguments(tool_id: str, intent: Intent) -> dict[str, Any]:
     }
 
 
-def _saved_message(arguments: dict[str, Any], data: dict[str, Any]) -> str:
+def _saved_message(
+    arguments: dict[str, Any], data: dict[str, Any], language: str | None = None
+) -> str:
     """The deterministic reply for a verified save: ``Saved: <title>``.
 
     The title is the one that was executed, taken from the arguments; the
-    tool's own echo of it is the fallback. No model rephrases it.
+    tool's own echo of it is the fallback. No model rephrases it. The wording
+    follows the user's language (M9.2); English when it is unknown.
     """
     title = arguments.get("title")
     if not isinstance(title, str) or not title.strip():
         title = data.get("title")
     if isinstance(title, str) and title.strip():
-        return f"Saved: {title.strip()}"
-    return "Saved."
+        return message("saved_title", language, title=title.strip())
+    return message("saved", language)
 
 
 def _text_of(events: list[BrainEvent]) -> str:

@@ -55,6 +55,8 @@ from app.context.resolver import (
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.brain_port import BrainKnowledgePort
 from app.knowledge.gateway import KnowledgeGateway
+from app.language.messages import message
+from app.language.service import LanguageService
 from app.memory.brain_port import BrainMemoryPort
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.indexing import schedule_index_after_commit
@@ -203,6 +205,8 @@ class ConversationService:
             user_turn: Turn | None = None
             recovered: str | None = None
 
+            language = await _user_language(session, request)
+
             if request.turn_id is not None:
                 existing = await repository.find_turn(request.turn_id)
                 if existing is not None:
@@ -213,12 +217,12 @@ class ConversationService:
                         yield error(
                             trace_id,
                             ErrorCode.VALIDATION_ERROR,
-                            "That message was already sent.",
+                            message("already_sent", language),
                             turn_id=str(existing.id),
                         )
                         return
                     user_turn = existing
-                    recovered = await self._recover_reply(session, repository, existing)
+                    recovered = await self._recover_reply(session, repository, existing, language)
 
             if user_turn is None:
                 user_turn = await repository.append_turn(
@@ -252,6 +256,7 @@ class ConversationService:
                 request_id=request_id,
                 user_id=user_id,
                 conversation_id=request.conversation_id,
+                language=language,
                 turn_id=user_turn.id,
             )
             window = history if self._history_window else []
@@ -322,6 +327,7 @@ class ConversationService:
         session: AuthenticatedSession,
         repository: ConversationRepository,
         user_turn: Turn,
+        language: str | None = None,
     ) -> str | None:
         """The reply to a replayed turn, without a model call -- or ``None``.
 
@@ -345,7 +351,7 @@ class ConversationService:
             return None
 
         log_event(logger, "conversation.turn_replayed", outcome="reconstructed")
-        return saved_reply(memory.title)
+        return saved_reply(memory.title, language)
 
     async def run_turn(
         self, user_id: UUID, request: TurnRequest, *, request_id: UUID | None = None
@@ -481,10 +487,28 @@ class ConversationService:
 SAVED_PREFIX = "Saved: "
 
 
-def saved_reply(title: str | None) -> str:
-    """``Saved: <title>``, or ``Saved.`` when the memory has no title left."""
+def saved_reply(title: str | None, language: str | None = None) -> str:
+    """``Saved: <title>``, or ``Saved.`` when the memory has no title left.
+
+    Worded in the user's language (M9.2); English when it is unknown, which
+    keeps ``SAVED_PREFIX`` the English form it always was.
+    """
     text = (title or "").strip()
-    return f"{SAVED_PREFIX}{text}" if text else "Saved."
+    return message("saved_title", language, title=text) if text else message("saved", language)
+
+
+async def _user_language(session: AuthenticatedSession, request: TurnRequest) -> str | None:
+    """The language for the Brain's own replies: the request's tag, else the profile.
+
+    A profile lookup that fails for any reason yields ``None`` (English): a
+    missing preference must never turn a working turn into an error.
+    """
+    if request.language:
+        return request.language
+    try:
+        return await LanguageService(session).get_preference()
+    except Exception:  # fallback by design, see docstring
+        return None
 
 
 def _recovered_events(trace_id: str, reply: str) -> tuple[BrainEvent, ...]:

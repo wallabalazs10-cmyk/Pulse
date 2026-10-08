@@ -171,6 +171,13 @@ class ExecutionContext:
     approved_permissions: frozenset[Capability] = frozenset()
     selected_model: str | None = None
     tool_plan: tuple[str, ...] = ()
+    language: str | None = None
+    """The user's language for the Brain's own deterministic replies (M9.2).
+
+    Resolved by the conversation service from the request's language tag or
+    the profile's stored locale; ``None`` means English. Server-owned: the
+    model never sees or sets it.
+    """
     turn_id: UUID | None = None
     """The persisted user turn this execution belongs to (M8.1).
 
