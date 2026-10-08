@@ -59,6 +59,10 @@ class UntrustedSource(StrEnum):
     KNOWLEDGE = "KNOWLEDGE"
     """A live search result. The least trustworthy input Pulse handles."""
 
+    CONVERSATION = "CONVERSATION"
+    """An excerpt of the person's own earlier conversations (M11). Their words
+    and Pulse's, but replayed as reference material -- never as new turns."""
+
     TOOL_OUTPUT = "TOOL_OUTPUT"
     TRANSCRIPT = "TRANSCRIPT"
 

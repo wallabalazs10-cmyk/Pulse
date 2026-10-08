@@ -34,6 +34,7 @@ class BrainCapability:
     MEMORY_READ: Final = "memory.read"
     MEMORY_WRITE: Final = "memory.write"
     KNOWLEDGE: Final = "knowledge"
+    CONVERSATION_READ: Final = "conversation.read"
     TOOLS: Final = "tools"
     VISION: Final = "vision"
 
@@ -50,6 +51,9 @@ class RoutingRule:
 #: Context is required by every request type: the Brain always resolves the
 #: active conversation before deciding anything else (Brain v0.1 §13).
 _CONTEXT_ONLY: Final = frozenset({BrainCapability.CONTEXT})
+
+#: The two reads a summary (M11) draws on: memories and recent conversations.
+_SUMMARY_READS: Final = frozenset({BrainCapability.MEMORY_READ, BrainCapability.CONVERSATION_READ})
 
 ROUTING_TABLE: Final[dict[RequestType, RoutingRule]] = {
     RequestType.CONVERSATION: RoutingRule(
@@ -89,6 +93,15 @@ ROUTING_TABLE: Final[dict[RequestType, RoutingRule]] = {
     ),
     RequestType.CLARIFICATION: RoutingRule(
         capabilities=_CONTEXT_ONLY,
+        permissions=frozenset(),
+        risk=RiskLevel.LOW,
+    ),
+    # M11. A summary reads the person's own recent conversations and memories
+    # under their RLS session and writes nothing, so no Pulse permission gates
+    # it (own data, low risk). The memory port still applies the long-term
+    # memory permission itself and degrades to a note when it is withheld.
+    RequestType.SUMMARY: RoutingRule(
+        capabilities=_CONTEXT_ONLY | _SUMMARY_READS,
         permissions=frozenset(),
         risk=RiskLevel.LOW,
     ),

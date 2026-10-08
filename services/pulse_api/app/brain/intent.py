@@ -37,6 +37,9 @@ class RequestType(StrEnum):
     AUTOMATION = "AUTOMATION"
     NAVIGATION = "NAVIGATION"
     CLARIFICATION = "CLARIFICATION"
+    SUMMARY = "SUMMARY"
+    """M11: 'summarise my conversation / notes' -- a read over the person's own
+    recent conversations and memories, answered by the model."""
     MIXED = "MIXED"
 
 

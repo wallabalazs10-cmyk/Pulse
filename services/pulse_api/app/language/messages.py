@@ -47,6 +47,14 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "That message was already sent.",
         "hu": "Ezt az üzenetet már elküldted.",
     },
+    "summary_empty": {
+        "en": "There are no conversations with Pulse in the last {days} day(s) to summarise.",
+        "hu": "Az elmúlt {days} napból nincs összefoglalható beszélgetés a Pulse-szal.",
+    },
+    "summary_unavailable": {
+        "en": "Earlier conversations could not be read just now.",
+        "hu": "A korábbi beszélgetéseket most nem sikerült elolvasni.",
+    },
 }
 
 

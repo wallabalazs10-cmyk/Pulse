@@ -39,6 +39,8 @@ class GatheredInformation:
     context_summary: str | None = None
     memories: tuple[str, ...] = ()
     knowledge: tuple[str, ...] = ()
+    conversation: tuple[str, ...] = ()
+    """Excerpts of the person's recent conversations, fenced (M11)."""
     sources: tuple[str, ...] = ()
     unavailable: tuple[str, ...] = field(default=())
     """Capabilities that were required but could not be provided."""
@@ -90,18 +92,21 @@ class ContextResolver(Protocol):
 class MemoryPort(Protocol):
     """Reads long-term memory (TASK 12-13)."""
 
-    async def retrieve(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]: ...
+    async def retrieve(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]: ...
+
+
+@runtime_checkable
+class ConversationPort(Protocol):
+    """Reads the person's own recent conversations for a summary (M11)."""
+
+    async def summarise(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]: ...
 
 
 @runtime_checkable
 class KnowledgePort(Protocol):
     """Retrieves live information (TASK 16)."""
 
-    async def query(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]: ...
+    async def query(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]: ...
 
 
 @runtime_checkable
@@ -160,18 +165,21 @@ class NullContextResolver(NotImplementedPort):
 class NullMemoryPort(NotImplementedPort):
     capability = "memory.read"
 
-    async def retrieve(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def retrieve(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
+        return ()
+
+
+class NullConversationPort(NotImplementedPort):
+    capability = "conversation.read"
+
+    async def summarise(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         return ()
 
 
 class NullKnowledgePort(NotImplementedPort):
     capability = "knowledge"
 
-    async def query(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def query(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         return ()
 
 
@@ -183,9 +191,7 @@ class NullToolPort(NotImplementedPort):
     ) -> dict[str, Any]:
         raise NotImplementedError("Tool execution is not wired for this turn")
 
-    async def verify(
-        self, tool_id: str, result: dict[str, Any], context: ExecutionContext
-    ) -> bool:
+    async def verify(self, tool_id: str, result: dict[str, Any], context: ExecutionContext) -> bool:
         return False
 
 

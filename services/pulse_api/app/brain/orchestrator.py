@@ -61,11 +61,13 @@ from app.brain.intent import (
 )
 from app.brain.ports import (
     ContextResolver,
+    ConversationPort,
     GatheredInformation,
     IntentExtractor,
     KnowledgePort,
     MemoryPort,
     NullContextResolver,
+    NullConversationPort,
     NullKnowledgePort,
     NullMemoryPort,
     NullResponseGenerator,
@@ -132,6 +134,7 @@ class BrainPorts:
     context: ContextResolver = field(default_factory=NullContextResolver)
     memory: MemoryPort = field(default_factory=NullMemoryPort)
     knowledge: KnowledgePort = field(default_factory=NullKnowledgePort)
+    conversation: ConversationPort = field(default_factory=NullConversationPort)
     tools: ToolPort = field(default_factory=NullToolPort)
     response: ResponseGenerator = field(default_factory=NullResponseGenerator)
 
@@ -498,10 +501,15 @@ class BrainOrchestrator:
         async def _knowledge() -> tuple[str, ...]:
             return await self._ports.knowledge.query(intent, context)
 
+        async def _conversation() -> tuple[str, ...]:
+            return await self._ports.conversation.summarise(intent, context)
+
         if routing.BrainCapability.MEMORY_READ in needed:
             tasks["memory"] = asyncio.ensure_future(_memories())
         if routing.BrainCapability.KNOWLEDGE in needed:
             tasks["knowledge"] = asyncio.ensure_future(_knowledge())
+        if routing.BrainCapability.CONVERSATION_READ in needed:
+            tasks["conversation"] = asyncio.ensure_future(_conversation())
 
         results = dict(
             zip(tasks.keys(), await asyncio.gather(*tasks.values()), strict=True)
@@ -513,6 +521,7 @@ class BrainOrchestrator:
                 for name, port in (
                     (routing.BrainCapability.MEMORY_READ, self._ports.memory),
                     (routing.BrainCapability.KNOWLEDGE, self._ports.knowledge),
+                    (routing.BrainCapability.CONVERSATION_READ, self._ports.conversation),
                     (routing.BrainCapability.CONTEXT, self._ports.context),
                 )
                 if name in needed and type(port).__name__.startswith("Null")
@@ -529,6 +538,7 @@ class BrainOrchestrator:
             context_summary=context_summary,
             memories=results.get("memory", ()),
             knowledge=results.get("knowledge", ()),
+            conversation=results.get("conversation", ()),
             sources=tuple(sorted(tasks)),
             unavailable=unavailable,
         )

@@ -35,6 +35,7 @@ SYSTEM_PROMPT = (
 _CONTEXT_HEADING = "Conversation context:"
 _MEMORY_HEADING = "What you remember about this person:"
 _KNOWLEDGE_HEADING = "Looked up just now:"
+_CONVERSATION_HEADING = "Excerpts of this person's recent conversations with you:"
 
 #: Said once when something this turn required could not be provided. Only
 #: emitted alongside material that *was* gathered -- see
@@ -124,6 +125,7 @@ def _build_system_prompt(information: GatheredInformation) -> str:
     for heading, items in (
         (_MEMORY_HEADING, information.memories),
         (_KNOWLEDGE_HEADING, information.knowledge),
+        (_CONVERSATION_HEADING, information.conversation),
     ):
         kept = [item.strip() for item in items if item and item.strip()]
         if kept:

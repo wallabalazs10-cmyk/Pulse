@@ -59,8 +59,19 @@ PERMITTED_REQUEST_TYPES: Final[frozenset[RequestType]] = frozenset(
         RequestType.MEMORY_RETRIEVAL,
         RequestType.MEMORY_UPDATE,
         RequestType.CLARIFICATION,
+        RequestType.SUMMARY,
     }
 )
+
+#: Entity kind carrying how far back a SUMMARY looks, in whole days (M11).
+SUMMARY_WINDOW_KIND: Final = "summary.window_days"
+
+#: Longest window a summary may cover. Bounds cost and latency; decided as
+#: "time based, 7 days" for the first version.
+MAX_SUMMARY_WINDOW_DAYS: Final = 7
+
+#: Window used when the person named none ("summarise our conversation").
+DEFAULT_SUMMARY_WINDOW_DAYS: Final = 1
 
 #: Longest title the memory tool accepts (``memory.save`` schema).
 MAX_MEMORY_TITLE_LENGTH: Final = 200
@@ -90,6 +101,12 @@ EXTRACTION_PROMPT: Final = (
     "Merely stating or discussing something is NOT a request to remember it: "
     "'Szeretem a teát.', 'Miért szeretem a teát?' and 'Beszéljünk a teáról.' "
     "are CONVERSATION.\n"
+    "SUMMARY -- asking Pulse to summarise, recap or report on what was "
+    "discussed with it or what they told it, over some recent period. For "
+    "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
+    "from last week.' / 'Foglald össze, amit a projektről mondtam.' Fill "
+    "summary.window_days with how far back they mean, in whole days (today = "
+    "1, 'this week' or 'last week' = 7); leave it null when unsaid.\n"
     "CLARIFICATION -- too ambiguous to act on without asking back.\n\n"
     "When MEMORY_UPDATE applies, fill memory.title with the thing to remember "
     "in the person's own words and language, without the request phrase "
@@ -136,6 +153,18 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
                 "category": {
                     "type": ["string", "null"],
                     "enum": [*sorted(category.value for category in MemoryCategory), None],
+                },
+            },
+        },
+        "summary": {
+            "type": ["object", "null"],
+            "description": "Only for SUMMARY: the period the person asked about.",
+            "properties": {
+                "window_days": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": MAX_SUMMARY_WINDOW_DAYS,
+                    "description": "How many days back, counting today as 1.",
                 },
             },
         },
@@ -227,6 +256,8 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
     if not request_types:
         return fallback
+    if RequestType.SUMMARY in request_types:
+        entities = (*entities, *_summary_entities_from(document.get("summary")))
 
     return Intent(
         goal=fallback.goal,
@@ -234,6 +265,23 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         entities=entities,
         confidence=_confidence_from(document.get("confidence")),
     )
+
+
+def _summary_entities_from(raw: object) -> tuple[Entity, ...]:
+    """The summary window as an entity, clamped to the permitted range.
+
+    Absent, malformed or out-of-range input yields no entity; the port then
+    uses :data:`DEFAULT_SUMMARY_WINDOW_DAYS`. A bool is rejected explicitly
+    because it is an ``int`` to Python but not a number of days.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    days = raw.get("window_days")
+    if isinstance(days, bool) or not isinstance(days, int):
+        return ()
+    if not 1 <= days <= MAX_SUMMARY_WINDOW_DAYS:
+        return ()
+    return (Entity(kind=SUMMARY_WINDOW_KIND, value=str(days)),)
 
 
 def _request_types_from(raw: object) -> tuple[RequestType, ...]:
@@ -307,12 +355,15 @@ def _confidence_from(raw: object) -> Confidence:
 
 
 __all__ = [
+    "DEFAULT_SUMMARY_WINDOW_DAYS",
     "EXTRACTION_PROMPT",
     "INTENT_SCHEMA",
+    "MAX_SUMMARY_WINDOW_DAYS",
     "MEMORY_CATEGORY_KIND",
     "MEMORY_SUMMARY_KIND",
     "MEMORY_TITLE_KIND",
     "PERMITTED_REQUEST_TYPES",
+    "SUMMARY_WINDOW_KIND",
     "ModelIntentExtractor",
     "default_intent",
 ]

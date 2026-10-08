@@ -45,6 +45,7 @@ from app.brain.intent import ExecutionContext, ResponseMode
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.states import BrainState
 from app.common.database import AuthenticatedSession, Database
+from app.conversation.brain_port import BrainConversationPort
 from app.conversation.completion import TurnCompletion, assistant_turn_id_for
 from app.conversation.extraction import ModelIntentExtractor
 from app.conversation.generation import ModelResponseGenerator
@@ -457,6 +458,13 @@ class ConversationService:
 
         if self._knowledge is not None:
             ports.knowledge = BrainKnowledgePort(self._knowledge)  # type: ignore[assignment]
+
+        # The conversation port (M11) needs only the database and the gateway,
+        # both always present, so it is supplied unconditionally. The
+        # orchestrator reaches it only when the intent routes to
+        # ``conversation.read`` -- a SUMMARY request -- so wiring it here does
+        # not make every turn read old conversations.
+        ports.conversation = BrainConversationPort(self._database, user_id, self._gateway)
 
         # Tools depend on nothing external: the registry, the gateway and the
         # permission gate are all built from the caller's own session, so the
