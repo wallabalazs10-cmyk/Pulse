@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Template, copied to android/app/src/main/res/xml/ by scripts/bootstrap_client.sh.
+     Declares Pulse as a digital assistant: supportsAssist makes it selectable
+     under Default apps > Digital assistant app; supportsLaunchFromKeyguard lets a
+     long press on Home reach it from the lock screen. The recognition service is
+     a required declaration only (see PulseRecognitionService.kt). -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.example.pulse_client.assist.PulseVoiceInteractionSessionService"
+    android:recognitionService="com.example.pulse_client.assist.PulseRecognitionService"
+    android:supportsAssist="true"
+    android:supportsLaunchFromKeyguard="true" />

@@ -1,0 +1,33 @@
+<!-- Android services Pulse declares, inserted into the generated manifest's
+     <application> element by scripts/bootstrap_client.sh (M12.1).
+
+     Same contract as android_manifest_permissions.xml: the android/ folder is
+     generated and not committed, so this file is the reviewable source of truth.
+     The whole fragment is inserted once, before </application>, when the
+     assistant service is not already declared. -->
+        <!-- Digital assistant role (long press on Home). BIND_VOICE_INTERACTION
+             is a signature permission only the system holds, so no other app can
+             bind these services. -->
+        <service
+            android:name=".assist.PulseVoiceInteractionService"
+            android:exported="true"
+            android:label="Pulse"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".assist.PulseVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".assist.PulseRecognitionService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>

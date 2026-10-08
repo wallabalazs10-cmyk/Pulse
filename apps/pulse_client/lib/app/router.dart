@@ -26,6 +26,9 @@ abstract final class AppRoutes {
         health: (BuildContext context) => const HealthCheckScreen(),
         memories: (BuildContext context) => const MemoryCenterScreen(),
         permissions: (BuildContext context) => const PermissionCenterScreen(),
-        voice: (BuildContext context) => const VoiceScreen(),
+        voice: (BuildContext context) => VoiceScreen(
+              autoStart: ModalRoute.of(context)?.settings.arguments ==
+                  VoiceScreen.assistArgument,
+            ),
       };
 }

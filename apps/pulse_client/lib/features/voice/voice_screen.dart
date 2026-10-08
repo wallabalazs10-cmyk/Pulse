@@ -13,11 +13,38 @@ import 'voice_state.dart';
 /// what Pulse is doing, what it heard, what it answered, and what went wrong --
 /// not to be the finished product surface. The Orb, the motion system and the
 /// design language arrive with their own task.
-class VoiceScreen extends ConsumerWidget {
-  const VoiceScreen({super.key});
+class VoiceScreen extends ConsumerStatefulWidget {
+  const VoiceScreen({this.autoStart = false, super.key});
+
+  /// Route argument the assistant entry (M12.1) passes: the person already
+  /// asked to talk by long-pressing Home, so the screen starts listening
+  /// without a second tap.
+  static const String assistArgument = 'assist';
+
+  /// Start listening as soon as the screen is up.
+  final bool autoStart;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<VoiceScreen> createState() => _VoiceScreenState();
+}
+
+class _VoiceScreenState extends ConsumerState<VoiceScreen> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStart) {
+      // After the first frame: the controller is read through the tree, and
+      // a provider must not be touched while the tree is still being built.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(ref.read(voiceControllerProvider.notifier).start());
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final VoiceState state = ref.watch(voiceControllerProvider);
     final VoiceController controller =
         ref.read(voiceControllerProvider.notifier);

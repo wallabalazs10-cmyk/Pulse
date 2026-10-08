@@ -71,8 +71,63 @@ apply_android_permissions() {
   done < "$fragment"
 }
 
+# Digital assistant role (M12.1)
+#
+# The Kotlin services, the MainActivity that reports an assistant launch to
+# Dart, and the <voice-interaction-service> resource live as templates under
+# scripts/android/ because the generated android/ tree is not committed. They
+# are copied on every bootstrap (the templates are the source of truth), and
+# the <service> declarations are inserted into the manifest once.
+apply_android_assistant() {
+  local manifest="android/app/src/main/AndroidManifest.xml"
+  local fragment="$ROOT/scripts/android_manifest_services.xml"
+  local templates="$ROOT/scripts/android"
+  local kotlin="android/app/src/main/kotlin/com/example/pulse_client"
+
+  if [ ! -f "$manifest" ]; then
+    echo "Expected $manifest after flutter create; not found." >&2
+    return 1
+  fi
+  if [ ! -d "$templates/assist" ] || [ ! -f "$fragment" ]; then
+    echo "Missing assistant templates under $templates or $fragment." >&2
+    return 1
+  fi
+
+  mkdir -p "$kotlin/assist" "android/app/src/main/res/xml"
+  cp "$templates/assist/"*.kt "$kotlin/assist/"
+  cp "$templates/MainActivity.kt" "$kotlin/MainActivity.kt"
+  cp "$templates/res/xml/voice_interaction_service.xml" "android/app/src/main/res/xml/"
+  echo "    copied: assistant services, MainActivity, voice_interaction_service.xml"
+
+  if grep -q 'PulseVoiceInteractionService' "$manifest"; then
+    echo "    already declared: assistant services"
+    return 0
+  fi
+  # XML comments and blank lines of the fragment are dropped; the elements go
+  # in verbatim, before </application>. Through a temporary file for the same
+  # reason as apply_android_permissions.
+  awk -v fragment="$fragment" '
+    /<\/application>/ && !inserted {
+      while ((getline line < fragment) > 0) {
+        if (incomment) { if (line ~ /-->/) incomment = 0; continue }
+        if (line ~ /<!--/) { if (line !~ /-->/) incomment = 1; continue }
+        if (line ~ /^[[:space:]]*$/) continue
+        print line
+      }
+      close(fragment)
+      inserted = 1
+    }
+    { print }
+  ' "$manifest" > "$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+  echo "    added: assistant services"
+}
+
 echo "==> Applying Android permissions"
 apply_android_permissions
+
+echo "==> Applying Android assistant role"
+apply_android_assistant
 
 # Insecure HTTP is disabled by default on Android, which blocks a
 # development build from reaching the local API and the voice socket.
