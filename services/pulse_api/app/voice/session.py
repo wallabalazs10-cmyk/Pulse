@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -43,6 +44,8 @@ from app.voice.contracts import (
 )
 from app.voice.errors import InvalidVoiceStateError, VoiceUnavailableError
 from app.voice.stt import STTProvider
+
+logger = logging.getLogger("pulse-api")
 
 if TYPE_CHECKING:  # pragma: no cover - import only for typing
     from app.voice.turn import VoiceTurn
@@ -216,11 +219,24 @@ class VoiceSession:
                     not exc.retryable
                     or attempt >= self._config.max_reconnect_attempts
                 ):
+                    logger.warning(
+                        "voice.session: transcriber failed (%s, retryable=%s) -- "
+                        "giving up after %d reconnect(s)",
+                        exc.unavailability.reason.value,
+                        exc.retryable,
+                        attempt,
+                    )
                     self._state = VoiceState.ERROR
                     yield self._error_event(exc)
                     return
                 attempt += 1
                 self.reconnects += 1
+                logger.warning(
+                    "voice.session: transcriber failed (%s) -- reconnecting, attempt %d/%d",
+                    exc.unavailability.reason.value,
+                    attempt,
+                    self._config.max_reconnect_attempts,
+                )
                 yield self._event(
                     VoiceEventType.VOICE_ERROR,
                     reason=exc.unavailability.reason.value,

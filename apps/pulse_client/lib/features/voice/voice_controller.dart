@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io'
+    show HttpException, OSError, SocketException, WebSocketException;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/audio/audioplayers_speech_player.dart';
@@ -98,9 +101,14 @@ class VoiceController extends StateNotifier<VoiceState> {
 
     try {
       await _socket.connect(url: _url, accessToken: token);
-    } catch (_) {
-      // Never the raw error: it can carry the URL, and the URL carries the
-      // token when a transport falls back to a query parameter.
+    } catch (error) {
+      // The user-facing message stays generic on purpose: the raw error can
+      // carry the URL, and a URL can carry a credential when a transport falls
+      // back to a query parameter. The developer console gets a redacted cause
+      // -- error type and OS code only, never the token -- so a failed
+      // handshake is diagnosable from `flutter run` without attaching a
+      // debugger.
+      _logConnectFailure(error);
       state = state.copyWith(
         phase: VoicePhase.error,
         errorMessage: 'I could not connect to Pulse.',
@@ -315,6 +323,38 @@ class VoiceController extends StateNotifier<VoiceState> {
   // ------------------------------------------------------------------
   // Plumbing
   // ------------------------------------------------------------------
+
+  /// Log why a socket connect failed, redacted, to the developer console only.
+  ///
+  /// Host and port name the target without the path or query, so no token can
+  /// appear here even if a future transport puts one in the URL. The error's
+  /// type and OS code are what separate "nothing is listening" (connection
+  /// refused or timed out -- the host or the emulator network) from "the server
+  /// refused the upgrade" (an auth or permission close) from "cleartext
+  /// blocked" (an HttpException) -- three causes that are otherwise one
+  /// identical sentence to the user.
+  void _logConnectFailure(Object error) {
+    final String target = '${_url.host}:${_url.port}';
+    if (error is SocketException) {
+      final OSError? os = error.osError;
+      debugPrint(
+        'voice: connect to $target failed -- SocketException '
+        'os=${os?.errorCode} ${os?.message}',
+      );
+    } else if (error is WebSocketException) {
+      debugPrint(
+        'voice: connect to $target failed -- WebSocketException: '
+        '${error.message}',
+      );
+    } else if (error is HttpException) {
+      debugPrint(
+        'voice: connect to $target failed -- HttpException: ${error.message}',
+      );
+    } else {
+      debugPrint('voice: connect to $target failed -- ${error.runtimeType}');
+    }
+  }
+
   void _fail(String message) {
     if (_disposed) {
       return;
