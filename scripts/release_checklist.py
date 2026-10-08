@@ -77,8 +77,10 @@ def check_compile() -> tuple[str, str]:
 
 
 def check_imports() -> tuple[str, str]:
+    # Built from path parts, not a "/"-replace, so the same names come out on
+    # Windows (where the separator is a backslash) as on the CI runner.
     modules = {
-        str(p.relative_to(API)).replace("/", ".")[:-3] for p in API.rglob("*.py")
+        ".".join(p.relative_to(API).with_suffix("").parts) for p in API.rglob("*.py")
     }
     missing = []
     for path in API.rglob("*.py"):
@@ -186,7 +188,12 @@ def check_secret_scan() -> tuple[str, str]:
     if not script.exists():
         return SKIP, "check_secrets.sh absent"
     result = subprocess.run(
-        ["bash", str(script)], capture_output=True, text=True, cwd=ROOT
+        ["bash", str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=ROOT,
     )
     return (PASS, "clean") if result.returncode == 0 else (FAIL, result.stdout[-200:])
 
@@ -317,8 +324,26 @@ def check_tool_registry_scope() -> tuple[str, str]:
 
 
 def check_toolchain(name: str, command: list[str]) -> tuple[str, str]:
+    # A tool installed next to the interpreter running this checklist (the
+    # project venv) counts as installed even when the venv is not on PATH --
+    # the usual case on Windows, where nothing activates it.
+    beside = Path(sys.executable).with_name(command[0])
+    for candidate in (beside, beside.with_suffix(".exe")):
+        if candidate.exists():
+            command = [str(candidate), *command[1:]]
+            break
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        # Tool output is UTF-8 whatever the console code page is; decoding it
+        # with the locale default (cp1250 on a Hungarian Windows) kills the
+        # reader thread and leaves stdout None.
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
     except FileNotFoundError:
         return SKIP, f"{name} not installed"
     except subprocess.TimeoutExpired:
