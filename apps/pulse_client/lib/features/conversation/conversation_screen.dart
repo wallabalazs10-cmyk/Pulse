@@ -67,6 +67,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
               _Banner(
                 message: state.errorMessage!,
                 tone: _BannerTone.problem,
+                // Same turn, same id: the server deduplicates or replays, so a
+                // retry can never produce a second answer or a second save.
+                onRetry: state.phase == ConversationPhase.failed
+                    ? () => ref
+                        .read(conversationControllerProvider.notifier)
+                        .retryLastTurn()
+                    : null,
                 onDismiss: () =>
                     ref.read(conversationControllerProvider.notifier).clearError(),
               ),
@@ -191,10 +198,16 @@ class _TurnList extends StatelessWidget {
 enum _BannerTone { request, problem }
 
 class _Banner extends StatelessWidget {
-  const _Banner({required this.message, required this.tone, this.onDismiss});
+  const _Banner({
+    required this.message,
+    required this.tone,
+    this.onRetry,
+    this.onDismiss,
+  });
 
   final String message;
   final _BannerTone tone;
+  final VoidCallback? onRetry;
   final VoidCallback? onDismiss;
 
   @override
@@ -222,6 +235,12 @@ class _Banner extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
+            if (onRetry != null)
+              TextButton(
+                key: const Key('banner-retry'),
+                onPressed: onRetry,
+                child: const Text('Try again'),
+              ),
             if (onDismiss != null)
               TextButton(
                 onPressed: onDismiss,
