@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/errors/app_exception.dart';
 import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
+import '../../platform/android/device_actions.dart';
 import 'conversation_state.dart';
 
 /// Drives one conversation.
@@ -14,9 +17,15 @@ import 'conversation_state.dart';
 /// validation, permission and confirmation gates cannot be routed around from
 /// the client — there is no second path to route around them *to*.
 class ConversationController extends StateNotifier<ConversationState> {
-  ConversationController(this._client) : super(const ConversationState());
+  ConversationController(this._client, {DeviceActions? deviceActions})
+      : _deviceActions = deviceActions,
+        super(const ConversationState());
 
   final PulseApiClient _client;
+
+  /// Performs what the Brain asks of the phone (M12.2). Null where the
+  /// platform has nothing to offer; the request is then reported, not hidden.
+  final DeviceActions? _deviceActions;
 
   /// Random (v4) identities for new user turns. Never derived from the text:
   /// two messages that read the same are still two turns.
@@ -90,6 +99,7 @@ class ConversationController extends StateNotifier<ConversationState> {
 
       final StringBuffer reply = StringBuffer();
       bool completed = false;
+      String? appToOpen;
 
       await for (final ConversationEvent event in _client.streamTurn(
         conversationId: conversationId,
@@ -113,6 +123,10 @@ class ConversationController extends StateNotifier<ConversationState> {
             return;
           case ConversationEventType.error:
             throw AppException(event.text);
+          case ConversationEventType.deviceAction:
+            // Performed once the reply has settled, so "Opening X." is on
+            // screen before the phone switches apps or says it cannot.
+            appToOpen = event.text;
           case ConversationEventType.completed:
             completed = true;
         }
@@ -129,6 +143,9 @@ class ConversationController extends StateNotifier<ConversationState> {
         phase: ConversationPhase.ready,
         turns: _settledReply(reply.toString()),
       );
+      if (appToOpen != null) {
+        unawaited(_openApp(appToOpen));
+      }
     } on AppException catch (error) {
       state = state.copyWith(
         phase: ConversationPhase.failed,
@@ -144,6 +161,29 @@ class ConversationController extends StateNotifier<ConversationState> {
         turns: _withoutPendingReply(),
       );
     }
+  }
+
+  /// Open the app the Brain asked for (M12.2), and say so when it cannot be.
+  ///
+  /// The reply already says "Opening X."; only the failure needs a line of
+  /// its own, appended as a settled assistant turn once the phone has
+  /// answered, so the person is never left with a promise that went nowhere.
+  Future<void> _openApp(String name) async {
+    final String? opened = await _deviceActions?.openApp(name);
+    if (opened != null || !mounted) {
+      return;
+    }
+    state = state.copyWith(
+      turns: <ConversationTurn>[
+        ...state.turns,
+        ConversationTurn(
+          role: TurnRole.assistant,
+          text: _deviceActions == null
+              ? "I can't open apps on this device."
+              : 'I could not find an app called "$name" on this phone.',
+        ),
+      ],
+    );
   }
 
   /// Dismiss an error and return to a usable state.
@@ -192,5 +232,8 @@ class ConversationController extends StateNotifier<ConversationState> {
 final StateNotifierProvider<ConversationController, ConversationState>
     conversationControllerProvider =
     StateNotifierProvider<ConversationController, ConversationState>(
-  (Ref ref) => ConversationController(ref.watch(pulseApiClientProvider)),
+  (Ref ref) => ConversationController(
+    ref.watch(pulseApiClientProvider),
+    deviceActions: ref.watch(deviceActionsProvider),
+  ),
 );

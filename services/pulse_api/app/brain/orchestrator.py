@@ -46,6 +46,7 @@ from app.brain.events import (
     BrainEvent,
     ErrorCode,
     EventType,
+    device_action,
     error,
     response_completed,
     response_started,
@@ -53,6 +54,8 @@ from app.brain.events import (
     tool_status,
 )
 from app.brain.intent import (
+    DEVICE_APP_KIND,
+    OPEN_APP_ACTION,
     Confidence,
     ExecutionContext,
     Intent,
@@ -86,9 +89,15 @@ from app.permissions.service import PermissionCenter
 #: needs it stops and asks rather than pretending to act.
 WRITE_TOOLS: Final[dict[str, str]] = {routing.BrainCapability.MEMORY_WRITE: "memory.save"}
 
-#: Every capability that implies a side effect, mapped or not.
+#: Every capability that implies a side effect, mapped or not. A device
+#: action (M12.2) is one too: it runs on the phone, never through a server
+#: tool, so a request mixing it with another write stops rather than half-runs.
 _WRITE_CAPABILITIES: Final[frozenset[str]] = frozenset(
-    {routing.BrainCapability.MEMORY_WRITE, routing.BrainCapability.TOOLS}
+    {
+        routing.BrainCapability.MEMORY_WRITE,
+        routing.BrainCapability.TOOLS,
+        routing.BrainCapability.DEVICE_ACTION,
+    }
 )
 
 #: What an executed but unverified write reports (English; see
@@ -193,11 +202,27 @@ class BrainOrchestrator:
 
             self._evaluate_confidence(intent, machine, trace)
 
+            app = _device_app(intent)
+            if app is not None:
+                async for event in self._request_device_action(
+                    app, intent, context, machine, trace
+                ):
+                    events.append(event)
+                return BrainResult(
+                    final_state=machine.state,
+                    intent=intent,
+                    information=information,
+                    events=tuple(events),
+                    trace=trace,
+                    user_message=_text_of(events),
+                )
+
             if intent.is_write():
                 tool_id = _write_tool_for(intent)
                 if tool_id is None:
-                    # A write with no tool behind it (ACTION, AUTOMATION). The
-                    # run stops and asks rather than pretending to act.
+                    # A write with no tool behind it (ACTION without an app,
+                    # AUTOMATION). The run stops and asks rather than
+                    # pretending to act.
                     self._stop_for_confirmation(machine, trace)
                     return BrainResult(
                         final_state=machine.state,
@@ -305,6 +330,14 @@ class BrainOrchestrator:
                 intent, context, machine, trace, context_summary
             )
             self._evaluate_confidence(intent, machine, trace)
+
+            app = _device_app(intent)
+            if app is not None:
+                async for event in self._request_device_action(
+                    app, intent, context, machine, trace
+                ):
+                    yield event
+                return
 
             if intent.is_write():
                 tool_id = _write_tool_for(intent)
@@ -555,6 +588,41 @@ class BrainOrchestrator:
         machine.transition(BrainState.CLARIFICATION)
         trace.record(machine.state, "AWAITING_USER_CONFIRMATION")
 
+    async def _request_device_action(
+        self,
+        app: str,
+        intent: Intent,
+        context: ExecutionContext,
+        machine: StateMachine,
+        trace: DecisionTrace,
+    ) -> AsyncIterator[BrainEvent]:
+        """Ask the phone to open ``app`` (M12.2) and say so.
+
+        Shared by :meth:`handle` and :meth:`stream`. Nothing runs on the
+        server: the ``device_action`` event is the request, the client
+        executes it and reports locally. The states are walked honestly --
+        confirmation is the explicit request itself, execution is the emitted
+        event, and verification is recorded as not the server's to claim.
+        The reply is deterministic, so no model call and no claim beyond
+        "opening".
+        """
+        machine.transition(BrainState.ACTION_CONFIRMATION)
+        trace.record(machine.state, "DEVICE_ACTION_EXPLICIT_REQUEST", action=OPEN_APP_ACTION)
+
+        machine.transition(BrainState.EXECUTION)
+        trace.record(machine.state, "DEVICE_ACTION_REQUESTED", action=OPEN_APP_ACTION, app=app)
+        yield device_action(context.trace_id, action=OPEN_APP_ACTION, app=app)
+
+        machine.transition(BrainState.VERIFICATION)
+        trace.record(machine.state, "DEVICE_ACTION_VERIFIED_ON_DEVICE", action=OPEN_APP_ACTION)
+
+        machine.transition(BrainState.RESPONSE_GENERATION)
+        trace.record(machine.state, "ASSEMBLE_DEVICE_ACTION_RESPONSE")
+        yield response_started(context.trace_id, response_mode=intent.response_mode.value)
+        yield text_delta(context.trace_id, message("opening_app", context.language, app=app))
+        machine.transition(BrainState.COMPLETE)
+        yield response_completed(context.trace_id, state=machine.state.value)
+
     async def _execute_write(
         self,
         tool_id: str,
@@ -695,6 +763,23 @@ def _write_tool_for(intent: Intent) -> str | None:
         return None
     tools = {WRITE_TOOLS[capability] for capability in needed}
     return tools.pop() if len(tools) == 1 else None
+
+
+def _device_app(intent: Intent) -> str | None:
+    """The app an ACTION asks to open, when the intent routed to the device.
+
+    ``None`` when the device action is not the *only* write the request
+    needs: opening the app while a memory write waits would be exactly the
+    half-run :func:`_write_tool_for` exists to prevent, so such a request
+    takes the write path and stops there.
+    """
+    writes = intent.required_capabilities & _WRITE_CAPABILITIES
+    if writes != {routing.BrainCapability.DEVICE_ACTION}:
+        return None
+    for entity in intent.entities:
+        if entity.kind == DEVICE_APP_KIND and entity.value.strip():
+            return entity.value.strip()
+    return None
 
 
 def _tool_arguments(tool_id: str, intent: Intent) -> dict[str, Any]:

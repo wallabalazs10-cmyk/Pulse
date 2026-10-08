@@ -1,0 +1,13 @@
+<!-- Package visibility Pulse needs (M12.2), inserted into the generated
+     manifest before <application> by scripts/bootstrap_client.sh.
+
+     Android 11+ hides other apps unless declared. This asks only for the
+     launchable ones -- what "open Spotify" needs -- and not for
+     QUERY_ALL_PACKAGES, which Play Store reviews restrictively. Inserted once,
+     when the manifest has no <queries> yet. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>

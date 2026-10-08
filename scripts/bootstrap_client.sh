@@ -126,8 +126,46 @@ apply_android_assistant() {
 echo "==> Applying Android permissions"
 apply_android_permissions
 
+# Package visibility (M12.2): the <queries> block goes before <application>,
+# once, when the manifest has none. Comments of the fragment are dropped.
+apply_android_queries() {
+  local manifest="android/app/src/main/AndroidManifest.xml"
+  local fragment="$ROOT/scripts/android_manifest_queries.xml"
+
+  if [ ! -f "$manifest" ]; then
+    echo "Expected $manifest after flutter create; not found." >&2
+    return 1
+  fi
+  if [ ! -f "$fragment" ]; then
+    echo "Missing $fragment." >&2
+    return 1
+  fi
+  if grep -q '<queries>' "$manifest"; then
+    echo "    already present: <queries>"
+    return 0
+  fi
+  awk -v fragment="$fragment" '
+    /<application/ && !inserted {
+      while ((getline line < fragment) > 0) {
+        if (incomment) { if (line ~ /-->/) incomment = 0; continue }
+        if (line ~ /<!--/) { if (line !~ /-->/) incomment = 1; continue }
+        if (line ~ /^[[:space:]]*$/) continue
+        print line
+      }
+      close(fragment)
+      inserted = 1
+    }
+    { print }
+  ' "$manifest" > "$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+  echo "    added: <queries>"
+}
+
 echo "==> Applying Android assistant role"
 apply_android_assistant
+
+echo "==> Applying Android package visibility"
+apply_android_queries
 
 # Insecure HTTP is disabled by default on Android, which blocks a
 # development build from reaching the local API and the voice socket.

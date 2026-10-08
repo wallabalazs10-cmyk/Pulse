@@ -29,7 +29,15 @@ from __future__ import annotations
 import logging
 from typing import Any, Final
 
-from app.brain.intent import Confidence, Entity, ExecutionContext, Intent, RequestType
+from app.brain.intent import (
+    DEVICE_APP_KIND,
+    OPEN_APP_ACTION,
+    Confidence,
+    Entity,
+    ExecutionContext,
+    Intent,
+    RequestType,
+)
 from app.memory.repository import MemoryCategory
 from app.model_gateway.contracts import Message, ModelRequest
 from app.model_gateway.errors import ModelUnavailableError
@@ -43,11 +51,12 @@ MAX_GOAL_LENGTH: Final = 200
 
 #: The only request types this extractor may produce.
 #:
-#: ``MEMORY_UPDATE`` is the one write: an explicit request to remember
-#: something, which the orchestrator executes through ``memory.save``. The
-#: other write types (``ACTION``, ``AUTOMATION``) stay absent until a tool
-#: exists behind them -- classifying a request as one would end the turn in a
-#: confirmation stop rather than an answer.
+#: ``MEMORY_UPDATE`` is the one server write: an explicit request to remember
+#: something, which the orchestrator executes through ``memory.save``.
+#: ``ACTION`` (M12.2) is the one device action -- opening an app on the
+#: phone -- and is kept only when the app was named, so a classification
+#: without one cannot end the turn in a confirmation stop. ``AUTOMATION``
+#: stays absent until something exists behind it.
 #:
 #: ``VISION_ANALYSIS`` is absent because vision is out of MVP scope, and
 #: ``MIXED`` because it carries no routing information the union of real types
@@ -60,8 +69,13 @@ PERMITTED_REQUEST_TYPES: Final[frozenset[RequestType]] = frozenset(
         RequestType.MEMORY_UPDATE,
         RequestType.CLARIFICATION,
         RequestType.SUMMARY,
+        RequestType.ACTION,
     }
 )
+
+#: Longest app name accepted from the model (the entity kind and the action
+#: name live in ``app.brain.intent``, where the orchestrator reads them).
+MAX_APP_NAME_LENGTH: Final = 80
 
 #: Entity kind carrying how far back a SUMMARY looks, in whole days (M11).
 SUMMARY_WINDOW_KIND: Final = "summary.window_days"
@@ -101,6 +115,11 @@ EXTRACTION_PROMPT: Final = (
     "Merely stating or discussing something is NOT a request to remember it: "
     "'Szeretem a teát.', 'Miért szeretem a teát?' and 'Beszéljünk a teáról.' "
     "are CONVERSATION.\n"
+    "ACTION -- asking Pulse to open or launch an app on the phone, in any "
+    "language: 'Nyisd meg a Spotify-t.' / 'Open WhatsApp.' / 'Starte "
+    "YouTube.' Fill action.app with the app's name as the person said it "
+    "('Spotify', not 'a Spotify-t'). Other requests to do things on the "
+    "phone are CLARIFICATION for now.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
     "discussed with it or what they told it, over some recent period. For "
     "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
@@ -153,6 +172,18 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
                 "category": {
                     "type": ["string", "null"],
                     "enum": [*sorted(category.value for category in MemoryCategory), None],
+                },
+            },
+        },
+        "action": {
+            "type": ["object", "null"],
+            "description": "Only for ACTION: the app the person asked to open.",
+            "properties": {
+                "app": {
+                    "type": ["string", "null"],
+                    "minLength": 1,
+                    "maxLength": MAX_APP_NAME_LENGTH,
+                    "description": "The app's name, as the person said it.",
                 },
             },
         },
@@ -254,6 +285,14 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             # than invent a title, the turn is answered as whatever else it
             # was -- and as conversation when it was nothing else.
             request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
+    if RequestType.ACTION in request_types:
+        app = _app_entity_from(document.get("action"))
+        if app is None:
+            # An action with no app named: nothing the device could do, so
+            # the request is answered as whatever else it was.
+            request_types = tuple(t for t in request_types if t is not RequestType.ACTION)
+        else:
+            entities = (*entities, app)
     if not request_types:
         return fallback
     if RequestType.SUMMARY in request_types:
@@ -265,6 +304,19 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         entities=entities,
         confidence=_confidence_from(document.get("confidence")),
     )
+
+
+def _app_entity_from(raw: object) -> Entity | None:
+    """The app to open as an entity, or ``None`` when nothing usable was named."""
+    if not isinstance(raw, dict):
+        return None
+    app = raw.get("app")
+    if not isinstance(app, str):
+        return None
+    app = " ".join(app.split())
+    if not app or len(app) > MAX_APP_NAME_LENGTH:
+        return None
+    return Entity(kind=DEVICE_APP_KIND, value=app)
 
 
 def _summary_entities_from(raw: object) -> tuple[Entity, ...]:
@@ -356,12 +408,14 @@ def _confidence_from(raw: object) -> Confidence:
 
 __all__ = [
     "DEFAULT_SUMMARY_WINDOW_DAYS",
+    "DEVICE_APP_KIND",
     "EXTRACTION_PROMPT",
     "INTENT_SCHEMA",
     "MAX_SUMMARY_WINDOW_DAYS",
     "MEMORY_CATEGORY_KIND",
     "MEMORY_SUMMARY_KIND",
     "MEMORY_TITLE_KIND",
+    "OPEN_APP_ACTION",
     "PERMITTED_REQUEST_TYPES",
     "SUMMARY_WINDOW_KIND",
     "ModelIntentExtractor",

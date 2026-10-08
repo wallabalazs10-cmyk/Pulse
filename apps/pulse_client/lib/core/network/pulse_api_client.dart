@@ -5,11 +5,11 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 
 import 'package:http/http.dart' as http;
 
+import '../../features/memory/memory_models.dart';
+import '../../features/permissions/permission_models.dart';
 import '../auth/auth_token_provider.dart';
 import '../config/app_config.dart';
 import '../errors/app_exception.dart';
-import '../../features/memory/memory_models.dart';
-import '../../features/permissions/permission_models.dart';
 import 'health_status.dart';
 
 /// Transport client for the Pulse API.
@@ -198,8 +198,10 @@ class PulseApiClient {
     }
     return results
         .whereType<Map<String, dynamic>>()
-        .map((Map<String, dynamic> entry) =>
-            MemoryItem.fromJson(entry['memory'] as Map<String, dynamic>))
+        .map(
+          (Map<String, dynamic> entry) =>
+              MemoryItem.fromJson(entry['memory'] as Map<String, dynamic>),
+        )
         .toList();
   }
 
@@ -478,7 +480,17 @@ class PulseApiClient {
 ///
 /// A deliberate subset of the server's contract: audio events belong to the
 /// voice surface, and mapping them here would imply this screen handles them.
-enum ConversationEventType { textDelta, permissionRequired, completed, error }
+enum ConversationEventType {
+  textDelta,
+  permissionRequired,
+  completed,
+  error,
+
+  /// The Brain asks the phone to open an app (M12.2); [ConversationEvent.text]
+  /// is the app's name. Only `open_app` is understood; other actions are
+  /// ignored like any unknown event.
+  deviceAction,
+}
 
 /// One decoded server-sent event.
 class ConversationEvent {
@@ -506,6 +518,11 @@ class ConversationEvent {
             : null;
       case 'response_completed':
         return const ConversationEvent(ConversationEventType.completed, '');
+      case 'device_action':
+        final Object? app = decoded['app'];
+        return decoded['action'] == 'open_app' && app is String && app.isNotEmpty
+            ? ConversationEvent(ConversationEventType.deviceAction, app)
+            : null;
       case 'error':
         final Object? code = decoded['code'];
         final String message = decoded['message'] is String
@@ -515,7 +532,9 @@ class ConversationEvent {
         // it differently.
         return code == 'PERMISSION_REQUIRED'
             ? ConversationEvent(
-                ConversationEventType.permissionRequired, message)
+                ConversationEventType.permissionRequired,
+                message,
+              )
             : ConversationEvent(ConversationEventType.error, message);
       default:
         return null;

@@ -93,6 +93,14 @@ class Entity:
     value: str
 
 
+#: Entity kind naming the app an ``ACTION`` asks the phone to open (M12.2).
+#: The ``device.`` namespace is the device-action family, not a server tool.
+DEVICE_APP_KIND: Final = "device.app"
+
+#: The one device action this version understands.
+OPEN_APP_ACTION: Final = "open_app"
+
+
 @dataclass(frozen=True, slots=True)
 class TemporalScope:
     """When the request is about."""

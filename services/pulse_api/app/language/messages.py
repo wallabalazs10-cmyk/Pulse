@@ -51,6 +51,10 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "There are no conversations with Pulse in the last {days} day(s) to summarise.",
         "hu": "Az elmúlt {days} napból nincs összefoglalható beszélgetés a Pulse-szal.",
     },
+    "opening_app": {
+        "en": "Opening {app}.",
+        "hu": "Megnyitom: {app}.",
+    },
     "summary_unavailable": {
         "en": "Earlier conversations could not be read just now.",
         "hu": "A korábbi beszélgetéseket most nem sikerült elolvasni.",

@@ -22,6 +22,9 @@ class EventType(StrEnum):
     AUDIO_STARTED = "audio_started"
     AUDIO_CHUNK = "audio_chunk"
     TOOL_STATUS = "tool_status"
+    DEVICE_ACTION = "device_action"
+    """A request to the person's device (M12.2). The server does not run it
+    and does not claim it worked: the client executes and reports locally."""
     RESPONSE_COMPLETED = "response_completed"
     ERROR = "error"
 
@@ -96,6 +99,11 @@ def tool_status(trace_id: str, *, tool_id: str, status: str) -> BrainEvent:
     )
 
 
+def device_action(trace_id: str, *, action: str, **arguments: str) -> BrainEvent:
+    """Ask the device to do something, e.g. ``open_app`` with ``app``."""
+    return BrainEvent(EventType.DEVICE_ACTION, trace_id, {"action": action, **arguments})
+
+
 def response_completed(trace_id: str, *, state: str) -> BrainEvent:
     return BrainEvent(EventType.RESPONSE_COMPLETED, trace_id, {"final_state": state})
 
@@ -116,6 +124,7 @@ __all__ = [
     "ErrorCode",
     "EventType",
     "audio_started",
+    "device_action",
     "error",
     "response_completed",
     "response_started",

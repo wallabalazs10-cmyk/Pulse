@@ -1,0 +1,244 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:pulse_client/core/auth/auth_token_provider.dart';
+import 'package:pulse_client/core/config/app_config.dart';
+import 'package:pulse_client/core/config/app_environment.dart';
+import 'package:pulse_client/core/network/pulse_api_client.dart';
+import 'package:pulse_client/features/conversation/conversation_controller.dart';
+import 'package:pulse_client/features/conversation/conversation_state.dart';
+import 'package:pulse_client/features/voice/voice_controller.dart';
+import 'package:pulse_client/features/voice/voice_state.dart';
+import 'package:pulse_client/platform/android/device_actions.dart';
+
+import 'voice_controller_test.dart' show FakeMicrophone, FakePlayer, FakeSocket;
+
+/// M12.2: the Brain's `device_action` reaches the phone -- decoded from the
+/// stream, handed to the `pulse/device` channel, and reported when the phone
+/// could not do it -- on both the text and the voice path.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const MethodChannel channel = MethodChannel(DeviceActions.channelName);
+  final TestDefaultBinaryMessenger messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  /// A phone that knows [installed] apps and records what it was asked.
+  List<String> phone({String? installed}) {
+    final List<String> asked = <String>[];
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      expect(call.method, DeviceActions.openAppMethod);
+      asked.add((call.arguments as Map<Object?, Object?>)['name'] as String);
+      return installed;
+    });
+    return asked;
+  }
+
+  group('ConversationEvent.decode', () {
+    test('open_app becomes a deviceAction carrying the app', () {
+      final ConversationEvent? event = ConversationEvent.decode(
+        'device_action',
+        '{"trace_id":"t","action":"open_app","app":"Spotify"}',
+      );
+      expect(event?.type, ConversationEventType.deviceAction);
+      expect(event?.text, 'Spotify');
+    });
+
+    test('other actions and a missing app are ignored', () {
+      expect(
+        ConversationEvent.decode(
+          'device_action',
+          '{"action":"call","app":"Spotify"}',
+        ),
+        isNull,
+      );
+      expect(
+        ConversationEvent.decode('device_action', '{"action":"open_app"}'),
+        isNull,
+      );
+      expect(
+        ConversationEvent.decode(
+          'device_action',
+          '{"action":"open_app","app":""}',
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('DeviceActions.openApp', () {
+    test('asks the platform and returns the opened label', () async {
+      final List<String> asked = phone(installed: 'Spotify');
+      final DeviceActions actions =
+          DeviceActions(channel: channel, supported: true);
+
+      expect(await actions.openApp('  spotify '), 'Spotify');
+      expect(asked, <String>['spotify']);
+    });
+
+    test('null when nothing matched, the channel is absent, or unsupported',
+        () async {
+      phone(installed: null);
+      expect(
+        await DeviceActions(channel: channel, supported: true)
+            .openApp('Nothing'),
+        isNull,
+      );
+
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(
+        await DeviceActions(channel: channel, supported: true)
+            .openApp('Spotify'),
+        isNull,
+      );
+
+      final List<String> asked = phone(installed: 'Spotify');
+      expect(
+        await DeviceActions(channel: channel, supported: false)
+            .openApp('Spotify'),
+        isNull,
+      );
+      expect(
+        await DeviceActions(channel: channel, supported: true).openApp('  '),
+        isNull,
+      );
+      expect(asked, isEmpty);
+    });
+  });
+
+  group('ConversationController', () {
+    const AppConfig config = AppConfig(
+      environment: AppEnvironment.development,
+      apiBaseUrl: 'http://127.0.0.1:8000',
+    );
+
+    String frame(String event, Map<String, Object?> data) =>
+        'event: $event\ndata: ${jsonEncode(data)}\n\n';
+
+    PulseApiClient server() {
+      final String stream = <String>[
+        frame('device_action', <String, Object?>{
+          'action': 'open_app',
+          'app': 'Spotify',
+        }),
+        frame('response_started', <String, Object?>{}),
+        frame('text_delta', <String, Object?>{'text': 'Opening Spotify.'}),
+        frame('response_completed', <String, Object?>{}),
+      ].join();
+      final MockClient mock = MockClient.streaming(
+        (http.BaseRequest request, http.ByteStream body) async {
+          final String answer = request.url.path.endsWith('/v1/conversations')
+              ? '{"id":"conv-1"}'
+              : stream;
+          return http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode(answer)),
+            request.url.path.endsWith('/v1/conversations') ? 201 : 200,
+          );
+        },
+      );
+      return PulseApiClient(config: config, httpClient: mock);
+    }
+
+    test('opens the app the Brain asked for and keeps the reply', () async {
+      final List<String> asked = phone(installed: 'Spotify');
+      final ConversationController controller = ConversationController(
+        server(),
+        deviceActions: DeviceActions(channel: channel, supported: true),
+      );
+
+      await controller.send('nyisd meg a spotify-t');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(asked, <String>['Spotify']);
+      final List<String> replies = controller.state.turns
+          .where((ConversationTurn t) => t.role == TurnRole.assistant)
+          .map((ConversationTurn t) => t.text)
+          .toList();
+      expect(replies, <String>['Opening Spotify.']);
+      controller.dispose();
+    });
+
+    test('says so when the phone has no such app', () async {
+      phone(installed: null);
+      final ConversationController controller = ConversationController(
+        server(),
+        deviceActions: DeviceActions(channel: channel, supported: true),
+      );
+
+      await controller.send('open spotify');
+      await Future<void>.delayed(Duration.zero);
+
+      final List<String> replies = controller.state.turns
+          .where((ConversationTurn t) => t.role == TurnRole.assistant)
+          .map((ConversationTurn t) => t.text)
+          .toList();
+      expect(replies, <String>[
+        'Opening Spotify.',
+        'I could not find an app called "Spotify" on this phone.',
+      ]);
+      expect(controller.state.phase, ConversationPhase.ready);
+      controller.dispose();
+    });
+
+    test('without device actions the request is reported, not dropped',
+        () async {
+      final ConversationController controller = ConversationController(server());
+
+      await controller.send('open spotify');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        controller.state.turns.last.text,
+        "I can't open apps on this device.",
+      );
+      controller.dispose();
+    });
+  });
+
+  group('VoiceController', () {
+    Future<void> settle() async {
+      for (int i = 0; i < 3; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('a device_action frame opens the app; a miss is one line, not an error',
+        () async {
+      final List<String> asked = phone(installed: null);
+      final FakeSocket socket = FakeSocket();
+      final VoiceController controller = VoiceController(
+        microphone: FakeMicrophone(),
+        player: FakePlayer(),
+        socket: socket,
+        tokens: StaticAuthTokenProvider('test-access-token'),
+        url: Uri.parse('ws://127.0.0.1:8000/v1/voice/session'),
+        deviceActions: DeviceActions(channel: channel, supported: true),
+      );
+      await controller.start();
+      await settle();
+
+      socket.receive(
+        jsonEncode(<String, Object?>{
+          'type': 'device_action',
+          'action': 'open_app',
+          'app': 'Spotify',
+        }),
+      );
+      await settle();
+
+      expect(asked, <String>['Spotify']);
+      expect(
+        controller.state.errorMessage,
+        'I could not find an app called "Spotify" on this phone.',
+      );
+      expect(controller.state.phase, isNot(VoicePhase.error));
+      controller.dispose();
+    });
+  });
+}

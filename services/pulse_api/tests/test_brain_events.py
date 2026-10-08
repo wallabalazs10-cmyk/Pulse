@@ -31,6 +31,7 @@ def test_the_contract_is_exactly_the_specified_event_set() -> None:
         "audio_started",
         "audio_chunk",
         "tool_status",
+        "device_action",  # M12.2: a request to the phone, not a server tool
         "response_completed",
         "error",
     }

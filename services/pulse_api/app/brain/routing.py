@@ -36,6 +36,9 @@ class BrainCapability:
     KNOWLEDGE: Final = "knowledge"
     CONVERSATION_READ: Final = "conversation.read"
     TOOLS: Final = "tools"
+    DEVICE_ACTION: Final = "device.action"
+    """Something only the phone can do (M12.2: open an app). Not a server
+    tool: the Brain emits a ``device_action`` event and the client acts."""
     VISION: Final = "vision"
 
 
@@ -76,8 +79,12 @@ ROUTING_TABLE: Final[dict[RequestType, RoutingRule]] = {
         permissions=frozenset({Capability.LONG_TERM_MEMORY}),
         risk=RiskLevel.MEDIUM,
     ),
+    # M12.2: an ACTION is an explicit request to do something on the person's
+    # own phone (today: open an app). It is routed to the device, not to a
+    # server tool, and no Pulse permission gates it -- the request itself is
+    # the consent. MEDIUM because it leaves the app.
     RequestType.ACTION: RoutingRule(
-        capabilities=_CONTEXT_ONLY | {BrainCapability.TOOLS},
+        capabilities=_CONTEXT_ONLY | {BrainCapability.DEVICE_ACTION},
         permissions=frozenset(),
         risk=RiskLevel.MEDIUM,
     ),

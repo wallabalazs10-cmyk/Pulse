@@ -349,8 +349,10 @@ async def test_an_over_long_summary_is_dropped_but_the_title_kept() -> None:
     assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
 
 
-async def test_action_and_automation_remain_excluded() -> None:
-    assert RequestType.ACTION not in PERMITTED_REQUEST_TYPES
+async def test_automation_remains_excluded_and_a_bare_action_is_dropped() -> None:
+    """M12.2 admits ACTION only with an app named (see test_device_action.py);
+    a bare ACTION next to a memory write is dropped exactly as before."""
+    assert RequestType.ACTION in PERMITTED_REQUEST_TYPES
     assert RequestType.AUTOMATION not in PERMITTED_REQUEST_TYPES
     assert RequestType.VISION_ANALYSIS not in PERMITTED_REQUEST_TYPES
     assert RequestType.MEMORY_UPDATE in PERMITTED_REQUEST_TYPES

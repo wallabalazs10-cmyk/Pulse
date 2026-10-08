@@ -13,6 +13,7 @@ import '../../core/audio/voice_audio.dart';
 import '../../core/audio/web_socket_voice_socket.dart';
 import '../../core/auth/auth_token_provider.dart';
 import '../../core/network/providers.dart';
+import '../../platform/android/device_actions.dart';
 import 'voice_state.dart';
 
 /// Drives one voice session.
@@ -40,11 +41,13 @@ class VoiceController extends StateNotifier<VoiceState> {
     required AuthTokenProvider tokens,
     required Uri url,
     String? conversationId,
+    DeviceActions? deviceActions,
   })  : _microphone = microphone,
         _player = player,
         _socket = socket,
         _tokens = tokens,
         _url = url,
+        _deviceActions = deviceActions,
         super(VoiceState(conversationId: conversationId));
 
   final MicrophoneCapture _microphone;
@@ -52,6 +55,10 @@ class VoiceController extends StateNotifier<VoiceState> {
   final VoiceSocket _socket;
   final AuthTokenProvider _tokens;
   final Uri _url;
+
+  /// Performs what the Brain asks of the phone (M12.2); null where the
+  /// platform has nothing to offer.
+  final DeviceActions? _deviceActions;
 
   StreamSubscription<Object>? _frames;
   StreamSubscription<Uint8List>? _audio;
@@ -209,6 +216,11 @@ class VoiceController extends StateNotifier<VoiceState> {
         state = state.copyWith(
           replyText: state.replyText + _text(event['text']),
         );
+      case 'device_action':
+        final Object? app = event['app'];
+        if (event['action'] == 'open_app' && app is String && app.isNotEmpty) {
+          unawaited(_openApp(app));
+        }
       case 'voice_error':
         _onVoiceError(event);
       case 'error':
@@ -355,6 +367,21 @@ class VoiceController extends StateNotifier<VoiceState> {
     }
   }
 
+  /// Open the app the Brain asked for (M12.2). The spoken reply already says
+  /// "Opening X."; only a failure gets a line, and not as an error phase --
+  /// the voice session itself is fine.
+  Future<void> _openApp(String name) async {
+    final String? opened = await _deviceActions?.openApp(name);
+    if (opened != null || _disposed) {
+      return;
+    }
+    state = state.copyWith(
+      errorMessage: _deviceActions == null
+          ? "I can't open apps on this device."
+          : 'I could not find an app called "$name" on this phone.',
+    );
+  }
+
   void _fail(String message) {
     if (_disposed) {
       return;
@@ -416,5 +443,6 @@ final AutoDisposeStateNotifierProvider<VoiceController, VoiceState>
     socket: WebSocketVoiceSocket(),
     tokens: ref.watch(authTokenProvider),
     url: voiceSocketUrl(ref.watch(appConfigProvider).apiBaseUrl),
+    deviceActions: ref.watch(deviceActionsProvider),
   ),
 );
