@@ -18,11 +18,26 @@
 //                        and answers with its label, or null when none does.
 //                        Needs the <queries> declaration the bootstrap adds;
 //                        without it the launcher list is empty on Android 11+.
+//
+// And three for M12.3. Pulse never places a call or sends a message: the
+// dialer / messaging app opens and the person's own tap there is the final word,
+// so no CALL_PHONE or SEND_SMS permission exists in this app.
+//
+//   dial(number)         ACTION_DIAL with the number entered. true when opened.
+//   composeSms(number,   ACTION_SENDTO smsto: with the text filled in. true when
+//              text)     opened.
+//   lookupContact(name)  {status: "ok", matches: [{name, number}]} from the
+//                        contact book (READ_CONTACTS), or
+//                        {status: "permission_required"} after asking for the
+//                        permission -- Dart tells the person to tap again.
 package com.example.pulse_client
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -67,6 +82,11 @@ class MainActivity : FlutterActivity() {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
                     METHOD_OPEN_APP -> result.success(openApp(call.argument<String>("name")))
+                    METHOD_DIAL -> result.success(dial(call.argument<String>("number")))
+                    METHOD_COMPOSE_SMS -> result.success(
+                        composeSms(call.argument<String>("number"), call.argument<String>("text"))
+                    )
+                    METHOD_LOOKUP_CONTACT -> result.success(lookupContact(call.argument<String>("name")))
                     else -> result.notImplemented()
                 }
             }
@@ -108,6 +128,58 @@ class MainActivity : FlutterActivity() {
         intent != null &&
             (intent.getBooleanExtra(EXTRA_ASSIST, false) || intent.action == Intent.ACTION_ASSIST)
 
+    /** Open the dialer with [number] entered; never places the call. */
+    private fun dial(number: String?): Boolean {
+        val wanted = number?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(wanted)))
+        return startSafely(intent)
+    }
+
+    /** Open the messaging app for [number] with [text] filled in; never sends. */
+    private fun composeSms(number: String?, text: String?): Boolean {
+        val wanted = number?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(wanted)))
+        intent.putExtra("sms_body", text ?: "")
+        return startSafely(intent)
+    }
+
+    private fun startSafely(intent: Intent): Boolean =
+        try {
+            startActivity(intent)
+            true
+        } catch (e: Exception) {
+            false
+        }
+
+    /** Phone numbers whose contact's display name contains [name]. */
+    private fun lookupContact(name: String?): Map<String, Any?> {
+        val wanted = name?.trim()?.takeIf { it.isNotEmpty() } ?: return mapOf("status" to "ok", "matches" to emptyList<Any>())
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_READ_CONTACTS)
+            return mapOf("status" to "permission_required")
+        }
+        val matches = mutableListOf<Map<String, String>>()
+        val seen = HashSet<String>()
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+            arrayOf("%$wanted%"),
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+        )?.use { cursor ->
+            while (cursor.moveToNext() && matches.size < MAX_CONTACT_MATCHES) {
+                val label = cursor.getString(0) ?: continue
+                val number = cursor.getString(1)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                if (seen.add(label + "|" + number)) matches.add(mapOf("name" to label, "number" to number))
+            }
+        }
+        return mapOf("status" to "ok", "matches" to matches)
+    }
+
     companion object {
         const val EXTRA_ASSIST = "pulse.assist"
         const val CHANNEL = "pulse/assist"
@@ -116,5 +188,10 @@ class MainActivity : FlutterActivity() {
         const val REASON_ASSIST = "assist"
         const val DEVICE_CHANNEL = "pulse/device"
         const val METHOD_OPEN_APP = "openApp"
+        const val METHOD_DIAL = "dial"
+        const val METHOD_COMPOSE_SMS = "composeSms"
+        const val METHOD_LOOKUP_CONTACT = "lookupContact"
+        const val REQUEST_READ_CONTACTS = 4101
+        const val MAX_CONTACT_MATCHES = 8
     }
 }

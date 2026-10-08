@@ -30,8 +30,14 @@ import logging
 from typing import Any, Final
 
 from app.brain.intent import (
+    CALL_ACTION,
+    DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
+    DEVICE_CONTACT_KIND,
+    DEVICE_NUMBER_KIND,
+    DEVICE_TEXT_KIND,
     OPEN_APP_ACTION,
+    SEND_MESSAGE_ACTION,
     Confidence,
     Entity,
     ExecutionContext,
@@ -70,8 +76,14 @@ PERMITTED_REQUEST_TYPES: Final[frozenset[RequestType]] = frozenset(
         RequestType.CLARIFICATION,
         RequestType.SUMMARY,
         RequestType.ACTION,
+        RequestType.COMMUNICATION,
     }
 )
+
+#: Longest contact name, phone number and message text accepted (M12.3).
+MAX_CONTACT_LENGTH: Final = 80
+MAX_NUMBER_LENGTH: Final = 32
+MAX_MESSAGE_TEXT_LENGTH: Final = 1000
 
 #: Longest app name accepted from the model (the entity kind and the action
 #: name live in ``app.brain.intent``, where the orchestrator reads them).
@@ -118,8 +130,16 @@ EXTRACTION_PROMPT: Final = (
     "ACTION -- asking Pulse to open or launch an app on the phone, in any "
     "language: 'Nyisd meg a Spotify-t.' / 'Open WhatsApp.' / 'Starte "
     "YouTube.' Fill action.app with the app's name as the person said it "
-    "('Spotify', not 'a Spotify-t'). Other requests to do things on the "
-    "phone are CLARIFICATION for now.\n"
+    "('Spotify', not 'a Spotify-t').\n"
+    "COMMUNICATION -- asking Pulse to call someone or to send them a text "
+    "message, in any language: 'Hívd fel anyát.' / 'Call Anna.' / 'Írj "
+    "Petinek, hogy késem.' / 'Text Mark that I am on my way.' Fill "
+    "communication.kind with 'call' or 'send_message', communication.contact "
+    "with the person as named ('anya', 'Anna'), communication.number only "
+    "when a phone number was said, and communication.text with the message "
+    "in the person's own words, without the request phrase. Never invent a "
+    "number or a message.\n"
+    "Other requests to do things on the phone are CLARIFICATION for now.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
     "discussed with it or what they told it, over some recent period. For "
     "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
@@ -184,6 +204,31 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
                     "minLength": 1,
                     "maxLength": MAX_APP_NAME_LENGTH,
                     "description": "The app's name, as the person said it.",
+                },
+            },
+        },
+        "communication": {
+            "type": ["object", "null"],
+            "description": "Only for COMMUNICATION: whom to call or text, and what.",
+            "properties": {
+                "kind": {
+                    "type": ["string", "null"],
+                    "enum": [CALL_ACTION, SEND_MESSAGE_ACTION, None],
+                },
+                "contact": {
+                    "type": ["string", "null"],
+                    "maxLength": MAX_CONTACT_LENGTH,
+                    "description": "The person, as named. Null when a number was said instead.",
+                },
+                "number": {
+                    "type": ["string", "null"],
+                    "maxLength": MAX_NUMBER_LENGTH,
+                    "description": "A phone number the person said. Never invented.",
+                },
+                "text": {
+                    "type": ["string", "null"],
+                    "maxLength": MAX_MESSAGE_TEXT_LENGTH,
+                    "description": "For send_message: the message, in the person's words.",
                 },
             },
         },
@@ -293,6 +338,14 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             request_types = tuple(t for t in request_types if t is not RequestType.ACTION)
         else:
             entities = (*entities, app)
+    if RequestType.COMMUNICATION in request_types:
+        communication = _communication_entities_from(document.get("communication"))
+        if not communication:
+            # Nobody to reach, or a message with no text: nothing the device
+            # could confirm, so the request is answered as whatever else it was.
+            request_types = tuple(t for t in request_types if t is not RequestType.COMMUNICATION)
+        else:
+            entities = (*entities, *communication)
     if not request_types:
         return fallback
     if RequestType.SUMMARY in request_types:
@@ -317,6 +370,45 @@ def _app_entity_from(raw: object) -> Entity | None:
     if not app or len(app) > MAX_APP_NAME_LENGTH:
         return None
     return Entity(kind=DEVICE_APP_KIND, value=app)
+
+
+def _communication_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Call / message entities, or nothing when the request is not actionable.
+
+    Actionable means: a known kind, someone to reach (a contact name or a
+    number that looks like one), and -- for a message -- its text. Each value
+    is whitespace-normalised and bounded; anything else is dropped whole
+    rather than partially, because a half-filled call is a wrong call.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    kind = raw.get("kind")
+    if kind not in (CALL_ACTION, SEND_MESSAGE_ACTION):
+        return ()
+    contact = _bounded_text(raw.get("contact"), MAX_CONTACT_LENGTH)
+    number = _bounded_text(raw.get("number"), MAX_NUMBER_LENGTH)
+    if number is not None and not _looks_like_number(number):
+        number = None
+    if contact is None and number is None:
+        return ()
+    text = _bounded_text(raw.get("text"), MAX_MESSAGE_TEXT_LENGTH)
+    if kind == SEND_MESSAGE_ACTION and text is None:
+        return ()
+    entities = [Entity(kind=DEVICE_ACTION_KIND, value=kind)]
+    if contact is not None:
+        entities.append(Entity(kind=DEVICE_CONTACT_KIND, value=contact))
+    if number is not None:
+        entities.append(Entity(kind=DEVICE_NUMBER_KIND, value=number))
+    if kind == SEND_MESSAGE_ACTION and text is not None:
+        entities.append(Entity(kind=DEVICE_TEXT_KIND, value=text))
+    return tuple(entities)
+
+
+def _looks_like_number(value: str) -> bool:
+    """Digits, with the usual separators and an optional leading plus."""
+    digits = [c for c in value if c.isdigit()]
+    allowed = set("0123456789 +-()./")
+    return len(digits) >= 3 and set(value) <= allowed
 
 
 def _summary_entities_from(raw: object) -> tuple[Entity, ...]:

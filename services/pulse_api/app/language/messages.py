@@ -55,6 +55,14 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Opening {app}.",
         "hu": "Megnyitom: {app}.",
     },
+    "confirm_call": {
+        "en": "Call {target}?",
+        "hu": "Felhívjam: {target}?",
+    },
+    "confirm_message": {
+        "en": 'Send this to {target}: "{text}"?',
+        "hu": "Elküldjem {target} részére: „{text}”?",
+    },
     "summary_unavailable": {
         "en": "Earlier conversations could not be read just now.",
         "hu": "A korábbi beszélgetéseket most nem sikerült elolvasni.",

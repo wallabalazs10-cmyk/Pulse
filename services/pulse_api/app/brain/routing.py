@@ -88,6 +88,15 @@ ROUTING_TABLE: Final[dict[RequestType, RoutingRule]] = {
         permissions=frozenset(),
         risk=RiskLevel.MEDIUM,
     ),
+    # M12.3: calling or texting someone. HIGH risk: it reaches another person
+    # and costs money or attention. The device asks the person to confirm, and
+    # the phone's own dialer / messaging app takes the final tap; reading the
+    # contact book to resolve a name is what CONTACTS gates.
+    RequestType.COMMUNICATION: RoutingRule(
+        capabilities=_CONTEXT_ONLY | {BrainCapability.DEVICE_ACTION},
+        permissions=frozenset({Capability.CONTACTS}),
+        risk=RiskLevel.HIGH,
+    ),
     RequestType.AUTOMATION: RoutingRule(
         capabilities=_CONTEXT_ONLY | {BrainCapability.TOOLS},
         permissions=frozenset({Capability.NOTIFICATIONS}),

@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
+import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
 import 'conversation_state.dart';
 
@@ -99,7 +100,7 @@ class ConversationController extends StateNotifier<ConversationState> {
 
       final StringBuffer reply = StringBuffer();
       bool completed = false;
-      String? appToOpen;
+      DeviceActionRequest? requested;
 
       await for (final ConversationEvent event in _client.streamTurn(
         conversationId: conversationId,
@@ -124,9 +125,9 @@ class ConversationController extends StateNotifier<ConversationState> {
           case ConversationEventType.error:
             throw AppException(event.text);
           case ConversationEventType.deviceAction:
-            // Performed once the reply has settled, so "Opening X." is on
-            // screen before the phone switches apps or says it cannot.
-            appToOpen = event.text;
+            // Acted on once the reply has settled, so "Opening X." or the
+            // question is on screen before the phone does anything.
+            requested = event.action;
           case ConversationEventType.completed:
             completed = true;
         }
@@ -143,8 +144,8 @@ class ConversationController extends StateNotifier<ConversationState> {
         phase: ConversationPhase.ready,
         turns: _settledReply(reply.toString()),
       );
-      if (appToOpen != null) {
-        unawaited(_openApp(appToOpen));
+      if (requested != null) {
+        _onDeviceAction(requested);
       }
     } on AppException catch (error) {
       state = state.copyWith(
@@ -163,6 +164,49 @@ class ConversationController extends StateNotifier<ConversationState> {
     }
   }
 
+  void _onDeviceAction(DeviceActionRequest request) {
+    if (request.requiresConfirmation) {
+      // The Brain asked a question; the card holds it until the person
+      // answers. Nothing reaches the phone before that.
+      state = state.copyWith(pendingAction: PendingDeviceAction(request: request));
+      return;
+    }
+    if (request.kind == DeviceActionKind.openApp) {
+      unawaited(_openApp(request.app ?? ''));
+    }
+  }
+
+  /// The person confirmed the pending call or message (M12.3), possibly
+  /// picking one of several contacts.
+  Future<void> confirmPendingAction({ContactMatch? choice}) async {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null) {
+      return;
+    }
+    final DeviceActionResult result =
+        await DeviceActionFlow(_deviceActions).perform(pending.request, choice: choice);
+    if (!mounted) {
+      return;
+    }
+    if (result.matches.isNotEmpty) {
+      state = state.copyWith(pendingAction: pending.withMatches(result.matches));
+      return;
+    }
+    state = state.copyWith(clearPendingAction: true);
+    if (result.note != null) {
+      _say(result.note!);
+    }
+  }
+
+  /// The person declined the pending call or message.
+  void cancelPendingAction() {
+    if (state.pendingAction == null) {
+      return;
+    }
+    state = state.copyWith(clearPendingAction: true);
+    _say('Cancelled.');
+  }
+
   /// Open the app the Brain asked for (M12.2), and say so when it cannot be.
   ///
   /// The reply already says "Opening X."; only the failure needs a line of
@@ -173,15 +217,19 @@ class ConversationController extends StateNotifier<ConversationState> {
     if (opened != null || !mounted) {
       return;
     }
+    _say(
+      _deviceActions == null
+          ? "I can't open apps on this device."
+          : 'I could not find an app called "$name" on this phone.',
+    );
+  }
+
+  /// A settled line from Pulse about something the phone did or could not do.
+  void _say(String text) {
     state = state.copyWith(
       turns: <ConversationTurn>[
         ...state.turns,
-        ConversationTurn(
-          role: TurnRole.assistant,
-          text: _deviceActions == null
-              ? "I can't open apps on this device."
-              : 'I could not find an app called "$name" on this phone.',
-        ),
+        ConversationTurn(role: TurnRole.assistant, text: text),
       ],
     );
   }

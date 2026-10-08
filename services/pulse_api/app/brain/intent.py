@@ -40,6 +40,10 @@ class RequestType(StrEnum):
     SUMMARY = "SUMMARY"
     """M11: 'summarise my conversation / notes' -- a read over the person's own
     recent conversations and memories, answered by the model."""
+    COMMUNICATION = "COMMUNICATION"
+    """M12.3: 'call Mom' / 'text Anna that I'm late'. Performed by the phone's
+    own dialer or messaging app after the person confirms; Pulse never places
+    a call or sends a message itself."""
     MIXED = "MIXED"
 
 
@@ -97,8 +101,19 @@ class Entity:
 #: The ``device.`` namespace is the device-action family, not a server tool.
 DEVICE_APP_KIND: Final = "device.app"
 
-#: The one device action this version understands.
+#: Device actions (M12.2 / M12.3). The event the Brain emits names one of
+#: these; the client performs it.
 OPEN_APP_ACTION: Final = "open_app"
+CALL_ACTION: Final = "call"
+SEND_MESSAGE_ACTION: Final = "send_message"
+
+#: Entity kinds of a COMMUNICATION request: the kind of action, who it is
+#: for (a contact's name, as said), a number when the person said one, and
+#: the text of a message. All under the ``device.`` namespace.
+DEVICE_ACTION_KIND: Final = "device.action"
+DEVICE_CONTACT_KIND: Final = "device.contact"
+DEVICE_NUMBER_KIND: Final = "device.number"
+DEVICE_TEXT_KIND: Final = "device.text"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +177,7 @@ class Intent:
         write_types = {
             RequestType.ACTION,
             RequestType.AUTOMATION,
+            RequestType.COMMUNICATION,
             RequestType.MEMORY_UPDATE,
         }
         return bool(write_types.intersection(self.request_types))

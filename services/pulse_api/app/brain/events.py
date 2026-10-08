@@ -99,9 +99,19 @@ def tool_status(trace_id: str, *, tool_id: str, status: str) -> BrainEvent:
     )
 
 
-def device_action(trace_id: str, *, action: str, **arguments: str) -> BrainEvent:
-    """Ask the device to do something, e.g. ``open_app`` with ``app``."""
-    return BrainEvent(EventType.DEVICE_ACTION, trace_id, {"action": action, **arguments})
+def device_action(
+    trace_id: str, *, action: str, requires_confirmation: bool = False, **arguments: str
+) -> BrainEvent:
+    """Ask the device to do something, e.g. ``open_app`` with ``app``.
+
+    ``requires_confirmation`` (M12.3) marks an action the device must put to
+    the person before performing -- a call or a message. It is carried only
+    when set, so the M12.2 payload is unchanged.
+    """
+    payload: dict[str, Any] = {"action": action, **arguments}
+    if requires_confirmation:
+        payload["requires_confirmation"] = True
+    return BrainEvent(EventType.DEVICE_ACTION, trace_id, payload)
 
 
 def response_completed(trace_id: str, *, state: str) -> BrainEvent:

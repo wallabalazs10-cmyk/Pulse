@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../../features/memory/memory_models.dart';
 import '../../features/permissions/permission_models.dart';
+import '../../platform/android/device_actions.dart';
 import '../auth/auth_token_provider.dart';
 import '../config/app_config.dart';
 import '../errors/app_exception.dart';
@@ -486,18 +487,22 @@ enum ConversationEventType {
   completed,
   error,
 
-  /// The Brain asks the phone to open an app (M12.2); [ConversationEvent.text]
-  /// is the app's name. Only `open_app` is understood; other actions are
-  /// ignored like any unknown event.
+  /// The Brain asks the phone to do something (M12.2 / M12.3):
+  /// [ConversationEvent.action] says what, [ConversationEvent.text] names the
+  /// app or the person. Actions this build does not understand are ignored
+  /// like any unknown event.
   deviceAction,
 }
 
 /// One decoded server-sent event.
 class ConversationEvent {
-  const ConversationEvent(this.type, this.text);
+  const ConversationEvent(this.type, this.text, {this.action});
 
   final ConversationEventType type;
   final String text;
+
+  /// Only for [ConversationEventType.deviceAction].
+  final DeviceActionRequest? action;
 
   /// Decodes an SSE frame, or returns null for events this screen ignores.
   ///
@@ -519,10 +524,15 @@ class ConversationEvent {
       case 'response_completed':
         return const ConversationEvent(ConversationEventType.completed, '');
       case 'device_action':
-        final Object? app = decoded['app'];
-        return decoded['action'] == 'open_app' && app is String && app.isNotEmpty
-            ? ConversationEvent(ConversationEventType.deviceAction, app)
-            : null;
+        final DeviceActionRequest? request =
+            DeviceActionRequest.fromPayload(decoded);
+        return request == null
+            ? null
+            : ConversationEvent(
+                ConversationEventType.deviceAction,
+                request.app ?? request.target,
+                action: request,
+              );
       case 'error':
         final Object? code = decoded['code'];
         final String message = decoded['message'] is String

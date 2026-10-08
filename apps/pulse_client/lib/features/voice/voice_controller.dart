@@ -13,6 +13,7 @@ import '../../core/audio/voice_audio.dart';
 import '../../core/audio/web_socket_voice_socket.dart';
 import '../../core/auth/auth_token_provider.dart';
 import '../../core/network/providers.dart';
+import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
 import 'voice_state.dart';
 
@@ -217,9 +218,18 @@ class VoiceController extends StateNotifier<VoiceState> {
           replyText: state.replyText + _text(event['text']),
         );
       case 'device_action':
-        final Object? app = event['app'];
-        if (event['action'] == 'open_app' && app is String && app.isNotEmpty) {
-          unawaited(_openApp(app));
+        final DeviceActionRequest? request =
+            DeviceActionRequest.fromPayload(event);
+        if (request == null) {
+          break;
+        }
+        if (request.requiresConfirmation) {
+          // A question from the Brain: held on the screen until answered.
+          state = state.copyWith(
+            pendingAction: PendingDeviceAction(request: request),
+          );
+        } else if (request.kind == DeviceActionKind.openApp) {
+          unawaited(_openApp(request.app ?? ''));
         }
       case 'voice_error':
         _onVoiceError(event);
@@ -364,6 +374,34 @@ class VoiceController extends StateNotifier<VoiceState> {
       );
     } else {
       debugPrint('voice: connect to $target failed -- ${error.runtimeType}');
+    }
+  }
+
+  /// The person confirmed the pending call or message (M12.3).
+  Future<void> confirmPendingAction({ContactMatch? choice}) async {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null) {
+      return;
+    }
+    final DeviceActionResult result =
+        await DeviceActionFlow(_deviceActions).perform(pending.request, choice: choice);
+    if (_disposed) {
+      return;
+    }
+    if (result.matches.isNotEmpty) {
+      state = state.copyWith(pendingAction: pending.withMatches(result.matches));
+      return;
+    }
+    state = state.copyWith(
+      clearPendingAction: true,
+      errorMessage: result.done ? null : result.note,
+    );
+  }
+
+  /// The person declined the pending call or message.
+  void cancelPendingAction() {
+    if (state.pendingAction != null) {
+      state = state.copyWith(clearPendingAction: true);
     }
   }
 

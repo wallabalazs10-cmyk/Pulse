@@ -10,3 +10,6 @@
      One element per line, each carrying an android:name attribute. Lines
      without one -- comments, blanks -- are ignored. -->
 <uses-permission android:name="android.permission.RECORD_AUDIO" />
+<!-- M12.3: "call Mom" resolves the name in the contact book. Asked at runtime,
+     the first time a name needs resolving; never for a spoken number. -->
+<uses-permission android:name="android.permission.READ_CONTACTS" />

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
+import '../../platform/android/device_action_card.dart';
+import '../../platform/android/device_actions.dart';
 import '../orb/orb_state.dart';
 import '../orb/orb_view.dart';
 import 'conversation_controller.dart';
@@ -62,6 +64,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 message: state.permissionMessage!,
                 // Warm, not alarming: this is a request, not a fault.
                 tone: _BannerTone.request,
+              ),
+            if (state.pendingAction != null)
+              DeviceActionCard(
+                pending: state.pendingAction!,
+                onConfirm: (ContactMatch? choice) => ref
+                    .read(conversationControllerProvider.notifier)
+                    .confirmPendingAction(choice: choice),
+                onCancel: () => ref
+                    .read(conversationControllerProvider.notifier)
+                    .cancelPendingAction(),
               ),
             if (state.errorMessage != null)
               _Banner(

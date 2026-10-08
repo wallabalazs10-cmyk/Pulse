@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../platform/android/device_action_flow.dart';
 import '../orb/orb_state.dart';
 
 /// What the voice session is doing.
@@ -29,9 +30,13 @@ class VoiceState {
     this.replyText = '',
     this.errorMessage,
     this.conversationId,
+    this.pendingAction,
   });
 
   final VoicePhase phase;
+
+  /// A call or message waiting for the person's confirmation (M12.3).
+  final PendingDeviceAction? pendingAction;
 
   /// Live feedback while the user speaks. Revisable, and shown as such.
   final String partialTranscript;
@@ -91,7 +96,9 @@ class VoiceState {
     String? replyText,
     String? errorMessage,
     String? conversationId,
+    PendingDeviceAction? pendingAction,
     bool clearError = false,
+    bool clearPendingAction = false,
   }) =>
       VoiceState(
         phase: phase ?? this.phase,
@@ -100,5 +107,7 @@ class VoiceState {
         replyText: replyText ?? this.replyText,
         errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
         conversationId: conversationId ?? this.conversationId,
+        pendingAction:
+            clearPendingAction ? null : pendingAction ?? this.pendingAction,
       );
 }

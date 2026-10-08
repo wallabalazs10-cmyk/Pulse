@@ -54,8 +54,14 @@ from app.brain.events import (
     tool_status,
 )
 from app.brain.intent import (
+    CALL_ACTION,
+    DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
+    DEVICE_CONTACT_KIND,
+    DEVICE_NUMBER_KIND,
+    DEVICE_TEXT_KIND,
     OPEN_APP_ACTION,
+    SEND_MESSAGE_ACTION,
     Confidence,
     ExecutionContext,
     Intent,
@@ -202,10 +208,10 @@ class BrainOrchestrator:
 
             self._evaluate_confidence(intent, machine, trace)
 
-            app = _device_app(intent)
-            if app is not None:
+            request = _device_request(intent)
+            if request is not None:
                 async for event in self._request_device_action(
-                    app, intent, context, machine, trace
+                    request, intent, context, machine, trace
                 ):
                     events.append(event)
                 return BrainResult(
@@ -331,10 +337,10 @@ class BrainOrchestrator:
             )
             self._evaluate_confidence(intent, machine, trace)
 
-            app = _device_app(intent)
-            if app is not None:
+            request = _device_request(intent)
+            if request is not None:
                 async for event in self._request_device_action(
-                    app, intent, context, machine, trace
+                    request, intent, context, machine, trace
                 ):
                     yield event
                 return
@@ -590,36 +596,48 @@ class BrainOrchestrator:
 
     async def _request_device_action(
         self,
-        app: str,
+        request: DeviceRequest,
         intent: Intent,
         context: ExecutionContext,
         machine: StateMachine,
         trace: DecisionTrace,
     ) -> AsyncIterator[BrainEvent]:
-        """Ask the phone to open ``app`` (M12.2) and say so.
+        """Ask the phone to perform ``request`` (M12.2 / M12.3) and say so.
 
         Shared by :meth:`handle` and :meth:`stream`. Nothing runs on the
         server: the ``device_action`` event is the request, the client
-        executes it and reports locally. The states are walked honestly --
-        confirmation is the explicit request itself, execution is the emitted
-        event, and verification is recorded as not the server's to claim.
-        The reply is deterministic, so no model call and no claim beyond
-        "opening".
+        performs it and reports locally. The states are walked honestly --
+        confirmation is the explicit request itself for an app launch and
+        is left to the device for a call or a message, execution is the
+        emitted event, and verification is recorded as not the server's to
+        claim. The reply is deterministic: "opening" for an app, a question
+        for anything that reaches another person.
         """
         machine.transition(BrainState.ACTION_CONFIRMATION)
-        trace.record(machine.state, "DEVICE_ACTION_EXPLICIT_REQUEST", action=OPEN_APP_ACTION)
+        trace.record(
+            machine.state,
+            "DEVICE_ACTION_CONFIRMATION_ON_DEVICE"
+            if request.requires_confirmation
+            else "DEVICE_ACTION_EXPLICIT_REQUEST",
+            action=request.action,
+        )
 
         machine.transition(BrainState.EXECUTION)
-        trace.record(machine.state, "DEVICE_ACTION_REQUESTED", action=OPEN_APP_ACTION, app=app)
-        yield device_action(context.trace_id, action=OPEN_APP_ACTION, app=app)
+        trace.record(machine.state, "DEVICE_ACTION_REQUESTED", action=request.action)
+        yield device_action(
+            context.trace_id,
+            action=request.action,
+            requires_confirmation=request.requires_confirmation,
+            **request.arguments,
+        )
 
         machine.transition(BrainState.VERIFICATION)
-        trace.record(machine.state, "DEVICE_ACTION_VERIFIED_ON_DEVICE", action=OPEN_APP_ACTION)
+        trace.record(machine.state, "DEVICE_ACTION_VERIFIED_ON_DEVICE", action=request.action)
 
         machine.transition(BrainState.RESPONSE_GENERATION)
         trace.record(machine.state, "ASSEMBLE_DEVICE_ACTION_RESPONSE")
         yield response_started(context.trace_id, response_mode=intent.response_mode.value)
-        yield text_delta(context.trace_id, message("opening_app", context.language, app=app))
+        yield text_delta(context.trace_id, request.reply(context.language))
         machine.transition(BrainState.COMPLETE)
         yield response_completed(context.trace_id, state=machine.state.value)
 
@@ -765,21 +783,58 @@ def _write_tool_for(intent: Intent) -> str | None:
     return tools.pop() if len(tools) == 1 else None
 
 
-def _device_app(intent: Intent) -> str | None:
-    """The app an ACTION asks to open, when the intent routed to the device.
+@dataclass(frozen=True, slots=True)
+class DeviceRequest:
+    """What the phone is asked to do, and how the Brain words it."""
+
+    action: str
+    arguments: dict[str, str]
+    requires_confirmation: bool
+
+    def reply(self, language: str | None) -> str:
+        if self.action == OPEN_APP_ACTION:
+            return message("opening_app", language, app=self.arguments["app"])
+        target = self.arguments.get("contact") or self.arguments.get("number", "")
+        if self.action == SEND_MESSAGE_ACTION:
+            return message(
+                "confirm_message", language, target=target, text=self.arguments.get("text", "")
+            )
+        return message("confirm_call", language, target=target)
+
+
+def _device_request(intent: Intent) -> DeviceRequest | None:
+    """The device action an intent asks for, when it routed to the device.
 
     ``None`` when the device action is not the *only* write the request
-    needs: opening the app while a memory write waits would be exactly the
-    half-run :func:`_write_tool_for` exists to prevent, so such a request
-    takes the write path and stops there.
+    needs: acting while a memory write waits would be exactly the half-run
+    :func:`_write_tool_for` exists to prevent, so such a request takes the
+    write path and stops there. ``None`` also when the entities do not add up
+    to one actionable request (the extractor already drops those).
     """
     writes = intent.required_capabilities & _WRITE_CAPABILITIES
     if writes != {routing.BrainCapability.DEVICE_ACTION}:
         return None
-    for entity in intent.entities:
-        if entity.kind == DEVICE_APP_KIND and entity.value.strip():
-            return entity.value.strip()
-    return None
+    values = {e.kind: e.value.strip() for e in intent.entities if e.kind.startswith("device.")}
+    app = values.get(DEVICE_APP_KIND)
+    if app:
+        return DeviceRequest(OPEN_APP_ACTION, {"app": app}, requires_confirmation=False)
+    action = values.get(DEVICE_ACTION_KIND)
+    if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
+        return None
+    arguments = {
+        key: values[kind]
+        for key, kind in (
+            ("contact", DEVICE_CONTACT_KIND),
+            ("number", DEVICE_NUMBER_KIND),
+            ("text", DEVICE_TEXT_KIND),
+        )
+        if values.get(kind)
+    }
+    if "contact" not in arguments and "number" not in arguments:
+        return None
+    if action == SEND_MESSAGE_ACTION and "text" not in arguments:
+        return None
+    return DeviceRequest(action, arguments, requires_confirmation=True)
 
 
 def _tool_arguments(tool_id: str, intent: Intent) -> dict[str, Any]:

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../platform/android/device_action_card.dart';
+import '../../platform/android/device_actions.dart';
 import '../orb/orb_state.dart';
 import 'voice_controller.dart';
 import 'voice_state.dart';
@@ -58,6 +60,13 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
           children: <Widget>[
             _StatusLine(state: state),
             const SizedBox(height: 24),
+            if (state.pendingAction != null)
+              DeviceActionCard(
+                pending: state.pendingAction!,
+                onConfirm: (ContactMatch? choice) =>
+                    unawaited(controller.confirmPendingAction(choice: choice)),
+                onCancel: controller.cancelPendingAction,
+              ),
             if (state.errorMessage != null)
               _Message(
                 text: state.errorMessage!,
