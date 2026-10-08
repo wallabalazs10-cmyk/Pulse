@@ -11,7 +11,6 @@ from __future__ import annotations
 import random
 
 import pytest
-
 from app.common.reliability import (
     BreakerState,
     CircuitBreaker,
@@ -53,9 +52,7 @@ async def test_a_transient_failure_is_retried_and_succeeds() -> None:
         return "ok"
 
     report = RetryReport()
-    result = await retry(
-        flaky, is_retryable=retryable, report=report, sleep=no_sleep
-    )
+    result = await retry(flaky, is_retryable=retryable, report=report, sleep=no_sleep)
 
     assert result == "ok"
     assert report.attempts == 3
@@ -200,9 +197,7 @@ async def test_the_deadline_stops_retrying_early() -> None:
         await retry(
             slow_failure,
             is_retryable=retryable,
-            policy=RetryPolicy(
-                max_attempts=10, base_delay_seconds=5.0, deadline_seconds=0.001
-            ),
+            policy=RetryPolicy(max_attempts=10, base_delay_seconds=5.0, deadline_seconds=0.001),
             report=report,
             sleep=no_sleep,
         )
@@ -238,7 +233,7 @@ def test_a_success_resets_the_failure_count() -> None:
 def test_the_breaker_probes_after_the_cooldown() -> None:
     clock = _Clock()
     breaker = CircuitBreaker(failure_threshold=2, cooldown_seconds=10)
-    breaker._clock = clock  # noqa: SLF001 - injecting time is the point
+    breaker._clock = clock
 
     breaker.record_failure()
     breaker.record_failure()
@@ -252,10 +247,8 @@ def test_the_breaker_probes_after_the_cooldown() -> None:
 
 def test_probes_must_succeed_before_traffic_returns() -> None:
     clock = _Clock()
-    breaker = CircuitBreaker(
-        failure_threshold=2, cooldown_seconds=10, probe_successes_required=2
-    )
-    breaker._clock = clock  # noqa: SLF001
+    breaker = CircuitBreaker(failure_threshold=2, cooldown_seconds=10, probe_successes_required=2)
+    breaker._clock = clock
     breaker.record_failure()
     breaker.record_failure()
     clock.advance(11)
@@ -272,7 +265,7 @@ def test_a_failed_probe_reopens_the_breaker() -> None:
     """A provider still broken must not take the full load again."""
     clock = _Clock()
     breaker = CircuitBreaker(failure_threshold=2, cooldown_seconds=10)
-    breaker._clock = clock  # noqa: SLF001
+    breaker._clock = clock
     breaker.record_failure()
     breaker.record_failure()
     clock.advance(11)

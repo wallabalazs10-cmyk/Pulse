@@ -162,9 +162,7 @@ def score(signals: RankingSignals, *, now: datetime | None = None) -> ScoredMemo
     freshness = freshness_from_age(signals.updated_at, now=reference)
 
     value = (
-        WEIGHT_RELEVANCE * relevance
-        + WEIGHT_IMPORTANCE * importance
-        + WEIGHT_FRESHNESS * freshness
+        WEIGHT_RELEVANCE * relevance + WEIGHT_IMPORTANCE * importance + WEIGHT_FRESHNESS * freshness
     )
 
     if signals.confirmation_state == "CONFIRMED":
@@ -194,9 +192,7 @@ def score(signals: RankingSignals, *, now: datetime | None = None) -> ScoredMemo
     )
 
 
-def rank(
-    candidates: list[RankingSignals], *, now: datetime | None = None
-) -> list[ScoredMemory]:
+def rank(candidates: list[RankingSignals], *, now: datetime | None = None) -> list[ScoredMemory]:
     """Score and order candidates, best first.
 
     **Nothing is dropped.** Smart Memory v0.2 §9 requires that importance

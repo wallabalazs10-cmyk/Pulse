@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from app.telemetry.metrics import MetricsRegistry
 from app.telemetry.validation import (
     DIMENSIONS,
@@ -117,9 +116,7 @@ def test_memory_storage_is_recorded_after_the_write() -> None:
 
     source = inspect.getsource(MemoryService.save)
 
-    assert source.index("self._repository.create(") < source.index(
-        "record_memory_stored("
-    )
+    assert source.index("self._repository.create(") < source.index("record_memory_stored(")
 
 
 def test_memory_deletion_is_recorded_after_the_delete() -> None:
@@ -129,6 +126,4 @@ def test_memory_deletion_is_recorded_after_the_delete() -> None:
 
     source = inspect.getsource(MemoryService.delete)
 
-    assert source.index("self._repository.delete(") < source.index(
-        "record_trust_signal("
-    )
+    assert source.index("self._repository.delete(") < source.index("record_trust_signal(")

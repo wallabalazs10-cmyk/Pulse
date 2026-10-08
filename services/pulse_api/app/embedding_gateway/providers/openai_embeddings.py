@@ -87,9 +87,7 @@ class OpenAIEmbeddingAdapter:
 
     __slots__ = ("_api_key", "_client", "_dimensions", "_model_id", "_timeout")
 
-    def __init__(
-        self, settings: Settings, *, client: httpx.AsyncClient | None = None
-    ) -> None:
+    def __init__(self, settings: Settings, *, client: httpx.AsyncClient | None = None) -> None:
         key = settings.openai_api_key
         self._api_key = key.get_secret_value() if key is not None else ""
         self._model_id = settings.embedding_model.strip() or CANONICAL_MODEL
@@ -231,8 +229,7 @@ class OpenAIEmbeddingAdapter:
                 # wrong-width vector corrupts it.
                 raise EmbeddingUnavailableError.of(
                     EmbeddingUnavailableReason.DIMENSION_MISMATCH,
-                    f"Provider returned {len(values)} dimensions, "
-                    f"expected {self._dimensions}.",
+                    f"Provider returned {len(values)} dimensions, expected {self._dimensions}.",
                     retryable=False,
                 )
             embeddings.append(

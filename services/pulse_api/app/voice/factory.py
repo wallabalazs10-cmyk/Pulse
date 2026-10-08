@@ -93,9 +93,7 @@ def voice_status(settings: Settings) -> dict[str, object]:
         "tts_model": tts.capabilities().model_id,
         "tts_configured": tts.provider_id not in ("none",),
         "unavailable_reason": (
-            VoiceUnavailableReason.NOT_CONFIGURED.value
-            if tts.provider_id == "none"
-            else None
+            VoiceUnavailableReason.NOT_CONFIGURED.value if tts.provider_id == "none" else None
         ),
     }
 

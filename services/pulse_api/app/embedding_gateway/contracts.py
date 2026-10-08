@@ -67,10 +67,7 @@ class EmbeddingUnavailability:
 
     def __repr__(self) -> str:
         # `detail` can carry an endpoint or a model id; a repr reaches logs.
-        return (
-            f"EmbeddingUnavailability(reason={self.reason.value}, "
-            f"retryable={self.retryable})"
-        )
+        return f"EmbeddingUnavailability(reason={self.reason.value}, retryable={self.retryable})"
 
 
 @dataclass(frozen=True, slots=True)

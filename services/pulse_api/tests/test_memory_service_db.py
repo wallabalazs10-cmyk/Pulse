@@ -14,8 +14,6 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
@@ -31,6 +29,8 @@ from app.memory.repository import (
 from app.memory.service import MemoryService
 from app.permissions.capabilities import Capability, PermissionState
 from app.permissions.service import PermissionCenter
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -117,9 +117,7 @@ async def test_nothing_is_written_when_permission_is_missing(
     user_id = await _user_without_memory(database)
     async with database.authenticated_session(user_id) as session:
         with pytest.raises(MemoryPermissionError):
-            await MemoryService(session).save(
-                category=MemoryCategory.OTHER, title="Nope"
-            )
+            await MemoryService(session).save(category=MemoryCategory.OTHER, title="Nope")
         assert await MemoryRepository(session).count(include_deleted=True) == 0
 
 
@@ -164,8 +162,7 @@ async def test_every_saved_memory_is_inspectable(database: Database) -> None:
     async with database.authenticated_session(user_id) as session:
         service = MemoryService(session)
         saved = [
-            await service.save(category=MemoryCategory.OTHER, title=f"Item {i}")
-            for i in range(3)
+            await service.save(category=MemoryCategory.OTHER, title=f"Item {i}") for i in range(3)
         ]
 
         for memory in saved:
@@ -326,9 +323,7 @@ async def test_delete_all_does_not_touch_another_user(database: Database) -> Non
     other = await _user_with_memory_enabled(database)
 
     async with database.authenticated_session(owner) as session:
-        await MemoryService(session).save(
-            category=MemoryCategory.OTHER, title="Owner's"
-        )
+        await MemoryService(session).save(category=MemoryCategory.OTHER, title="Owner's")
 
     async with database.authenticated_session(other) as session:
         summary = await MemoryService(session).delete_all()

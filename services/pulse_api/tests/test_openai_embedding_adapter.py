@@ -21,12 +21,11 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.embedding_gateway.contracts import EmbeddingUnavailableReason
 from app.embedding_gateway.errors import EmbeddingUnavailableError
 from app.embedding_gateway.providers.openai_embeddings import OpenAIEmbeddingAdapter
+from pydantic import SecretStr
 
 DIMS = 1536
 KEY = "unit-test-credential"  # any non-empty string configures the adapter

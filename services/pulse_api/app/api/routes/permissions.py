@@ -110,13 +110,9 @@ async def update_permission(
     silently storing a grant that nothing honours.
     """
     try:
-        record = await PermissionCenter(session).set_state(
-            capability, payload.state, payload.scope
-        )
+        record = await PermissionCenter(session).set_state(capability, payload.state, payload.scope)
     except CapabilityUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
     return _to_response(record)
 
 

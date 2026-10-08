@@ -12,7 +12,6 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
-
 from app.brain.orchestrator import (
     CONFIRMATION_MESSAGE,
     UNVERIFIED_MESSAGE,

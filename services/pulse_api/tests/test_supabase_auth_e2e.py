@@ -38,7 +38,6 @@ from uuid import UUID
 
 import httpx
 import pytest
-
 from app.common.config import Settings
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]

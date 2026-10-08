@@ -11,8 +11,6 @@ from __future__ import annotations
 import time
 from uuid import UUID
 
-import pytest
-
 from app.context.budget import allocate
 from app.context.contracts import ContextItem, ContextLayer
 from app.security.rate_limit import SWEEP_INTERVAL, RateLimiter
@@ -156,9 +154,7 @@ def test_permission_evaluation_is_effectively_free() -> None:
     """It runs on every capability check, so it must not be a cost centre."""
     from app.permissions.capabilities import Capability, PermissionState, evaluate
 
-    per_op = measure(
-        lambda: evaluate(Capability.LONG_TERM_MEMORY, PermissionState.ALWAYS), 20_000
-    )
+    per_op = measure(lambda: evaluate(Capability.LONG_TERM_MEMORY, PermissionState.ALWAYS), 20_000)
 
     assert per_op < 10.0, f"{per_op:.2f} us/op"
 

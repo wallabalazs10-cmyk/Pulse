@@ -203,9 +203,7 @@ class ClaudeAdapter:
             retryable=True,
         )
 
-    async def tool_call(
-        self, request: ModelRequest, tools: list[dict[str, Any]]
-    ) -> ModelResponse:
+    async def tool_call(self, request: ModelRequest, tools: list[dict[str, Any]]) -> ModelResponse:
         """Offer tools and return whatever the model proposes.
 
         Proposals only. Nothing is executed here, and nothing in TASK 07
@@ -258,8 +256,7 @@ class ClaudeAdapter:
             "model": self._model_id,
             "max_tokens": request.max_tokens,
             "messages": [
-                {"role": message.role, "content": message.content}
-                for message in request.messages
+                {"role": message.role, "content": message.content} for message in request.messages
             ],
         }
         if request.system:

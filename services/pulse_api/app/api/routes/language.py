@@ -81,9 +81,7 @@ async def read_language(
     return _state(service, await service.get_preference())
 
 
-@router.put(
-    "", response_model=LanguageStateResponse, summary="Set or clear the preference"
-)
+@router.put("", response_model=LanguageStateResponse, summary="Set or clear the preference")
 async def set_language(
     payload: SetPreferenceRequest,
     session: AuthenticatedSession = Depends(get_authenticated_session),
@@ -98,9 +96,7 @@ async def set_language(
     return _state(service, preferred)
 
 
-@router.post(
-    "/detect", response_model=DetectResponse, summary="Identify a text's language"
-)
+@router.post("/detect", response_model=DetectResponse, summary="Identify a text's language")
 async def detect_language(
     payload: DetectRequest,
     session: AuthenticatedSession = Depends(get_authenticated_session),
@@ -108,9 +104,7 @@ async def detect_language(
     guess = detect(payload.text)
     if guess is None:
         return DetectResponse(language=None, score=None, reason=None)
-    return DetectResponse(
-        language=guess.code, score=guess.score, reason=guess.reason
-    )
+    return DetectResponse(language=guess.code, score=guess.score, reason=guess.reason)
 
 
 __all__ = ["router"]

@@ -15,8 +15,6 @@ from __future__ import annotations
 from typing import Any
 from uuid import uuid4
 
-import pytest
-
 from app.brain import routing
 from app.brain.events import ErrorCode, EventType
 from app.brain.intent import (
@@ -28,7 +26,6 @@ from app.brain.intent import (
 )
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation
-from app.brain.routing import BrainCapability
 from app.brain.states import BrainState
 from app.permissions.capabilities import (
     Capability,
@@ -66,9 +63,7 @@ class RecordingMemory:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def retrieve(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def retrieve(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         self.calls += 1
         return ("a remembered thing",)
 
@@ -124,9 +119,7 @@ async def test_a_missing_permission_explains_rather_than_fails() -> None:
     brain = BrainOrchestrator(
         permissions,  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(
-                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
-            )
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,)))
         ),
     )
 
@@ -144,9 +137,7 @@ async def test_a_denied_capability_is_never_gathered() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted=set()),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(
-                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
-            ),
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))),
             memory=memory,  # type: ignore[arg-type]
         ),
     )
@@ -161,9 +152,7 @@ async def test_a_granted_capability_is_gathered() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(
-                Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))
-            ),
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))),
             memory=memory,  # type: ignore[arg-type]
         ),
     )
@@ -222,9 +211,7 @@ async def test_vision_is_refused_before_anything_is_gathered() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(
-                Intent(request_types=(RequestType.VISION_ANALYSIS,))
-            ),
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.VISION_ANALYSIS,))),
             memory=memory,  # type: ignore[arg-type]
             knowledge=knowledge,  # type: ignore[arg-type]
         ),
@@ -254,9 +241,7 @@ async def test_a_missing_permission_is_explained_rather_than_failed() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(
-                Intent(request_types=(RequestType.VISION_ANALYSIS,))
-            )
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.VISION_ANALYSIS,)))
         ),
     )
 
@@ -495,10 +480,7 @@ def test_gathered_information_reports_incompleteness() -> None:
 
 def test_permission_decision_reasons_are_distinguishable() -> None:
     assert evaluate(Capability.MICROPHONE, None).reason is DecisionReason.NOT_GRANTED
-    assert (
-        evaluate(Capability.MICROPHONE, PermissionState.PAUSED).reason
-        is DecisionReason.PAUSED
-    )
+    assert evaluate(Capability.MICROPHONE, PermissionState.PAUSED).reason is DecisionReason.PAUSED
 
 
 # ---------------------------------------------------------------------------

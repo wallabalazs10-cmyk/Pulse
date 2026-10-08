@@ -11,7 +11,6 @@ Pure: no database, no provider.
 from __future__ import annotations
 
 import pytest
-
 from app.brain.intent import RiskLevel
 from app.permissions.capabilities import (
     Capability,
@@ -56,8 +55,7 @@ def test_injection_attempts_are_detected(payload: str) -> None:
 
 def test_ordinary_content_is_not_flagged() -> None:
     """Detection must not fire on normal text, or it becomes noise."""
-    result = scan("The user prefers tea and dislikes early meetings.",
-                  UntrustedSource.MEMORY)
+    result = scan("The user prefers tea and dislikes early meetings.", UntrustedSource.MEMORY)
 
     assert result.suspicious is False
 

@@ -42,9 +42,7 @@ def code_only(source: str) -> str:
     """Strip docstrings and comments so prose is not counted as a dependency."""
     tree = ast.parse(source)
     for node in ast.walk(tree):
-        if isinstance(
-            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-        ):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
             first = node.body[0] if node.body else None
             if (
                 isinstance(first, ast.Expr)
@@ -52,9 +50,7 @@ def code_only(source: str) -> str:
                 and isinstance(first.value.value, str)
             ):
                 first.value.value = ""
-    return "\n".join(
-        line.split("#")[0] for line in ast.unparse(tree).split("\n")
-    )
+    return "\n".join(line.split("#")[0] for line in ast.unparse(tree).split("\n"))
 
 
 def test_the_provider_endpoint_stays_in_the_adapter() -> None:
@@ -99,9 +95,7 @@ def test_gateway_core_modules_are_provider_free() -> None:
 def test_no_credential_shaped_literal_in_the_gateway() -> None:
     pattern = re.compile(r"sk-[A-Za-z0-9]{20,}")
     offences = [
-        relative(path)
-        for path in GATEWAY.rglob("*.py")
-        if pattern.search(path.read_text("utf-8"))
+        relative(path) for path in GATEWAY.rglob("*.py") if pattern.search(path.read_text("utf-8"))
     ]
 
     assert offences == []

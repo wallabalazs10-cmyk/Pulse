@@ -30,7 +30,6 @@ temporary context must not silently become long-term knowledge.
 from __future__ import annotations
 
 import logging
-from uuid import UUID
 
 from app.common.database import AuthenticatedSession
 from app.context.budget import DEFAULT_BUDGET_TOKENS, allocate
@@ -68,9 +67,7 @@ class ContextEngine:
 
     __slots__ = ("_embeddings", "_permissions", "_session")
 
-    def __init__(
-        self, session: AuthenticatedSession, embeddings: EmbeddingGateway
-    ) -> None:
+    def __init__(self, session: AuthenticatedSession, embeddings: EmbeddingGateway) -> None:
         self._session = session
         self._embeddings = embeddings
         self._permissions = PermissionCenter(session)
@@ -306,9 +303,7 @@ def _not_requested(layer: ContextLayer) -> LayerResult:
     reason: neither is a failure, and the bundle still names the layer so the
     absence can be read back.
     """
-    return LayerResult(
-        layer=layer, unavailable=ContextUnavailableReason.NOT_REQUESTED
-    )
+    return LayerResult(layer=layer, unavailable=ContextUnavailableReason.NOT_REQUESTED)
 
 
 def _memory_text(title: str | None, summary: str | None) -> str:

@@ -16,7 +16,6 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.brain import routing
 from app.brain.intent import Entity, ExecutionContext, Intent, RequestType, RiskLevel
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts

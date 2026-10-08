@@ -10,16 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
-from uuid import uuid4
 
 import pytest
-
 from app.telemetry.context import bind, current, current_request_id, release
 from app.telemetry.logging import StructuredFormatter, log_event
 from app.telemetry.metrics import (
     LATENCY_BUCKETS_MS,
     MetricsRegistry,
-    record_provider_health,
 )
 from app.telemetry.redaction import (
     SAFE_FIELDS,
@@ -125,9 +122,23 @@ def test_dropped_fields_are_reportable() -> None:
 def test_no_content_bearing_name_is_on_the_allow_list() -> None:
     """A guard against the list drifting into unsafe territory."""
     forbidden = {
-        "title", "summary", "content", "text", "transcript", "prompt",
-        "message_body", "query", "memory", "arguments", "payload", "audio",
-        "email", "password", "token", "api_key", "authorization",
+        "title",
+        "summary",
+        "content",
+        "text",
+        "transcript",
+        "prompt",
+        "message_body",
+        "query",
+        "memory",
+        "arguments",
+        "payload",
+        "audio",
+        "email",
+        "password",
+        "token",
+        "api_key",
+        "authorization",
     }
 
     assert SAFE_FIELDS.isdisjoint(forbidden)
@@ -268,7 +279,7 @@ def test_a_successful_block_is_labelled_ok() -> None:
 
 
 def test_provider_health_is_numeric_for_alerting() -> None:
-    """"Is anything zero" is a question a metrics backend can answer."""
+    """ "Is anything zero" is a question a metrics backend can answer."""
     registry = MetricsRegistry()
     registry.set_gauge("provider_health", 0.0, provider="claude", component="model")
 

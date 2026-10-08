@@ -41,9 +41,7 @@ from app.voice.contracts import TTSCapabilities, VoiceUnavailableReason
 from app.voice.errors import VoiceUnavailableError
 from app.voice.languages import TTS_MODEL, can_speak, supported_codes, tts_model_for
 
-TTS_ENDPOINT_TEMPLATE: Final = (
-    "wss://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream-input"
-)
+TTS_ENDPOINT_TEMPLATE: Final = "wss://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream-input"
 
 #: PCM at 16 kHz: the same shape the recogniser consumes, so a client needs one
 #: audio path rather than two.

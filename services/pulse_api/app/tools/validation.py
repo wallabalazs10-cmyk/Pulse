@@ -62,15 +62,11 @@ def validate(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any
     if not schema.get("additionalProperties", False):
         unknown = sorted(set(arguments) - set(properties))
         if unknown:
-            raise ToolValidationError(
-                f"Unknown argument(s): {', '.join(unknown)}."
-            )
+            raise ToolValidationError(f"Unknown argument(s): {', '.join(unknown)}.")
 
     missing = [name for name in required if name not in arguments]
     if missing:
-        raise ToolValidationError(
-            f"Missing required argument(s): {', '.join(sorted(missing))}."
-        )
+        raise ToolValidationError(f"Missing required argument(s): {', '.join(sorted(missing))}.")
 
     for name, value in arguments.items():
         rule = properties.get(name)

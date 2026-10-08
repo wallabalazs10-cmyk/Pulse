@@ -53,7 +53,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Final
-from uuid import UUID
 
 from app.common.database import AuthenticatedSession
 from app.embedding_gateway.gateway import EmbeddingGateway
@@ -170,9 +169,7 @@ class MemoryRetrieval:
 
     __slots__ = ("_embeddings", "_permissions", "_session")
 
-    def __init__(
-        self, session: AuthenticatedSession, embeddings: EmbeddingGateway
-    ) -> None:
+    def __init__(self, session: AuthenticatedSession, embeddings: EmbeddingGateway) -> None:
         self._session = session
         self._embeddings = embeddings
         self._permissions = PermissionCenter(session)
@@ -202,9 +199,7 @@ class MemoryRetrieval:
         return await self._semantic(query.strip(), filters, limit)
 
     # ------------------------------------------------------------------
-    async def _structured(
-        self, filters: MemoryFilters, limit: int
-    ) -> RetrievalResult:
+    async def _structured(self, filters: MemoryFilters, limit: int) -> RetrievalResult:
         """Filters only. Ordered by recency, then importance."""
         where, params = self._build_filters(filters)
         rows = await self._session.fetch(
@@ -229,9 +224,7 @@ class MemoryRetrieval:
             exact_verified=True,
         )
 
-    async def _semantic(
-        self, query: str, filters: MemoryFilters, limit: int
-    ) -> RetrievalResult:
+    async def _semantic(self, query: str, filters: MemoryFilters, limit: int) -> RetrievalResult:
         """Semantic retrieval with the recall strategy described above."""
         embedding = await self._embeddings.embed_one(query)
         vector = _to_vector_literal(embedding.values)
@@ -305,9 +298,7 @@ class MemoryRetrieval:
             # relaxed_order: keep scanning past the first batch until enough
             # rows survive the filter. Ranking reorders afterwards anyway, so
             # the relaxed ordering costs nothing here.
-            await self._session.execute(
-                "set local hnsw.iterative_scan = 'relaxed_order'"
-            )
+            await self._session.execute("set local hnsw.iterative_scan = 'relaxed_order'")
 
         where, params = self._build_filters(filters)
         return await self._session.fetch(
@@ -377,9 +368,7 @@ class MemoryRetrieval:
     async def _require_permission(self) -> None:
         decision = await self._permissions.check(Capability.LONG_TERM_MEMORY)
         if not decision.allowed:
-            raise MemoryPermissionError(
-                decision.reason, "Long-term memory is turned off."
-            )
+            raise MemoryPermissionError(decision.reason, "Long-term memory is turned off.")
 
 
 def _to_vector_literal(values: tuple[float, ...]) -> str:

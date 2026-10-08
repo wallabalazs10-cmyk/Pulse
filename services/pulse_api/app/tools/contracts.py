@@ -59,9 +59,7 @@ ALWAYS_CONFIRM: frozenset[RiskLevel] = frozenset({RiskLevel.HIGH})
 #: Side effects that always require confirmation regardless of declared risk.
 #: A tool author who marks a deletion LOW has made a mistake, and this is the
 #: backstop that keeps that mistake from destroying something.
-IRREVERSIBLE_EFFECTS: frozenset[SideEffect] = frozenset(
-    {SideEffect.DELETES, SideEffect.SENDS}
-)
+IRREVERSIBLE_EFFECTS: frozenset[SideEffect] = frozenset({SideEffect.DELETES, SideEffect.SENDS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,9 +95,7 @@ class ToolDefinition:
     @property
     def requires_confirmation(self) -> bool:
         """Whether this tool always needs explicit user approval."""
-        return (
-            self.risk in ALWAYS_CONFIRM or self.side_effect in IRREVERSIBLE_EFFECTS
-        )
+        return self.risk in ALWAYS_CONFIRM or self.side_effect in IRREVERSIBLE_EFFECTS
 
     @property
     def is_read_only(self) -> bool:

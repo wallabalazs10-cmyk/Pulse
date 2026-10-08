@@ -65,9 +65,7 @@ class TavilySource:
 
     __slots__ = ("_api_key", "_client", "_timeout")
 
-    def __init__(
-        self, settings: Settings, *, client: httpx.AsyncClient | None = None
-    ) -> None:
+    def __init__(self, settings: Settings, *, client: httpx.AsyncClient | None = None) -> None:
         key = settings.knowledge_api_key
         self._api_key = key.get_secret_value() if key is not None else ""
         self._timeout = float(settings.knowledge_timeout_seconds)
@@ -202,9 +200,7 @@ class TavilySource:
             )
         return document
 
-    def _to_response(
-        self, document: dict[str, Any], query: KnowledgeQuery
-    ) -> KnowledgeResponse:
+    def _to_response(self, document: dict[str, Any], query: KnowledgeQuery) -> KnowledgeResponse:
         retrieved_at = datetime.now(tz=UTC)
         raw_results = document.get("results")
         if not isinstance(raw_results, list):

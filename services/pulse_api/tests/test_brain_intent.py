@@ -7,8 +7,9 @@ it may never narrow it.
 
 from __future__ import annotations
 
-import pytest
+from uuid import uuid4
 
+import pytest
 from app.brain import routing
 from app.brain.intent import (
     INTENT_SCHEMA_VERSION,
@@ -21,7 +22,6 @@ from app.brain.intent import (
 )
 from app.brain.routing import BrainCapability
 from app.permissions.capabilities import Capability
-from uuid import uuid4
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +163,7 @@ def test_memory_retrieval_requires_the_memory_permission() -> None:
 
 
 def test_mixed_request_types_take_the_union_and_the_higher_risk() -> None:
-    rule = routing.resolve(
-        Intent(request_types=(RequestType.CONVERSATION, RequestType.AUTOMATION))
-    )
+    rule = routing.resolve(Intent(request_types=(RequestType.CONVERSATION, RequestType.AUTOMATION)))
 
     assert rule.risk is RiskLevel.HIGH
     assert BrainCapability.TOOLS in rule.capabilities

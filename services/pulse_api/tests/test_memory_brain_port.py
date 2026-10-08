@@ -23,7 +23,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-
 from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation, NullMemoryPort
@@ -148,9 +147,7 @@ class RecordingMemoryPort:
         self.memories = memories
         self.calls = 0
 
-    async def retrieve(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def retrieve(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         self.calls += 1
         return self.memories
 

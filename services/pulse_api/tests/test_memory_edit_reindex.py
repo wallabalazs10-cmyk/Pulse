@@ -23,11 +23,11 @@ from uuid import UUID
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-
 from app.api import dependencies
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.main import create_app
+from fastapi.testclient import TestClient
+
 from tests.test_memory_indexing import DIMS, FakeDatabase, gateway, stored_vector, unusable_gateway
 from tests.test_memory_routes import MEMORY, USER, FakeSession, _row
 

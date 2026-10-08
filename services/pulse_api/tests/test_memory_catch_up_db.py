@@ -25,8 +25,6 @@ from collections.abc import AsyncIterator, Iterator, Sequence
 from uuid import UUID
 
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.common.database import Database
 from app.embedding_gateway.adapter import NullEmbeddingAdapter
@@ -37,6 +35,8 @@ from app.memory.brain_port import RECALL_CATCH_UP_LIMIT
 from app.memory.indexing import IndexOutcome, index_after_commit
 from app.memory.repository import Memory, MemoryCategory
 from app.memory.service import MemoryService
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_memory_loop_db import (
     TEA,

@@ -13,11 +13,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
-from httpx import Response
-
 from app.api import dependencies
 from app.api.routes import memories
 from app.main import create_app
@@ -28,6 +23,10 @@ from app.memory.repository import (
     MemoryConfidence,
     MemorySource,
 )
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from httpx import Response
 
 
 def request_without_body_on_bodyless_methods(
@@ -177,9 +176,7 @@ def client() -> Iterator[tuple[TestClient, FastAPI]]:
 def test_every_memory_route_requires_authentication(method: str, path: str) -> None:
     app = create_app()
     with TestClient(app) as raw:
-        response = request_without_body_on_bodyless_methods(
-            raw, method, path, {"title": "x"}
-        )
+        response = request_without_body_on_bodyless_methods(raw, method, path, {"title": "x"})
 
     assert response.status_code in (401, 503)
 
@@ -198,9 +195,7 @@ def test_every_memory_route_requires_the_capability(method: str, path: str) -> N
     """Disabling long-term memory must close reads as well as writes."""
     http, _ = next(client_with(FakeSession(permitted=False)))
 
-    response = request_without_body_on_bodyless_methods(
-        http, method, path, {"title": "x"}
-    )
+    response = request_without_body_on_bodyless_methods(http, method, path, {"title": "x"})
 
     assert response.status_code == 403
     assert response.json()["detail"]["capability"] == "LONG_TERM_MEMORY"
@@ -231,9 +226,7 @@ def test_request_models_carry_no_ownership_or_source_field() -> None:
 def test_a_user_id_in_the_body_is_ignored(client: tuple[TestClient, FastAPI]) -> None:
     http, _ = client
 
-    response = http.post(
-        "/v1/memories", json={"title": "Tea", "user_id": str(uuid4())}
-    )
+    response = http.post("/v1/memories", json={"title": "Tea", "user_id": str(uuid4())})
 
     assert response.status_code == 201
 

@@ -111,9 +111,7 @@ def _turn(record: Turn) -> TurnResponse:
     )
 
 
-_NOT_FOUND = HTTPException(
-    status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found."
-)
+_NOT_FOUND = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
 
 
 # ---------------------------------------------------------------------------
@@ -130,9 +128,7 @@ async def create_conversation(
     user_id: UUID = Depends(get_current_user_id),
     service: ConversationService = Depends(get_conversation_service),
 ) -> ConversationResponse:
-    return _conversation(
-        await service.create_conversation(user_id, title=payload.title)
-    )
+    return _conversation(await service.create_conversation(user_id, title=payload.title))
 
 
 @router.get(
@@ -296,9 +292,7 @@ async def cancel_stream(
     """
     registry: StreamRegistry = request.app.state.stream_registry
     if not registry.cancel(user_id, request_id):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="No such active stream."
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No such active stream.")
 
 
 __all__ = ["router"]

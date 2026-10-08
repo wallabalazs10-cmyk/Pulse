@@ -24,8 +24,6 @@ from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr
-
 from app.brain.events import EventType
 from app.common.config import Settings
 from app.common.database import Database
@@ -34,6 +32,8 @@ from app.memory.indexing import MemoryIndexer, wait_for_background_indexing
 from app.memory.repository import MemoryCategory
 from app.memory.retrieval import MemoryRetrieval
 from app.memory.service import MemoryService
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_memory_loop_db import (
     QUESTION,

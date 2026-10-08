@@ -16,7 +16,6 @@ import time
 from collections.abc import AsyncIterator
 
 import pytest
-
 from app.brain.events import ErrorCode, EventType
 from app.model_gateway.adapter import NullModelAdapter
 from app.model_gateway.contracts import (
@@ -135,9 +134,7 @@ async def test_null_adapter_stream_raises_too() -> None:
 
 def test_an_empty_response_is_a_valid_result_not_an_outage() -> None:
     """Empty text is an answer. It must stay distinguishable from failure."""
-    response = ModelResponse(
-        text="", model_id="fake-1", finish_reason=FinishReason.COMPLETE
-    )
+    response = ModelResponse(text="", model_id="fake-1", finish_reason=FinishReason.COMPLETE)
 
     assert response.is_empty is True
     assert isinstance(response, ModelResponse)
@@ -151,9 +148,7 @@ def test_model_response_has_no_failure_variant() -> None:
 
 
 def test_every_unavailable_reason_states_retryability() -> None:
-    error = ModelUnavailableError.of(
-        UnavailableReason.TIMEOUT, "timed out", retryable=True
-    )
+    error = ModelUnavailableError.of(UnavailableReason.TIMEOUT, "timed out", retryable=True)
 
     assert error.retryable is True
     assert error.brain_error_code is ErrorCode.TIMEOUT
@@ -172,9 +167,7 @@ def test_unavailability_repr_hides_detail() -> None:
 # Hard constraints
 # ---------------------------------------------------------------------------
 def test_missing_modality_is_a_constraint_violation() -> None:
-    capabilities = ModelCapabilities(
-        model_id="text-only", modalities=frozenset({Modality.TEXT})
-    )
+    capabilities = ModelCapabilities(model_id="text-only", modalities=frozenset({Modality.TEXT}))
 
     violations = check_constraints(
         request(required_modalities=frozenset({Modality.VISION})), capabilities
@@ -209,9 +202,7 @@ def test_all_violations_are_reported_not_just_the_first() -> None:
 async def test_an_unservable_request_is_refused_before_calling() -> None:
     """Attempting it would produce a confidently wrong answer."""
     adapter = FakeAdapter(
-        capabilities=ModelCapabilities(
-            model_id="text-only", modalities=frozenset({Modality.TEXT})
-        )
+        capabilities=ModelCapabilities(model_id="text-only", modalities=frozenset({Modality.TEXT}))
     )
     gateway = gateway_for(adapter)
 
@@ -237,9 +228,7 @@ async def test_a_servable_request_reaches_the_adapter() -> None:
 # ---------------------------------------------------------------------------
 async def test_repeated_failures_open_the_circuit() -> None:
     adapter = FakeAdapter(
-        fail_with=ModelUnavailableError.of(
-            UnavailableReason.PROVIDER_ERROR, "boom", retryable=True
-        )
+        fail_with=ModelUnavailableError.of(UnavailableReason.PROVIDER_ERROR, "boom", retryable=True)
     )
     gateway = gateway_for(adapter, failure_threshold=3)
 
@@ -305,9 +294,7 @@ def test_the_circuit_probes_after_the_cooldown() -> None:
 
 
 def test_probes_must_succeed_before_traffic_returns() -> None:
-    breaker = CircuitBreaker(
-        failure_threshold=2, cooldown_seconds=0.05, probe_successes_required=2
-    )
+    breaker = CircuitBreaker(failure_threshold=2, cooldown_seconds=0.05, probe_successes_required=2)
     breaker.record_failure()
     breaker.record_failure()
     time.sleep(0.06)
@@ -384,9 +371,7 @@ async def test_text_deltas_preserve_the_content() -> None:
     gateway = gateway_for(FakeAdapter())
 
     events = [event async for event in gateway.stream_events(request(), TRACE)]
-    text = "".join(
-        event.payload["text"] for event in events if event.type is EventType.TEXT_DELTA
-    )
+    text = "".join(event.payload["text"] for event in events if event.type is EventType.TEXT_DELTA)
 
     assert text == "hello"
 
@@ -394,9 +379,7 @@ async def test_text_deltas_preserve_the_content() -> None:
 async def test_a_broken_stream_emits_error_and_never_completion() -> None:
     """A client must not be able to mistake a broken stream for a finished one."""
     adapter = FakeAdapter(
-        fail_with=ModelUnavailableError.of(
-            UnavailableReason.TIMEOUT, "timed out", retryable=True
-        )
+        fail_with=ModelUnavailableError.of(UnavailableReason.TIMEOUT, "timed out", retryable=True)
     )
     gateway = gateway_for(adapter)
 
@@ -480,9 +463,7 @@ async def test_structured_output_returns_the_providers_document() -> None:
 async def test_structured_output_raises_rather_than_returning_empty() -> None:
     """The unavailability rule holds here too: an outage must never look like
     a model that returned nothing."""
-    gateway = gateway_for(
-        NullModelAdapter(UnavailableReason.NOT_CONFIGURED, "no key")
-    )
+    gateway = gateway_for(NullModelAdapter(UnavailableReason.NOT_CONFIGURED, "no key"))
 
     with pytest.raises(ModelUnavailableError):
         await gateway.structured_output(request(), {"type": "object"})

@@ -13,11 +13,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
-from pydantic import SecretStr
-
 from app.brain.intent import ExecutionContext, FreshnessRequirement, Intent
 from app.common.config import Settings
 from app.knowledge.adapter import NullKnowledgeSource
@@ -31,7 +30,7 @@ from app.knowledge.contracts import (
 from app.knowledge.errors import KnowledgeUnavailableError
 from app.knowledge.gateway import KnowledgeGateway, build_knowledge_gateway
 from app.knowledge.sources.tavily import TavilySource
-from uuid import uuid4
+from pydantic import SecretStr
 
 API_KEY = "tvly-test-key-must-never-appear"
 
@@ -84,14 +83,10 @@ async def test_an_unconfigured_source_raises_rather_than_returning_nothing() -> 
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
         await gateway_with(NullKnowledgeSource()).search(KnowledgeQuery(text="x"))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.NOT_CONFIGURED
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.NOT_CONFIGURED
 
 
-async def test_an_unconfigured_deployment_is_not_reported_as_an_unsupported_domain(
-) -> None:
+async def test_an_unconfigured_deployment_is_not_reported_as_an_unsupported_domain() -> None:
     """A missing credential must not look like "we don't support that yet".
 
     Both produce "no source serves this domain", but only one needs an operator
@@ -101,14 +96,9 @@ async def test_an_unconfigured_deployment_is_not_reported_as_an_unsupported_doma
     unconfigured = gateway_with(NullKnowledgeSource())
 
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
-        await unconfigured.search(
-            KnowledgeQuery(text="x", domain=KnowledgeDomain.GENERAL_WEB)
-        )
+        await unconfigured.search(KnowledgeQuery(text="x", domain=KnowledgeDomain.GENERAL_WEB))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.NOT_CONFIGURED
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.NOT_CONFIGURED
 
 
 async def test_a_configured_source_still_refuses_an_unserved_domain() -> None:
@@ -116,14 +106,9 @@ async def test_a_configured_source_still_refuses_an_unserved_domain() -> None:
     source, _ = source_with(lambda r: httpx.Response(200, json=payload()))
 
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
-        await gateway_with(source).search(
-            KnowledgeQuery(text="x", domain=KnowledgeDomain.SPORTS)
-        )
+        await gateway_with(source).search(KnowledgeQuery(text="x", domain=KnowledgeDomain.SPORTS))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.NO_SOURCE_FOR_DOMAIN
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.NO_SOURCE_FOR_DOMAIN
 
 
 async def test_a_missing_credential_is_reported() -> None:
@@ -132,10 +117,7 @@ async def test_a_missing_credential_is_reported() -> None:
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
         await source.search(KnowledgeQuery(text="weather"))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.NOT_CONFIGURED
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.NOT_CONFIGURED
     assert excinfo.value.retryable is False
 
 
@@ -178,14 +160,11 @@ async def test_a_non_json_body_is_reported_as_invalid() -> None:
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
         await source.search(KnowledgeQuery(text="x"))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.INVALID_RESPONSE
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.INVALID_RESPONSE
 
 
 async def test_an_empty_result_set_is_a_valid_answer_not_a_failure() -> None:
-    """"I searched and found nothing" must remain expressible."""
+    """ "I searched and found nothing" must remain expressible."""
     source, _ = source_with(lambda r: httpx.Response(200, json={"results": []}))
 
     response = await gateway_with(source).search(KnowledgeQuery(text="x"))
@@ -202,9 +181,7 @@ async def test_a_live_request_asks_the_provider_for_a_recent_window() -> None:
 
     source, captured = source_with(lambda r: httpx.Response(200, json=payload()))
 
-    await source.search(
-        KnowledgeQuery(text="score", freshness=FreshnessWindow.LIVE)
-    )
+    await source.search(KnowledgeQuery(text="score", freshness=FreshnessWindow.LIVE))
 
     body = json.loads(captured["body"])
     assert body["days"] == 1
@@ -236,9 +213,7 @@ async def test_a_stale_result_fails_a_live_request() -> None:
 
 async def test_a_fresh_result_satisfies_a_live_request() -> None:
     recent = (datetime.now(tz=UTC) - timedelta(hours=2)).isoformat()
-    source, _ = source_with(
-        lambda r: httpx.Response(200, json=payload(published=recent))
-    )
+    source, _ = source_with(lambda r: httpx.Response(200, json=payload(published=recent)))
 
     response = await gateway_with(source).search(
         KnowledgeQuery(text="score", freshness=FreshnessWindow.LIVE)
@@ -311,10 +286,7 @@ async def test_an_unserved_domain_is_refused(domain: KnowledgeDomain) -> None:
     with pytest.raises(KnowledgeUnavailableError) as excinfo:
         await gateway_with(source).search(KnowledgeQuery(text="x", domain=domain))
 
-    assert (
-        excinfo.value.unavailability.reason
-        is KnowledgeUnavailableReason.NO_SOURCE_FOR_DOMAIN
-    )
+    assert excinfo.value.unavailability.reason is KnowledgeUnavailableReason.NO_SOURCE_FOR_DOMAIN
     assert "url" not in captured
 
 

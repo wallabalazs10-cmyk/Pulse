@@ -7,7 +7,6 @@ must fail at startup, not on the first user turn.
 from __future__ import annotations
 
 import pytest
-
 from app.common.env_registry import (
     DEPLOYED_ENVIRONMENTS,
     REGISTRY,
@@ -62,9 +61,7 @@ def test_startup_fails_fast_on_missing_configuration() -> None:
     """The registry was declarative until now; nothing enforced it."""
     from pathlib import Path
 
-    main = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(
-        encoding="utf-8"
-    )
+    main = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(encoding="utf-8")
 
     assert "missing_required(" in main
     assert "Missing required configuration" in main

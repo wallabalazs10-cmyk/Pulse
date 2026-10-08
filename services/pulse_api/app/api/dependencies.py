@@ -60,9 +60,7 @@ def get_database(request: Request) -> Database:
     """Return the application-wide connection pool."""
     database: Database | None = getattr(request.app.state, "database", None)
     if database is None:
-        raise RuntimeError(
-            "Database is not initialised. It is created during application startup."
-        )
+        raise RuntimeError("Database is not initialised. It is created during application startup.")
     return database
 
 
@@ -111,13 +109,9 @@ def get_embedding_gateway(request: Request) -> EmbeddingGateway:
     Shared so the circuit breaker observes every call; a per-request gateway
     would reset its health each time and never open.
     """
-    gateway: EmbeddingGateway | None = getattr(
-        request.app.state, "embedding_gateway", None
-    )
+    gateway: EmbeddingGateway | None = getattr(request.app.state, "embedding_gateway", None)
     if gateway is None:
-        raise RuntimeError(
-            "Embedding gateway is not initialised. It is created during startup."
-        )
+        raise RuntimeError("Embedding gateway is not initialised. It is created during startup.")
     return gateway
 
 
@@ -132,13 +126,9 @@ def get_settings_dependency() -> Settings:
 
 def get_knowledge_gateway(request: Request) -> KnowledgeGateway:
     """Return the process-wide knowledge gateway."""
-    gateway: KnowledgeGateway | None = getattr(
-        request.app.state, "knowledge_gateway", None
-    )
+    gateway: KnowledgeGateway | None = getattr(request.app.state, "knowledge_gateway", None)
     if gateway is None:
-        raise RuntimeError(
-            "Knowledge gateway is not initialised. It is created during startup."
-        )
+        raise RuntimeError("Knowledge gateway is not initialised. It is created during startup.")
     return gateway
 
 

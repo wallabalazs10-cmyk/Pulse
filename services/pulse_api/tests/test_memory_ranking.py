@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
-
 from app.memory.ranking import (
     HIGH_CONFIDENCE_MARGIN,
     WEIGHT_FRESHNESS,
@@ -71,9 +70,7 @@ def test_distance_converts_to_relevance(distance: float, expected: float) -> Non
 
 
 def test_freshness_halves_at_the_half_life() -> None:
-    assert freshness_from_age(NOW - timedelta(days=60), now=NOW) == pytest.approx(
-        0.5, abs=0.01
-    )
+    assert freshness_from_age(NOW - timedelta(days=60), now=NOW) == pytest.approx(0.5, abs=0.01)
 
 
 def test_a_future_timestamp_does_not_exceed_the_scale() -> None:
@@ -185,7 +182,7 @@ def test_ordering_is_stable_for_identical_scores() -> None:
 
 
 def test_the_score_components_are_inspectable() -> None:
-    """"Why did this rank first?" needs an answer a single float cannot give."""
+    """ "Why did this rank first?" needs an answer a single float cannot give."""
     result = score(signals(1, distance=0.3, importance=80, age_days=10), now=NOW)
 
     assert result.relevance == pytest.approx(0.7)

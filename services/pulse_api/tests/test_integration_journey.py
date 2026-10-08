@@ -18,12 +18,9 @@ import logging
 from typing import Any
 from uuid import uuid4
 
-import pytest
-
 from app.brain.events import ErrorCode, EventType, error, response_completed, text_delta
 from app.brain.intent import ExecutionContext, Intent, RequestType, RiskLevel
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
-from app.brain.states import BrainState
 from app.conversation.completion import TurnCompletion, TurnPhase
 from app.permissions.capabilities import Capability, PermissionState, evaluate
 from app.telemetry.logging import StructuredFormatter
@@ -194,9 +191,7 @@ async def test_the_brain_and_the_tracker_agree_on_failure() -> None:
         completion.observe(event)
     completion.close()
 
-    brain_said_complete = any(
-        event.type is EventType.RESPONSE_COMPLETED for event in events
-    )
+    brain_said_complete = any(event.type is EventType.RESPONSE_COMPLETED for event in events)
     assert brain_said_complete is False
     assert completion.may_persist is False
 
@@ -207,9 +202,7 @@ async def test_the_brain_and_the_tracker_agree_on_failure() -> None:
 async def test_an_unregistered_tool_is_refused_end_to_end() -> None:
     gateway = ToolGateway(ToolRegistry(), Permissions())  # type: ignore[arg-type]
 
-    result = await gateway.invoke(
-        ToolInvocation(tool_id="send_email", arguments={}), context()
-    )
+    result = await gateway.invoke(ToolInvocation(tool_id="send_email", arguments={}), context())
 
     assert result.outcome is ToolOutcome.NOT_FOUND
     assert result.succeeded is False
@@ -253,9 +246,7 @@ async def test_a_tool_requiring_a_denied_capability_never_runs() -> None:
 # ---------------------------------------------------------------------------
 def test_no_user_content_survives_the_integrated_log_path() -> None:
     """Redaction must hold for fields the newer modules emit."""
-    record = logging.LogRecord(
-        "pulse-api", logging.INFO, __file__, 1, "turn.completed", (), None
-    )
+    record = logging.LogRecord("pulse-api", logging.INFO, __file__, 1, "turn.completed", (), None)
     record.tool_id = "memory.save"
     record.title = "a private memory"
     record.content = "what the user actually said"

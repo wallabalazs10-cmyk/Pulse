@@ -14,7 +14,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-
 from app.brain import routing
 from app.brain.events import EventType
 from app.brain.intent import (

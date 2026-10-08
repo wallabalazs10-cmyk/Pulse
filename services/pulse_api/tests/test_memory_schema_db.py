@@ -17,8 +17,6 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
@@ -31,6 +29,8 @@ from app.memory.repository import (
     MemoryRepository,
     MemorySource,
 )
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()

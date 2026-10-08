@@ -88,9 +88,7 @@ class BrainMemoryPort:
         self._embeddings = embeddings
         self._limit = limit
 
-    async def retrieve(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def retrieve(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         """Recall memories relevant to an intent.
 
         Never raises. A failure here must cost the person their recall, not

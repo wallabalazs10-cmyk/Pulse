@@ -155,20 +155,13 @@ async def voice_session(websocket: WebSocket) -> None:
                 websocket,
                 close_code=CLOSE_PERMISSION_DENIED,
                 code="PERMISSION_DENIED",
-                message=(
-                    "Pulse needs microphone permission. "
-                    "Enable it in the Permission Center."
-                ),
+                message=("Pulse needs microphone permission. Enable it in the Permission Center."),
             )
             return
 
-        provider: STTProvider | None = getattr(
-            websocket.app.state, "stt_provider", None
-        )
+        provider: STTProvider | None = getattr(websocket.app.state, "stt_provider", None)
         if provider is None:
-            logger.warning(
-                "voice.handshake: rejected -- no STT provider configured"
-            )
+            logger.warning("voice.handshake: rejected -- no STT provider configured")
             await _reject(
                 websocket,
                 close_code=CLOSE_UNAVAILABLE,
@@ -191,9 +184,7 @@ async def voice_session(websocket: WebSocket) -> None:
     logger.info("voice.session: accepted; streaming")
 
     conversations = get_conversation_service(websocket)  # type: ignore[arg-type]
-    tts: TTSProvider = (
-        getattr(websocket.app.state, "tts_provider", None) or NullTTSProvider()
-    )
+    tts: TTSProvider = getattr(websocket.app.state, "tts_provider", None) or NullTTSProvider()
     turn = VoiceTurn(conversations, tts, user_id)
     voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
 
@@ -217,9 +208,7 @@ async def voice_session(websocket: WebSocket) -> None:
             pass
 
 
-async def _reject(
-    websocket: WebSocket, *, close_code: int, code: str, message: str
-) -> None:
+async def _reject(websocket: WebSocket, *, close_code: int, code: str, message: str) -> None:
     """Tell an accepted socket why it cannot proceed, then close it.
 
     Sends one ``error`` frame -- the same shape the client already handles for

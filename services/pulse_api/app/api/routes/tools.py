@@ -103,9 +103,7 @@ async def list_tools(
     ]
 
 
-@router.post(
-    "/{tool_id}", response_model=InvokeResponse, summary="Invoke a tool"
-)
+@router.post("/{tool_id}", response_model=InvokeResponse, summary="Invoke a tool")
 async def invoke_tool(
     tool_id: str,
     payload: InvokeRequest,

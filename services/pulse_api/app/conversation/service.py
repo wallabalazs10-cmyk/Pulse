@@ -45,13 +45,20 @@ from app.brain.intent import ExecutionContext, ResponseMode
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.states import BrainState
 from app.common.database import AuthenticatedSession, Database
+from app.context.resolver import (
+    CONVERSATION_CONTEXT_LAYERS,
+    SessionScopedContextResolver,
+)
 from app.conversation.brain_port import BrainConversationPort
 from app.conversation.completion import TurnCompletion, assistant_turn_id_for
 from app.conversation.extraction import ModelIntentExtractor
 from app.conversation.generation import ModelResponseGenerator
-from app.context.resolver import (
-    CONVERSATION_CONTEXT_LAYERS,
-    SessionScopedContextResolver,
+from app.conversation.repository import (
+    ASSISTANT_ROLE,
+    USER_ROLE,
+    Conversation,
+    ConversationRepository,
+    Turn,
 )
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.brain_port import BrainKnowledgePort
@@ -62,21 +69,14 @@ from app.memory.brain_port import BrainMemoryPort
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.indexing import schedule_index_after_commit
 from app.memory.service import MemoryService
+from app.model_gateway.gateway import ModelGateway
+from app.permissions.service import PermissionCenter
 from app.telemetry.logging import log_event
 from app.telemetry.metrics import (
     TIME_TO_FIRST_TOKEN,
     TURN_DURATION,
     metrics,
 )
-from app.conversation.repository import (
-    ASSISTANT_ROLE,
-    USER_ROLE,
-    Conversation,
-    ConversationRepository,
-    Turn,
-)
-from app.model_gateway.gateway import ModelGateway
-from app.permissions.service import PermissionCenter
 from app.tools.builtin import memory_save
 from app.tools.gateway import BrainToolPort, ToolGateway
 from app.tools.registry import build_registry
@@ -139,9 +139,7 @@ class ConversationService:
         self._history_window = history_window
 
     # ------------------------------------------------------------------
-    async def create_conversation(
-        self, user_id: UUID, *, title: str | None = None
-    ) -> Conversation:
+    async def create_conversation(self, user_id: UUID, *, title: str | None = None) -> Conversation:
         async with self._database.authenticated_session(user_id) as session:
             return await ConversationRepository(session).create(title=title)
 
@@ -149,9 +147,7 @@ class ConversationService:
         async with self._database.authenticated_session(user_id) as session:
             return await ConversationRepository(session).list_conversations()
 
-    async def get_conversation(
-        self, user_id: UUID, conversation_id: UUID
-    ) -> Conversation:
+    async def get_conversation(self, user_id: UUID, conversation_id: UUID) -> Conversation:
         async with self._database.authenticated_session(user_id) as session:
             return await ConversationRepository(session).get(conversation_id)
 

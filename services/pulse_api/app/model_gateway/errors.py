@@ -37,9 +37,7 @@ class ModelUnavailableError(ModelGatewayError):
     @property
     def brain_error_code(self) -> ErrorCode:
         """Map onto the Brain's error contract (Master §20)."""
-        return _ERROR_CODES.get(
-            self.unavailability.reason, ErrorCode.PROVIDER_UNAVAILABLE
-        )
+        return _ERROR_CODES.get(self.unavailability.reason, ErrorCode.PROVIDER_UNAVAILABLE)
 
     @classmethod
     def of(

@@ -7,7 +7,6 @@ directly.
 from __future__ import annotations
 
 import pytest
-
 from app.language.detection import detect, detect_code
 
 SAMPLES: dict[str, str] = {
@@ -116,7 +115,7 @@ def test_detection_is_deterministic() -> None:
 
 
 def test_a_narrow_margin_produces_no_guess() -> None:
-    """"A West Slavic language" is not an answer; picking one would be wrong."""
+    """ "A West Slavic language" is not an answer; picking one would be wrong."""
     guess = detect("je to na že ale")
 
     if guess is not None:

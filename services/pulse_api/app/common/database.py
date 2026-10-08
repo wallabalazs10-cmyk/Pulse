@@ -94,9 +94,7 @@ class AuthenticatedSession:
         Used by the security tests to prove the claim actually reached the
         connection rather than being assumed.
         """
-        value = await self._connection.fetchval(
-            "select pulse_auth.current_user_id()"
-        )
+        value = await self._connection.fetchval("select pulse_auth.current_user_id()")
         return UUID(str(value)) if value is not None else None
 
 
@@ -194,9 +192,7 @@ class Database:
                 yield connection
 
 
-async def _apply_authenticated_context(
-    connection: asyncpg.Connection[Any], user_id: UUID
-) -> None:
+async def _apply_authenticated_context(connection: asyncpg.Connection[Any], user_id: UUID) -> None:
     """Assume the authenticated role and publish the identity claim.
 
     Order matters: the claim is set first, then the role is assumed. Both use
@@ -207,9 +203,7 @@ async def _apply_authenticated_context(
     that string by hand is how injection gets in.
     """
     claims = json.dumps({"sub": str(user_id), "role": AUTHENTICATED_ROLE})
-    await connection.execute(
-        "select set_config($1, $2, true)", _JWT_CLAIMS_SETTING, claims
-    )
+    await connection.execute("select set_config($1, $2, true)", _JWT_CLAIMS_SETTING, claims)
     await connection.execute(f"set local role {AUTHENTICATED_ROLE}")
 
 

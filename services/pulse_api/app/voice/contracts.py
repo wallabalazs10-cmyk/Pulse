@@ -158,10 +158,7 @@ class VoiceUnavailability:
     user_message: str = "I couldn't hear you just now."
 
     def __repr__(self) -> str:
-        return (
-            f"VoiceUnavailability(reason={self.reason.value}, "
-            f"retryable={self.retryable})"
-        )
+        return f"VoiceUnavailability(reason={self.reason.value}, retryable={self.retryable})"
 
 
 class VoiceEventType(StrEnum):

@@ -140,9 +140,7 @@ ROUTING_TABLE: Final[dict[RequestType, RoutingRule]] = {
 #: Capabilities with no implementation in this build. The orchestrator refuses
 #: them before anything is gathered, so a request cannot get halfway through a
 #: plan that was never going to work.
-UNIMPLEMENTED_CAPABILITIES: Final[frozenset[str]] = frozenset(
-    {BrainCapability.VISION}
-)
+UNIMPLEMENTED_CAPABILITIES: Final[frozenset[str]] = frozenset({BrainCapability.VISION})
 
 
 def resolve(intent: Intent) -> RoutingRule:

@@ -28,10 +28,9 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.common.database import AuthenticatedSession, Database
+from pydantic import SecretStr
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
 
@@ -156,8 +155,7 @@ async def _seed(database: Database, actor: Actor) -> None:
         # A second content row that no turn references, so tests that target the
         # RLS policy are not intercepted by the unique constraint on content_ref.
         actor.spare_content_id = await session.fetchval(
-            "insert into conversation_contents (user_id, content) "
-            "values ($1, $2) returning id",
+            "insert into conversation_contents (user_id, content) values ($1, $2) returning id",
             actor.user_id,
             "unreferenced payload",
         )
@@ -242,9 +240,7 @@ async def test_03_user_reads_their_own_conversation(
 ) -> None:
     a, _ = actors
     async with database.authenticated_session(a.user_id) as session:
-        rows = await session.fetch(
-            "select id from conversations where id = $1", a.conversation_id
-        )
+        rows = await session.fetch("select id from conversations where id = $1", a.conversation_id)
     assert len(rows) == 1
 
 
@@ -256,9 +252,7 @@ async def test_04_user_cannot_read_another_users_conversation(
 ) -> None:
     a, b = actors
     async with database.authenticated_session(a.user_id) as session:
-        rows = await session.fetch(
-            "select id from conversations where id = $1", b.conversation_id
-        )
+        rows = await session.fetch("select id from conversations where id = $1", b.conversation_id)
         assert rows == []
         assert await session.fetchval("select count(*) from conversations") == 1
 
@@ -300,9 +294,7 @@ async def test_07_user_cannot_delete_another_users_conversation(
 ) -> None:
     a, b = actors
     async with database.authenticated_session(a.user_id) as session:
-        result = await session.execute(
-            "delete from conversations where id = $1", b.conversation_id
-        )
+        result = await session.execute("delete from conversations where id = $1", b.conversation_id)
         assert result.endswith("0")
 
     async with database.authenticated_session(b.user_id) as session:
@@ -461,9 +453,7 @@ async def test_deleting_a_turn_removes_its_orphaned_content(
     """Deleting a conversation must not leave unreachable payloads behind."""
     a, _ = actors
     async with database.authenticated_session(a.user_id) as session:
-        await session.execute(
-            "delete from conversation_turns where id = $1", a.turn_id
-        )
+        await session.execute("delete from conversation_turns where id = $1", a.turn_id)
         remaining = await session.fetchval(
             "select count(*) from conversation_contents where id = $1", a.content_id
         )
@@ -488,7 +478,8 @@ async def test_deleting_a_profile_removes_all_owned_data(database: Database) -> 
             "conversation_turns",
         ):
             remaining = await connection.fetchval(
-                f"select count(*) from {table} where user_id = $1", user_id  # noqa: S608
+                f"select count(*) from {table} where user_id = $1",
+                user_id,
             )
             assert remaining == 0, f"{table} still holds rows for the deleted user"
 

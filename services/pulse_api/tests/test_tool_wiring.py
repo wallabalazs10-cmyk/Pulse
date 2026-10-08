@@ -16,7 +16,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.brain.errors import ToolFailed
 from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext

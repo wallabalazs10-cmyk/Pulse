@@ -175,9 +175,7 @@ def _script_fallback(text: str) -> LanguageGuess | None:
     tells us nothing -- it covers eleven of the fifteen -- so Latin text with
     no other evidence returns ``None`` rather than defaulting to English.
     """
-    has_cyrillic = any(
-        "CYRILLIC" in unicodedata.name(char, "") for char in text if char.isalpha()
-    )
+    has_cyrillic = any("CYRILLIC" in unicodedata.name(char, "") for char in text if char.isalpha())
     if not has_cyrillic:
         return None
 

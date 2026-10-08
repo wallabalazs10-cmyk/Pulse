@@ -11,7 +11,6 @@ mean the gate had never been exercised against an empty case.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
@@ -31,13 +30,9 @@ class ToolExecutor(Protocol):
     without the ability to run anything.
     """
 
-    async def run(
-        self, arguments: dict[str, Any], context: ExecutionContext
-    ) -> dict[str, Any]: ...
+    async def run(self, arguments: dict[str, Any], context: ExecutionContext) -> dict[str, Any]: ...
 
-    async def verify(
-        self, result: dict[str, Any], context: ExecutionContext
-    ) -> bool: ...
+    async def verify(self, result: dict[str, Any], context: ExecutionContext) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,9 +78,7 @@ class ToolRegistry:
 
     def definitions(self) -> tuple[ToolDefinition, ...]:
         """Every declaration, for a model prompt or a settings screen."""
-        return tuple(
-            tool.definition for tool in sorted(self._tools.values(), key=_by_id)
-        )
+        return tuple(tool.definition for tool in sorted(self._tools.values(), key=_by_id))
 
     def __len__(self) -> int:
         return len(self._tools)

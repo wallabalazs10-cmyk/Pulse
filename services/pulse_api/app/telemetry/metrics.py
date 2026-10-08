@@ -22,7 +22,15 @@ from typing import Final
 #: Latency buckets in milliseconds. Chosen around what a person notices:
 #: 100ms feels instant, 500ms feels responsive, 2s feels slow, 10s feels broken.
 LATENCY_BUCKETS_MS: Final[tuple[float, ...]] = (
-    50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 30_000
+    50,
+    100,
+    250,
+    500,
+    1_000,
+    2_000,
+    5_000,
+    10_000,
+    30_000,
 )
 
 #: Label values are bounded to keep cardinality finite. An unbounded label set
@@ -63,12 +71,8 @@ class MetricsRegistry:
     __slots__ = ("_counters", "_gauges", "_histograms")
 
     def __init__(self) -> None:
-        self._counters: dict[tuple[str, tuple[tuple[str, str], ...]], int] = (
-            defaultdict(int)
-        )
-        self._histograms: dict[
-            tuple[str, tuple[tuple[str, str], ...]], Histogram
-        ] = {}
+        self._counters: dict[tuple[str, tuple[tuple[str, str], ...]], int] = defaultdict(int)
+        self._histograms: dict[tuple[str, tuple[tuple[str, str], ...]], Histogram] = {}
         self._gauges: dict[tuple[str, tuple[tuple[str, str], ...]], float] = {}
 
     # ------------------------------------------------------------------
@@ -132,9 +136,7 @@ class MetricsRegistry:
 class _Timer:
     __slots__ = ("_labels", "_name", "_registry", "_started")
 
-    def __init__(
-        self, registry: MetricsRegistry, name: str, labels: dict[str, str]
-    ) -> None:
+    def __init__(self, registry: MetricsRegistry, name: str, labels: dict[str, str]) -> None:
         self._registry = registry
         self._name = name
         self._labels = labels
@@ -230,8 +232,8 @@ __all__ = [
     "REQUEST_LATENCY",
     "ROUTING_OVERHEAD",
     "TIME_TO_FIRST_TOKEN",
-    "TURN_DURATION",
     "TOOL_INVOCATIONS",
+    "TURN_DURATION",
     "Histogram",
     "MetricsRegistry",
     "metrics",

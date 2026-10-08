@@ -151,9 +151,7 @@ class KnowledgeGateway:
         if not response.results:
             return response
 
-        fresh = tuple(
-            result for result in response.results if source.validate(result, query)
-        )
+        fresh = tuple(result for result in response.results if source.validate(result, query))
 
         if not fresh and query.freshness is not FreshnessWindow.ANY:
             raise KnowledgeUnavailableError.of(
@@ -175,9 +173,7 @@ class KnowledgeGateway:
         return {
             "sources": [source.source_id for source in self._sources],
             "domains": sorted(domain.value for domain in self.domains()),
-            "configured": any(
-                getattr(source, "is_configured", False) for source in self._sources
-            ),
+            "configured": any(getattr(source, "is_configured", False) for source in self._sources),
             "retrieved_at": datetime.now(tz=UTC).isoformat(),
         }
 

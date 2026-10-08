@@ -129,7 +129,7 @@ async def retry(
         tracker.attempts = attempt
         try:
             result = await operation()
-        except BaseException as error:  # noqa: BLE001 - re-raised below
+        except BaseException as error:
             tracker.elapsed_seconds = loop.time() - started
 
             if not idempotent:

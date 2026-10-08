@@ -13,7 +13,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.brain.errors import BrainError, ToolFailed
 from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext, RiskLevel
@@ -51,8 +50,14 @@ class FakePermissions:
 
 
 class RecordingExecutor:
-    def __init__(self, *, result: dict | None = None, fail: bool = False,
-                 verifies: bool = True, verify_raises: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        result: dict | None = None,
+        fail: bool = False,
+        verifies: bool = True,
+        verify_raises: bool = False,
+    ) -> None:
         self.result = result if result is not None else {"ok": True}
         self.fail = fail
         self.verifies = verifies
@@ -145,18 +150,14 @@ async def test_a_not_found_error_does_not_list_alternatives() -> None:
     """Telling a failed guess what does exist turns it into a directory."""
     tools, _, _ = gateway(definition("real_tool"))
 
-    result = await tools.invoke(
-        ToolInvocation(tool_id="guessed", arguments={}), context()
-    )
+    result = await tools.invoke(ToolInvocation(tool_id="guessed", arguments={}), context())
 
     assert "real_tool" not in result.message
 
 
 async def test_an_unauthorized_tool_cannot_execute() -> None:
     """The other half of the criterion."""
-    tools, executor, _ = gateway(
-        definition(permissions=frozenset({Capability.NOTIFICATIONS}))
-    )
+    tools, executor, _ = gateway(definition(permissions=frozenset({Capability.NOTIFICATIONS})))
 
     result = await tools.invoke(
         ToolInvocation(tool_id="safe_tool", arguments={"text": "hi"}), context()
@@ -169,9 +170,7 @@ async def test_an_unauthorized_tool_cannot_execute() -> None:
 async def test_all_declared_permissions_are_required_not_just_one() -> None:
     """Partial authorization is not authorization."""
     tools, executor, _ = gateway(
-        definition(
-            permissions=frozenset({Capability.NOTIFICATIONS, Capability.CALENDAR})
-        ),
+        definition(permissions=frozenset({Capability.NOTIFICATIONS, Capability.CALENDAR})),
         permissions=FakePermissions(granted={Capability.NOTIFICATIONS}),
     )
 
@@ -300,9 +299,7 @@ async def test_a_confirmed_high_risk_tool_executes() -> None:
     tools, executor, _ = gateway(definition(risk=RiskLevel.HIGH))
 
     result = await tools.invoke(
-        ToolInvocation(
-            tool_id="safe_tool", arguments={"text": "hi"}, confirmed=True
-        ),
+        ToolInvocation(tool_id="safe_tool", arguments={"text": "hi"}, confirmed=True),
         context(),
     )
 
@@ -340,9 +337,7 @@ async def test_a_low_risk_read_only_tool_needs_no_confirmation() -> None:
 # ---------------------------------------------------------------------------
 async def test_validation_runs_before_the_permission_check() -> None:
     """A malformed call must not reveal which capabilities a user holds."""
-    tools, _, permissions = gateway(
-        definition(permissions=frozenset({Capability.NOTIFICATIONS}))
-    )
+    tools, _, permissions = gateway(definition(permissions=frozenset({Capability.NOTIFICATIONS})))
 
     result = await tools.invoke(
         ToolInvocation(tool_id="safe_tool", arguments={"bogus": 1}), context()
@@ -355,9 +350,7 @@ async def test_validation_runs_before_the_permission_check() -> None:
 async def test_permission_runs_before_confirmation() -> None:
     """A denied capability must not surface a prompt implying availability."""
     tools, executor, _ = gateway(
-        definition(
-            risk=RiskLevel.HIGH, permissions=frozenset({Capability.NOTIFICATIONS})
-        )
+        definition(risk=RiskLevel.HIGH, permissions=frozenset({Capability.NOTIFICATIONS}))
     )
 
     result = await tools.invoke(
@@ -439,9 +432,7 @@ async def test_every_failure_names_the_step() -> None:
     ]
 
     for tools, tool_id, arguments, step in cases:
-        result = await tools.invoke(
-            ToolInvocation(tool_id=tool_id, arguments=arguments), context()
-        )
+        result = await tools.invoke(ToolInvocation(tool_id=tool_id, arguments=arguments), context())
         assert result.failed_step == step
 
 

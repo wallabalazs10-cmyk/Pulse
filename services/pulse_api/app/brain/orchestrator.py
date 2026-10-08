@@ -202,9 +202,7 @@ class BrainOrchestrator:
 
             self._select_capabilities(intent, machine, trace)
 
-            information = await self._gather(
-                intent, context, machine, trace, context_summary
-            )
+            information = await self._gather(intent, context, machine, trace, context_summary)
 
             self._evaluate_confidence(intent, machine, trace)
 
@@ -267,7 +265,7 @@ class BrainOrchestrator:
             return self._fail(
                 machine, trace, events, context, intent, information, exc.code, exc.user_message
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             machine.transition(BrainState.TIMEOUT)
             trace.record(machine.state, "TIMEOUT")
             events.append(
@@ -295,10 +293,7 @@ class BrainOrchestrator:
                 message("internal_error", context.language),
             )
 
-
-    async def stream(
-        self, text: str, context: ExecutionContext
-    ) -> AsyncIterator[BrainEvent]:
+    async def stream(self, text: str, context: ExecutionContext) -> AsyncIterator[BrainEvent]:
         """Run the loop and stream the reply.
 
         Same decisions as :meth:`handle`, but the response is produced by the
@@ -323,18 +318,14 @@ class BrainOrchestrator:
             if missing:
                 machine.transition(BrainState.RESPONSE_GENERATION)
                 trace.record(machine.state, "PERMISSION_EXPLANATION")
-                yield response_started(
-                    context.trace_id, response_mode=intent.response_mode.value
-                )
+                yield response_started(context.trace_id, response_mode=intent.response_mode.value)
                 yield text_delta(context.trace_id, _permission_message(missing))
                 machine.transition(BrainState.COMPLETE)
                 yield response_completed(context.trace_id, state=machine.state.value)
                 return
 
             self._select_capabilities(intent, machine, trace)
-            information = await self._gather(
-                intent, context, machine, trace, context_summary
-            )
+            information = await self._gather(intent, context, machine, trace, context_summary)
             self._evaluate_confidence(intent, machine, trace)
 
             request = _device_request(intent)
@@ -364,9 +355,7 @@ class BrainOrchestrator:
             trace.record(machine.state, "STREAM_RESPONSE")
 
             completed = False
-            async for event in self._ports.response.generate(
-                intent, context, information
-            ):
+            async for event in self._ports.response.generate(intent, context, information):
                 if event.type is EventType.RESPONSE_COMPLETED:
                     completed = True
                     machine.transition(BrainState.COMPLETE)
@@ -483,9 +472,7 @@ class BrainOrchestrator:
                     reason=decision.reason.value,
                 )
             elif decision.reason is DecisionReason.GRANTED:
-                trace.record(
-                    machine.state, "PERMISSION_GRANTED", capability=capability.value
-                )
+                trace.record(machine.state, "PERMISSION_GRANTED", capability=capability.value)
         if not intent.required_permissions:
             trace.record(machine.state, "NO_PERMISSIONS_REQUIRED")
         return frozenset(missing)
@@ -502,9 +489,7 @@ class BrainOrchestrator:
             trace.record(
                 machine.state, "CAPABILITY_UNAVAILABLE", capabilities=",".join(sorted(gaps))
             )
-            raise CapabilityUnavailable(
-                "That needs something I can't do in this version."
-            )
+            raise CapabilityUnavailable("That needs something I can't do in this version.")
         trace.record(
             machine.state,
             "CAPABILITIES_SELECTED",
@@ -550,9 +535,7 @@ class BrainOrchestrator:
         if routing.BrainCapability.CONVERSATION_READ in needed:
             tasks["conversation"] = asyncio.ensure_future(_conversation())
 
-        results = dict(
-            zip(tasks.keys(), await asyncio.gather(*tasks.values()), strict=True)
-        )
+        results = dict(zip(tasks.keys(), await asyncio.gather(*tasks.values()), strict=True))
 
         unavailable = tuple(
             sorted(

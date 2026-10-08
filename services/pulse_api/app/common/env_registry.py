@@ -566,9 +566,7 @@ def required_at_startup(environment: str) -> tuple[EnvVar, ...]:
     client-safe and still required here, because the server genuinely reads it.
     Scope says who may hold a value; this says who cannot start without one.
     """
-    return tuple(
-        var for var in required_for(environment) if var.name not in CLIENT_BUILD_ONLY
-    )
+    return tuple(var for var in required_for(environment) if var.name not in CLIENT_BUILD_ONLY)
 
 
 def missing_required(environment: str, present: dict[str, str | None]) -> tuple[str, ...]:
@@ -587,13 +585,13 @@ def missing_required(environment: str, present: dict[str, str | None]) -> tuple[
 
 __all__ = [
     "ALL_ENVIRONMENTS",
+    "CLIENT_BUILD_ONLY",
     "DEPLOYED_ENVIRONMENTS",
     "NOT_REQUIRED_YET",
     "PRODUCTION_ONLY",
     "REGISTRY",
     "EnvVar",
     "Scope",
-    "CLIENT_BUILD_ONLY",
     "missing_required",
     "required_at_startup",
     "required_for",

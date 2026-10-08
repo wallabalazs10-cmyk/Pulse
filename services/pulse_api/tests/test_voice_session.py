@@ -12,7 +12,6 @@ from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import pytest
-
 from app.voice.contracts import (
     AudioChunk,
     AudioEncoding,
@@ -99,7 +98,7 @@ def test_interrupt_is_never_refused() -> None:
     """The one refusal a user cannot forgive."""
     for state in VoiceState:
         voice = session(MockSTTProvider())
-        voice._state = state  # noqa: SLF001
+        voice._state = state
         voice.interrupt()
         assert voice.interrupted is True
 
@@ -142,8 +141,7 @@ async def test_partial_and_final_are_explicitly_distinguished() -> None:
     transcripts = [
         event
         for event in events
-        if event.type
-        in (VoiceEventType.TRANSCRIPT_PARTIAL, VoiceEventType.TRANSCRIPT_FINAL)
+        if event.type in (VoiceEventType.TRANSCRIPT_PARTIAL, VoiceEventType.TRANSCRIPT_FINAL)
     ]
 
     assert all("is_final" in event.payload for event in transcripts)
@@ -165,9 +163,7 @@ async def test_speech_start_and_stop_bracket_the_transcripts() -> None:
 
     types = [event.type for event in await collect(voice, frames())]
 
-    assert types.index(VoiceEventType.SPEECH_STARTED) < types.index(
-        VoiceEventType.TRANSCRIPT_FINAL
-    )
+    assert types.index(VoiceEventType.SPEECH_STARTED) < types.index(VoiceEventType.TRANSCRIPT_FINAL)
     assert types[-1] is VoiceEventType.SPEECH_STOPPED
 
 

@@ -14,8 +14,6 @@ import json
 from typing import Any
 
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.voice.contracts import VoiceUnavailableReason
 from app.voice.errors import VoiceUnavailableError
@@ -24,6 +22,7 @@ from app.voice.providers.elevenlabs_tts import (
     KEEPALIVE_TEXT,
     ElevenLabsTTSProvider,
 )
+from pydantic import SecretStr
 
 API_KEY = "el-tts-key-must-never-appear"
 VOICE_ID = "voice_abc123"
@@ -202,10 +201,7 @@ async def test_an_unspeakable_language_is_refused_before_connecting() -> None:
         async for _ in provider.synthesize("hello", "zz"):
             pass
 
-    assert (
-        excinfo.value.unavailability.reason
-        is VoiceUnavailableReason.LANGUAGE_UNSUPPORTED
-    )
+    assert excinfo.value.unavailability.reason is VoiceUnavailableReason.LANGUAGE_UNSUPPORTED
     assert "url" not in captured
 
 

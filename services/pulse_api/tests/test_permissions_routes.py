@@ -13,10 +13,6 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
-from httpx import Response
-
 from app.api import dependencies
 from app.main import create_app
 from app.permissions.capabilities import (
@@ -25,6 +21,9 @@ from app.permissions.capabilities import (
     PermissionState,
 )
 from app.permissions.guard import requires
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
 
 
 def request_without_body_on_bodyless_methods(
@@ -157,9 +156,7 @@ def test_granting_an_available_capability_succeeds(
 ) -> None:
     client, _ = empty_client
 
-    response = client.patch(
-        "/v1/permissions/MICROPHONE", json={"state": "ALWAYS"}
-    )
+    response = client.patch("/v1/permissions/MICROPHONE", json={"state": "ALWAYS"})
 
     assert response.status_code == 200
     assert response.json()["state"] == "ALWAYS"

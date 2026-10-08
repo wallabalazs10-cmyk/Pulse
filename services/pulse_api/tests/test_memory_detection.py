@@ -11,7 +11,6 @@ TASK 13 retrieval candidate.
 from __future__ import annotations
 
 import pytest
-
 from app.memory.detection import (
     HIGH_CONFIDENCE,
     MEDIUM_CONFIDENCE,
@@ -94,7 +93,7 @@ def test_the_strongest_match_within_a_type_wins() -> None:
 
 
 def test_a_descriptor_does_not_break_appointment_matching() -> None:
-    """"a dentist appointment", not just "an appointment"."""
+    """ "a dentist appointment", not just "an appointment"."""
     assert find_signals("I have a dentist appointment tomorrow.")
 
 
@@ -199,7 +198,7 @@ def test_temporary_markers_are_recognised(text: str) -> None:
 
 
 def test_temporary_information_is_never_automatic() -> None:
-    """"Buy milk for tonight" is not a lasting fact about someone."""
+    """ "Buy milk for tonight" is not a lasting fact about someone."""
     candidate = detect("Remember to buy milk for tonight.")
 
     assert candidate is not None
@@ -240,14 +239,12 @@ def test_an_unclassifiable_statement_falls_back_to_other() -> None:
 # Explainability
 # ---------------------------------------------------------------------------
 def test_a_candidate_explains_itself_with_the_matched_phrase() -> None:
-    """"These phrases matched" is an answer; "the model was confident" is not."""
+    """ "These phrases matched" is an answer; "the model was confident" is not."""
     candidate = detect("Remember that my favourite restaurant is Kéhli.")
 
     assert candidate is not None
     assert "noticed" in candidate.reason.lower()
-    assert any(
-        signal.matched_text in candidate.reason for signal in candidate.signals[:3]
-    )
+    assert any(signal.matched_text in candidate.reason for signal in candidate.signals[:3])
 
 
 def test_the_title_quotes_rather_than_paraphrases() -> None:

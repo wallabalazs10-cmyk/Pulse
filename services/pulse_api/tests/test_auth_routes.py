@@ -18,10 +18,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from httpx import Response
-
 from app.api import dependencies
 from app.auth.errors import (
     DeviceNotRegisteredError,
@@ -30,6 +26,9 @@ from app.auth.errors import (
 )
 from app.auth.tokens import VerifiedIdentity
 from app.main import create_app
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
 
 
 def request_without_body_on_bodyless_methods(
@@ -89,8 +88,8 @@ def app() -> FastAPI:
 def unauthenticated_client(app: FastAPI) -> Iterator[TestClient]:
     """No overrides: the real dependency chain runs and must refuse."""
 
-    app.dependency_overrides[dependencies.get_token_verifier] = (
-        lambda: RaisingVerifier(InvalidCredentialsError("no token"))
+    app.dependency_overrides[dependencies.get_token_verifier] = lambda: RaisingVerifier(
+        InvalidCredentialsError("no token")
     )
     with TestClient(app) as client:
         yield client
@@ -130,9 +129,7 @@ def test_health_requires_no_authentication(unauthenticated_client: TestClient) -
         ("delete", f"/v1/auth/devices/{DEVICE_A}"),
     ],
 )
-def test_protected_routes_reject_missing_credentials(
-    app: FastAPI, method: str, path: str
-) -> None:
+def test_protected_routes_reject_missing_credentials(app: FastAPI, method: str, path: str) -> None:
     """Every auth route refuses an anonymous caller.
 
     Deliberately uses no override, so the real dependency chain runs: a missing
@@ -153,17 +150,15 @@ def test_unavailable_signing_keys_are_503_not_401(app: FastAPI) -> None:
     and would hide a provider outage behind a wall of apparent auth failures.
     """
 
-    app.dependency_overrides[dependencies.get_token_verifier] = (
-        lambda: RaisingVerifier(SigningKeyUnavailableError("keys unreachable"))
+    app.dependency_overrides[dependencies.get_token_verifier] = lambda: RaisingVerifier(
+        SigningKeyUnavailableError("keys unreachable")
     )
     with TestClient(app) as client:
         # A syntactically valid header, so `extract_bearer_token` succeeds and
         # the overridden verifier is actually reached. Without it the request
         # fails at extraction with InvalidCredentialsError -> 401, and the 503
         # path is never exercised.
-        response = client.get(
-            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
-        )
+        response = client.get("/v1/auth/session", headers={"Authorization": "Bearer any-token"})
     app.dependency_overrides.clear()
 
     assert response.status_code == 503
@@ -172,15 +167,11 @@ def test_unavailable_signing_keys_are_503_not_401(app: FastAPI) -> None:
 def test_rejection_does_not_reveal_why(app: FastAPI) -> None:
     """The response must not be usable as an oracle."""
 
-    app.dependency_overrides[dependencies.get_token_verifier] = (
-        lambda: RaisingVerifier(
-            InvalidCredentialsError("token expired at 12:04 for user 42")
-        )
+    app.dependency_overrides[dependencies.get_token_verifier] = lambda: RaisingVerifier(
+        InvalidCredentialsError("token expired at 12:04 for user 42")
     )
     with TestClient(app) as client:
-        response = client.get(
-            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
-        )
+        response = client.get("/v1/auth/session", headers={"Authorization": "Bearer any-token"})
     app.dependency_overrides.clear()
 
     assert response.status_code == 401
@@ -190,13 +181,11 @@ def test_rejection_does_not_reveal_why(app: FastAPI) -> None:
 
 
 def test_challenge_header_is_present_on_rejection(app: FastAPI) -> None:
-    app.dependency_overrides[dependencies.get_token_verifier] = (
-        lambda: RaisingVerifier(InvalidCredentialsError("no"))
+    app.dependency_overrides[dependencies.get_token_verifier] = lambda: RaisingVerifier(
+        InvalidCredentialsError("no")
     )
     with TestClient(app) as client:
-        response = client.get(
-            "/v1/auth/session", headers={"Authorization": "Bearer any-token"}
-        )
+        response = client.get("/v1/auth/session", headers={"Authorization": "Bearer any-token"})
     app.dependency_overrides.clear()
 
     assert response.headers.get("WWW-Authenticate") == "Bearer"
@@ -265,9 +254,7 @@ def test_session_request_model_has_no_ownership_field() -> None:
     assert forbidden.isdisjoint(SessionRequest.model_fields)
 
 
-def test_unsupported_platform_is_rejected(
-    authenticated_client: TestClient, app: FastAPI
-) -> None:
+def test_unsupported_platform_is_rejected(authenticated_client: TestClient, app: FastAPI) -> None:
     class FakeSession:
         user_id = USER_A
 
@@ -288,9 +275,7 @@ def test_unsupported_platform_is_rejected(
 
     app.dependency_overrides[dependencies.get_authenticated_session] = session
 
-    response = authenticated_client.post(
-        "/v1/auth/session", json={"platform": "toaster"}
-    )
+    response = authenticated_client.post("/v1/auth/session", json={"platform": "toaster"})
 
     assert response.status_code == 422
 

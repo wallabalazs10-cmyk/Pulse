@@ -64,14 +64,10 @@ def check_constraints(
         )
 
     if request.requires_structured_output and not capabilities.supports_structured_output:
-        violations.append(
-            ConstraintViolation("structured_output", "not supported by this model")
-        )
+        violations.append(ConstraintViolation("structured_output", "not supported by this model"))
 
     if request.requires_tool_calls and not capabilities.supports_tool_calls:
-        violations.append(
-            ConstraintViolation("tool_calls", "not supported by this model")
-        )
+        violations.append(ConstraintViolation("tool_calls", "not supported by this model"))
 
     return tuple(violations)
 
@@ -85,9 +81,7 @@ class ModelRouter:
 
     __slots__ = ("_fallbacks", "_primary")
 
-    def __init__(
-        self, primary: ModelAdapter, fallbacks: tuple[ModelAdapter, ...] = ()
-    ) -> None:
+    def __init__(self, primary: ModelAdapter, fallbacks: tuple[ModelAdapter, ...] = ()) -> None:
         self._primary = primary
         self._fallbacks = fallbacks
 

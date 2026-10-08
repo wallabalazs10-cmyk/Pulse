@@ -17,8 +17,6 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.voice.contracts import (
     AudioChunk,
@@ -29,6 +27,7 @@ from app.voice.contracts import (
 )
 from app.voice.errors import VoiceUnavailableError
 from app.voice.providers.elevenlabs_stt import STT_ENDPOINT, ElevenLabsSTTProvider
+from pydantic import SecretStr
 
 API_KEY = "el-test-key-must-never-appear-in-output"
 
@@ -170,9 +169,7 @@ async def test_a_language_hint_is_forwarded_when_given() -> None:
     socket = FakeSocket([])
     provider, captured = provider_with(socket)
 
-    async for _ in provider.transcribe(
-        audio_stream(b"a"), audio_format=FORMAT, language="hu"
-    ):
+    async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT, language="hu"):
         pass
 
     assert "language_code=hu" in captured["url"]
@@ -185,9 +182,7 @@ async def test_audio_is_sent_as_base64_input_audio_chunks() -> None:
     socket = FakeSocket([])
     provider, _ = provider_with(socket)
 
-    async for _ in provider.transcribe(
-        audio_stream(b"first", b"second"), audio_format=FORMAT
-    ):
+    async for _ in provider.transcribe(audio_stream(b"first", b"second"), audio_format=FORMAT):
         pass
 
     chunks = [m for m in socket.sent if m["message_type"] == "input_audio_chunk"]
@@ -241,9 +236,7 @@ async def test_unsupported_audio_is_refused_before_connecting() -> None:
     """
     socket = FakeSocket([])
     provider, captured = provider_with(socket)
-    audio_format = AudioFormat(
-        encoding=AudioEncoding.MULAW, sample_rate_hz=8_000, channels=1
-    )
+    audio_format = AudioFormat(encoding=AudioEncoding.MULAW, sample_rate_hz=8_000, channels=1)
 
     with pytest.raises(VoiceUnavailableError) as excinfo:
         async for _ in provider.transcribe(audio_stream(b"a"), audio_format=audio_format):
@@ -262,9 +255,7 @@ def test_stereo_audio_cannot_be_constructed() -> None:
     that resurfaces later as unexplained accuracy problems.
     """
     with pytest.raises(ValueError, match="mono"):
-        AudioFormat(
-            encoding=AudioEncoding.PCM_S16LE, sample_rate_hz=16_000, channels=2
-        )
+        AudioFormat(encoding=AudioEncoding.PCM_S16LE, sample_rate_hz=16_000, channels=2)
 
 
 # ---------------------------------------------------------------------------
@@ -280,9 +271,7 @@ async def test_partial_and_final_transcripts_are_distinguished() -> None:
     )
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert [(t.kind, t.text) for t in results] == [
         (TranscriptKind.PARTIAL, "hello wor"),
@@ -291,14 +280,10 @@ async def test_partial_and_final_transcripts_are_distinguished() -> None:
 
 
 async def test_committed_transcripts_count_as_final() -> None:
-    socket = FakeSocket(
-        [{"message_type": "committed_transcript", "text": "hello world"}]
-    )
+    socket = FakeSocket([{"message_type": "committed_transcript", "text": "hello world"}])
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert results[0].kind is TranscriptKind.FINAL
 
@@ -315,9 +300,7 @@ async def test_session_started_is_not_emitted_as_a_transcript() -> None:
     )
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert results == []
 
@@ -334,9 +317,7 @@ async def test_hungarian_is_carried_through_untouched() -> None:
     )
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert results[0].text == "Szia! Hogy vagy? Őrült jó nap ez."
     assert results[0].language == "hu"
@@ -352,9 +333,7 @@ async def test_a_mid_stream_language_switch_is_reported_per_transcript() -> None
     )
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert [t.language for t in results] == ["en", "hu"]
 
@@ -369,9 +348,7 @@ async def test_unknown_message_types_are_ignored() -> None:
     )
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert [t.text for t in results] == ["ok"]
 
@@ -389,9 +366,7 @@ async def test_malformed_frames_are_skipped() -> None:
     socket = BadSocket([{"x": 1}])
     provider, _ = provider_with(socket)
 
-    results = [
-        t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-    ]
+    results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert results == []
 
@@ -496,9 +471,7 @@ async def test_unknown_message_types_are_logged_not_silent(
     provider, _ = provider_with(socket)
 
     with caplog.at_level(logging.INFO, logger="pulse-api"):
-        results = [
-            t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
-        ]
+        results = [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
 
     assert [t.text for t in results] == ["ok"]
     assert any("something_new" in r.getMessage() for r in caplog.records)
@@ -527,9 +500,7 @@ async def test_the_socket_is_closed_on_a_clean_finish() -> None:
 
 async def test_cancellation_tears_the_socket_down() -> None:
     """Interrupting must not leave a provider connection billing away."""
-    socket = FakeSocket(
-        [{"message_type": "partial_transcript", "text": "a"}], close_after=False
-    )
+    socket = FakeSocket([{"message_type": "partial_transcript", "text": "a"}], close_after=False)
     provider, _ = provider_with(socket)
 
     stream = provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)

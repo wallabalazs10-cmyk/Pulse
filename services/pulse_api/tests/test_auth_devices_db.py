@@ -17,12 +17,12 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import DeviceRegistry, ProfileRegistry
 from app.auth.errors import DeviceNotRegisteredError
 from app.common.config import Settings
 from app.common.database import Database
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()

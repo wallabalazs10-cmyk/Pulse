@@ -166,9 +166,7 @@ class VoiceTurn:
 
         # Explicitly closed: an ``async for`` abandons its iterator without
         # closing it, and the generator below owns a provider socket.
-        async with contextlib.aclosing(
-            self._speak(spoken, language, trace_id)
-        ) as audio:
+        async with contextlib.aclosing(self._speak(spoken, language, trace_id)) as audio:
             async for item in audio:
                 yield item
 
@@ -213,9 +211,7 @@ class VoiceTurn:
             )
         except Exception:
             logger.exception("Speech synthesis failed; the reply stays text.")
-            yield error(
-                trace_id, ErrorCode.PROVIDER_UNAVAILABLE, SPEECH_UNAVAILABLE
-            )
+            yield error(trace_id, ErrorCode.PROVIDER_UNAVAILABLE, SPEECH_UNAVAILABLE)
         finally:
             await _aclose(audio)
 

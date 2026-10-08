@@ -52,9 +52,7 @@ def code_only(source: str) -> str:
     """
     tree = ast.parse(source)
     for node in ast.walk(tree):
-        if isinstance(
-            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-        ):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
             first = node.body[0] if node.body else None
             if (
                 isinstance(first, ast.Expr)
@@ -70,8 +68,7 @@ def test_no_provider_endpoint_leaks_outside_the_adapters() -> None:
     offences = [
         relative(path)
         for path in API_ROOT.rglob("*.py")
-        if "api.elevenlabs.io" in path.read_text(encoding="utf-8")
-        and relative(path) not in ALLOWED
+        if "api.elevenlabs.io" in path.read_text(encoding="utf-8") and relative(path) not in ALLOWED
     ]
 
     assert offences == []

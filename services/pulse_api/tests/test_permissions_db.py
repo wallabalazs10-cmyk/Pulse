@@ -16,14 +16,14 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
 from app.permissions.capabilities import Capability, PermissionState
 from app.permissions.errors import CapabilityUnavailableError
 from app.permissions.service import PermissionCenter
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -121,9 +121,7 @@ async def test_granted_at_is_cleared_on_denial(database: Database) -> None:
 # ---------------------------------------------------------------------------
 # Vision stays inert in storage too
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    "state", [PermissionState.ALWAYS, PermissionState.SESSION]
-)
+@pytest.mark.parametrize("state", [PermissionState.ALWAYS, PermissionState.SESSION])
 async def test_unavailable_capability_cannot_be_granted(
     database: Database, state: PermissionState
 ) -> None:
@@ -205,9 +203,7 @@ async def test_user_cannot_see_another_users_permissions(database: Database) -> 
     other = await _new_user(database)
 
     async with database.authenticated_session(owner) as session:
-        await PermissionCenter(session).set_state(
-            Capability.MICROPHONE, PermissionState.ALWAYS
-        )
+        await PermissionCenter(session).set_state(Capability.MICROPHONE, PermissionState.ALWAYS)
 
     async with database.authenticated_session(other) as session:
         center = PermissionCenter(session)
@@ -236,17 +232,13 @@ async def test_pause_all_does_not_touch_other_users(database: Database) -> None:
     other = await _new_user(database)
 
     async with database.authenticated_session(owner) as session:
-        await PermissionCenter(session).set_state(
-            Capability.MICROPHONE, PermissionState.ALWAYS
-        )
+        await PermissionCenter(session).set_state(Capability.MICROPHONE, PermissionState.ALWAYS)
 
     async with database.authenticated_session(other) as session:
         assert await PermissionCenter(session).pause_all() == 0
 
     async with database.authenticated_session(owner) as session:
-        assert (
-            await PermissionCenter(session).check(Capability.MICROPHONE)
-        ).allowed is True
+        assert (await PermissionCenter(session).check(Capability.MICROPHONE)).allowed is True
 
 
 # ---------------------------------------------------------------------------

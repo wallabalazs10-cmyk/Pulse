@@ -30,8 +30,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.brain.events import BrainEvent, EventType
 from app.brain.intent import ExecutionContext
 from app.brain.states import BrainState
@@ -44,6 +42,8 @@ from app.memory.errors import MemoryNotFoundError
 from app.memory.repository import Memory, MemoryRepository
 from app.model_gateway.contracts import ModelRequest
 from app.tools.builtin.memory_save import MemorySaveTool, turn_memory_id
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_memory_write_pipeline_db import (
     DOCUMENT,

@@ -72,11 +72,7 @@ class DecisionTrace:
             state,
             decision.rationale_code,
             confidence=decision.confidence,
-            **(
-                {"required_action": decision.required_action}
-                if decision.required_action
-                else {}
-            ),
+            **({"required_action": decision.required_action} if decision.required_action else {}),
         )
 
     def rationale_codes(self) -> tuple[str, ...]:

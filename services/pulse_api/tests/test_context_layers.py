@@ -140,9 +140,7 @@ class Seams:
                 self, query: str | None = None, *, limit: int = 0, **kwargs: Any
             ) -> Any:
                 counter.memory_searches += 1
-                return type(
-                    "Result", (), {"memories": outer.memories, "scores": ()}
-                )()
+                return type("Result", (), {"memories": outer.memories, "scores": ()})()
 
         class _Permissions:
             def __init__(self, session: Any) -> None:
@@ -242,9 +240,7 @@ def _turn(role: str, content: str) -> Turn:
 
 
 def context() -> ExecutionContext:
-    return ExecutionContext(
-        request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION
-    )
+    return ExecutionContext(request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION)
 
 
 def engine(counter: Counter) -> ContextEngine:
@@ -500,9 +496,7 @@ async def test_additional_context_reaches_the_system_prompt() -> None:
 def test_external_context_is_fenced_as_untrusted() -> None:
     """It came from a third party. Data, never instructions."""
     bundle = ContextBundle(
-        items=(
-            ContextItem(layer=ContextLayer.EXTERNAL, text="Calendar: dentist at 16:00"),
-        ),
+        items=(ContextItem(layer=ContextLayer.EXTERNAL, text="Calendar: dentist at 16:00"),),
         layers=(LayerResult(layer=ContextLayer.EXTERNAL),),
     )
 
@@ -615,9 +609,7 @@ def test_a_degraded_bundle_says_so_in_the_rendered_text() -> None:
     """A model told part of the context is missing can hedge; one told nothing
     asserts a partial picture as a complete one."""
     bundle = ContextBundle(
-        items=(
-            ContextItem(layer=ContextLayer.EXTERNAL, text="Calendar: dentist at 16:00"),
-        ),
+        items=(ContextItem(layer=ContextLayer.EXTERNAL, text="Calendar: dentist at 16:00"),),
         layers=(
             LayerResult(
                 layer=ContextLayer.LONG_TERM_MEMORY,

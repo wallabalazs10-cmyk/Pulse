@@ -25,8 +25,6 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
@@ -42,6 +40,8 @@ from app.memory.retrieval import (
 )
 from app.permissions.capabilities import Capability, PermissionState
 from app.permissions.service import PermissionCenter
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -90,15 +90,12 @@ class SeededAdapter:
     def capabilities(self) -> object:
         from app.embedding_gateway.contracts import EmbeddingCapabilities
 
-        return EmbeddingCapabilities(
-            provider_id="seeded", model_id="seeded", dimensions=DIMS
-        )
+        return EmbeddingCapabilities(provider_id="seeded", model_id="seeded", dimensions=DIMS)
 
     async def embed(self, texts: list[str]) -> EmbeddingBatch:
         return EmbeddingBatch(
             embeddings=tuple(
-                Embedding(values=unit_vector(_seed(text)), model_id="seeded")
-                for text in texts
+                Embedding(values=unit_vector(_seed(text)), model_id="seeded") for text in texts
             ),
             model_id="seeded",
         )
@@ -228,9 +225,7 @@ async def test_measured_recall_against_exact_ground_truth(
     query_vector = unit_vector(_seed(query))
 
     async with database.authenticated_session(caller) as session:
-        rows = await session.fetch(
-            "select id, embedding from memories where deleted_at is null"
-        )
+        rows = await session.fetch("select id, embedding from memories where deleted_at is null")
         truth = sorted(
             (
                 (
@@ -319,9 +314,7 @@ async def test_semantic_search_respects_a_category_filter(
 ) -> None:
     caller = await _user(database)
     await _store(database, caller, "Work note", seed_text="q", category=MemoryCategory.WORK)
-    await _store(
-        database, caller, "Health note", seed_text="q", category=MemoryCategory.HEALTH
-    )
+    await _store(database, caller, "Health note", seed_text="q", category=MemoryCategory.HEALTH)
 
     async with database.authenticated_session(caller) as session:
         result = await MemoryRetrieval(session, gateway()).search(
@@ -352,11 +345,19 @@ async def test_filters_combine(database: Database) -> None:
         database, caller, "Match", seed_text="q", category=MemoryCategory.WORK, importance=80
     )
     await _store(
-        database, caller, "Wrong category", seed_text="q", category=MemoryCategory.HEALTH,
+        database,
+        caller,
+        "Wrong category",
+        seed_text="q",
+        category=MemoryCategory.HEALTH,
         importance=80,
     )
     await _store(
-        database, caller, "Too unimportant", seed_text="q", category=MemoryCategory.WORK,
+        database,
+        caller,
+        "Too unimportant",
+        seed_text="q",
+        category=MemoryCategory.WORK,
         importance=5,
     )
 
@@ -375,9 +376,7 @@ async def test_unindexed_memories_are_absent_from_semantic_results(
     """A memory saved but not yet indexed cannot match a vector query."""
     caller = await _user(database)
     async with database.authenticated_session(caller) as session:
-        await MemoryRepository(session).create(
-            category=MemoryCategory.OTHER, title="Never indexed"
-        )
+        await MemoryRepository(session).create(category=MemoryCategory.OTHER, title="Never indexed")
         semantic = await MemoryRetrieval(session, gateway()).search("anything")
         structured = await MemoryRetrieval(session, gateway()).search(None)
 
@@ -391,9 +390,7 @@ async def test_unindexed_memories_are_absent_from_semantic_results(
 async def test_the_hnsw_index_exists_and_is_cosine(database: Database) -> None:
     """An index built for a different operator class is silently unused."""
     async with database.privileged_session(reason="test: inspect catalog") as conn:
-        rows = await conn.fetch(
-            "select indexdef from pg_indexes where tablename = 'memories'"
-        )
+        rows = await conn.fetch("select indexdef from pg_indexes where tablename = 'memories'")
 
     definitions = " ".join(dict(row)["indexdef"].lower() for row in rows)
     assert "hnsw" in definitions

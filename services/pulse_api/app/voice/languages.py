@@ -139,9 +139,7 @@ def tts_model_for(code: str | None) -> str | None:
     return language.tts_model
 
 
-def resolve_output_language(
-    detected: str | None, preferred: str | None = None
-) -> tuple[str, bool]:
+def resolve_output_language(detected: str | None, preferred: str | None = None) -> tuple[str, bool]:
     """Decide which language to answer in.
 
     Returns ``(language_code, substituted)``. ``substituted`` is ``True`` when

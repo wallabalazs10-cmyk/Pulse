@@ -15,7 +15,6 @@ import time
 from collections.abc import Sequence
 
 import pytest
-
 from app.embedding_gateway.adapter import NullEmbeddingAdapter
 from app.embedding_gateway.contracts import (
     CANONICAL_DIMENSIONS,
@@ -91,10 +90,7 @@ async def test_null_adapter_raises_rather_than_returning_a_zero_vector() -> None
     with pytest.raises(EmbeddingUnavailableError) as excinfo:
         await gateway.embed(["hello"])
 
-    assert (
-        excinfo.value.unavailability.reason
-        is EmbeddingUnavailableReason.NOT_CONFIGURED
-    )
+    assert excinfo.value.unavailability.reason is EmbeddingUnavailableReason.NOT_CONFIGURED
     assert excinfo.value.retryable is False
 
 
@@ -142,10 +138,7 @@ async def test_a_wrong_width_vector_is_refused() -> None:
     with pytest.raises(EmbeddingUnavailableError) as excinfo:
         await gateway.embed(["hello"])
 
-    assert (
-        excinfo.value.unavailability.reason
-        is EmbeddingUnavailableReason.DIMENSION_MISMATCH
-    )
+    assert excinfo.value.unavailability.reason is EmbeddingUnavailableReason.DIMENSION_MISMATCH
     assert excinfo.value.retryable is False
 
 
@@ -187,10 +180,7 @@ async def test_a_short_batch_is_refused() -> None:
     with pytest.raises(EmbeddingUnavailableError) as excinfo:
         await gateway_for(ShortAdapter()).embed(["a", "b"])
 
-    assert (
-        excinfo.value.unavailability.reason
-        is EmbeddingUnavailableReason.INVALID_RESPONSE
-    )
+    assert excinfo.value.unavailability.reason is EmbeddingUnavailableReason.INVALID_RESPONSE
 
 
 async def test_embed_one_returns_a_single_vector() -> None:
@@ -219,9 +209,7 @@ async def test_repeated_failures_open_the_circuit() -> None:
 
 async def test_an_open_circuit_refuses_without_calling_the_provider() -> None:
     adapter = FakeAdapter(
-        fail_with=EmbeddingUnavailableError.of(
-            EmbeddingUnavailableReason.PROVIDER_ERROR, "boom"
-        )
+        fail_with=EmbeddingUnavailableError.of(EmbeddingUnavailableReason.PROVIDER_ERROR, "boom")
     )
     gateway = gateway_for(adapter, failure_threshold=2)
 
@@ -274,10 +262,7 @@ async def test_an_adapter_bug_is_reported_as_a_provider_error() -> None:
     with pytest.raises(EmbeddingUnavailableError) as excinfo:
         await gateway.embed(["x"])
 
-    assert (
-        excinfo.value.unavailability.reason
-        is EmbeddingUnavailableReason.PROVIDER_ERROR
-    )
+    assert excinfo.value.unavailability.reason is EmbeddingUnavailableReason.PROVIDER_ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -288,9 +273,7 @@ def test_status_reports_unconfigured_without_pretending_to_be_a_result() -> None
 
     assert status.usable is False
     assert status.unavailability is not None
-    assert (
-        status.unavailability.reason is EmbeddingUnavailableReason.NOT_CONFIGURED
-    )
+    assert status.unavailability.reason is EmbeddingUnavailableReason.NOT_CONFIGURED
 
 
 def test_status_is_usable_when_configured_and_healthy() -> None:

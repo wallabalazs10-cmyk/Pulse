@@ -86,9 +86,7 @@ class NullModelAdapter:
     ) -> dict[str, Any]:
         raise self._fail()
 
-    async def tool_call(
-        self, request: ModelRequest, tools: list[dict[str, Any]]
-    ) -> ModelResponse:
+    async def tool_call(self, request: ModelRequest, tools: list[dict[str, Any]]) -> ModelResponse:
         raise self._fail()
 
     async def health(self) -> bool:

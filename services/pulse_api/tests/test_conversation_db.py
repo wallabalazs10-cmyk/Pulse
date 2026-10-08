@@ -16,8 +16,6 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
@@ -27,6 +25,8 @@ from app.conversation.repository import (
     USER_ROLE,
     ConversationRepository,
 )
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -170,9 +170,7 @@ async def test_appending_a_turn_updates_last_activity(database: Database) -> Non
         conversation = await repository.create()
         before = conversation.last_activity_at
 
-        await repository.append_turn(
-            conversation_id=conversation.id, role=USER_ROLE, content="hi"
-        )
+        await repository.append_turn(conversation_id=conversation.id, role=USER_ROLE, content="hi")
         after = (await repository.get(conversation.id)).last_activity_at
 
     assert after >= before
@@ -200,9 +198,7 @@ async def test_an_invalid_role_is_rejected_by_the_database(
         conversation = await repository.create()
 
         with pytest.raises(asyncpg.PostgresError):
-            await repository.append_turn(
-                conversation_id=conversation.id, role="root", content="x"
-            )
+            await repository.append_turn(conversation_id=conversation.id, role="root", content="x")
 
 
 # ---------------------------------------------------------------------------
@@ -309,9 +305,7 @@ async def test_deleting_a_conversation_leaves_no_orphaned_content(
             conversation_id=conversation.id, role=USER_ROLE, content="to be deleted"
         )
 
-        await session.execute(
-            "delete from conversations where id = $1", conversation.id
-        )
+        await session.execute("delete from conversations where id = $1", conversation.id)
         remaining = await session.fetchval(
             "select count(*) from conversation_contents where user_id = $1", user_id
         )

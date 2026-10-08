@@ -14,8 +14,6 @@ from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.model_gateway.contracts import (
     ChunkType,
@@ -26,6 +24,7 @@ from app.model_gateway.contracts import (
 )
 from app.model_gateway.errors import ModelUnavailableError
 from app.model_gateway.providers.claude import API_VERSION, ClaudeAdapter
+from pydantic import SecretStr
 
 API_KEY = "sk-ant-test-key-must-never-appear-in-output"
 
@@ -170,9 +169,9 @@ async def test_streaming_is_only_requested_when_streaming() -> None:
 # Response translation
 # ---------------------------------------------------------------------------
 async def test_a_completion_becomes_a_model_response() -> None:
-    response = await adapter_with(
-        lambda req: httpx.Response(200, json=COMPLETION)
-    ).generate(request())
+    response = await adapter_with(lambda req: httpx.Response(200, json=COMPLETION)).generate(
+        request()
+    )
 
     assert response.text == "hello there"
     assert response.finish_reason is FinishReason.COMPLETE
@@ -189,9 +188,9 @@ async def test_multiple_text_blocks_are_joined() -> None:
         ],
     }
 
-    response = await adapter_with(
-        lambda req: httpx.Response(200, json=document)
-    ).generate(request())
+    response = await adapter_with(lambda req: httpx.Response(200, json=document)).generate(
+        request()
+    )
 
     assert response.text == "one two"
 
@@ -211,9 +210,9 @@ async def test_tool_use_blocks_become_tool_call_proposals() -> None:
         ],
     }
 
-    response = await adapter_with(
-        lambda req: httpx.Response(200, json=document)
-    ).tool_call(request(), tools=[{"name": "search"}])
+    response = await adapter_with(lambda req: httpx.Response(200, json=document)).tool_call(
+        request(), tools=[{"name": "search"}]
+    )
 
     assert response.finish_reason is FinishReason.TOOL_USE
     assert response.tool_calls[0].tool_id == "search"
@@ -230,15 +229,13 @@ async def test_tool_use_blocks_become_tool_call_proposals() -> None:
         ("something_new", FinishReason.COMPLETE),
     ],
 )
-async def test_stop_reasons_are_normalized(
-    stop_reason: str, expected: FinishReason
-) -> None:
+async def test_stop_reasons_are_normalized(stop_reason: str, expected: FinishReason) -> None:
     """An unknown stop reason must not break a running deployment."""
     document = {**COMPLETION, "stop_reason": stop_reason}
 
-    response = await adapter_with(
-        lambda req: httpx.Response(200, json=document)
-    ).generate(request())
+    response = await adapter_with(lambda req: httpx.Response(200, json=document)).generate(
+        request()
+    )
 
     assert response.finish_reason is expected
 
@@ -247,9 +244,9 @@ async def test_an_empty_content_list_yields_an_empty_but_valid_response() -> Non
     """Empty is an answer, not an outage."""
     document = {**COMPLETION, "content": []}
 
-    response = await adapter_with(
-        lambda req: httpx.Response(200, json=document)
-    ).generate(request())
+    response = await adapter_with(lambda req: httpx.Response(200, json=document)).generate(
+        request()
+    )
 
     assert response.is_empty is True
     assert response.finish_reason is FinishReason.COMPLETE
@@ -323,8 +320,11 @@ async def test_a_provider_stream_becomes_neutral_chunks() -> None:
         {"type": "message_start"},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "he"}},
         {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "llo"}},
-        {"type": "message_delta", "delta": {"stop_reason": "end_turn"},
-         "usage": {"output_tokens": 2}},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn"},
+            "usage": {"output_tokens": 2},
+        },
         {"type": "message_stop"},
     )
     adapter = adapter_with(lambda req: httpx.Response(200, content=body))
@@ -409,9 +409,7 @@ async def test_structured_output_returns_the_parsed_object() -> None:
     document = {
         **COMPLETION,
         "stop_reason": "tool_use",
-        "content": [
-            {"type": "tool_use", "id": "t1", "name": "respond", "input": {"answer": 42}}
-        ],
+        "content": [{"type": "tool_use", "id": "t1", "name": "respond", "input": {"answer": 42}}],
     }
     adapter = adapter_with(lambda req: httpx.Response(200, json=document))
 

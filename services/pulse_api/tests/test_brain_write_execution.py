@@ -21,7 +21,6 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any
 
 import pytest
-
 from app.brain.errors import ToolFailed
 from app.brain.events import BrainEvent, ErrorCode, EventType
 from app.brain.intent import (
@@ -35,6 +34,7 @@ from app.brain.orchestrator import BrainOrchestrator, BrainPorts, BrainResult
 from app.brain.ports import GatheredInformation
 from app.brain.states import BrainState
 from app.permissions.capabilities import Capability
+
 from tests.test_brain_orchestrator import FakePermissions, StubExtractor, context
 
 TITLE = "Prefers tea"

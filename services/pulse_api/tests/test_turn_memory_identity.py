@@ -23,7 +23,6 @@ from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import pytest
-
 from app.brain.intent import ExecutionContext
 from app.conversation.completion import ASSISTANT_TURN_NAMESPACE, TurnCompletion
 from app.conversation.extraction import (
@@ -41,6 +40,7 @@ from app.tools.builtin.memory_save import (
     turn_memory_id,
 )
 from app.tools.errors import ToolExecutionError
+
 from tests.test_memory_routes import FakeSession
 
 USER = UUID("11111111-1111-4111-8111-111111111111")

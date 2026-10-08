@@ -26,8 +26,6 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID
 
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import Settings
 from app.common.database import Database
 from app.embedding_gateway.contracts import EmbeddingUnavailableReason
@@ -38,6 +36,8 @@ from app.memory.indexing import IndexOutcome, MemoryIndexer, index_after_commit
 from app.memory.repository import Memory, MemoryCategory, MemoryRepository
 from app.memory.retrieval import MemoryRetrieval
 from app.memory.service import MemoryService
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_memory_loop_db import (
     COFFEE,

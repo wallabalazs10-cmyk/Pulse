@@ -27,8 +27,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.brain.errors import ToolFailed
 from app.brain.events import BrainEvent, ErrorCode, EventType
 from app.brain.intent import ExecutionContext, RequestType
@@ -43,6 +41,8 @@ from app.memory.repository import Memory, MemoryCategory, MemoryRepository, Memo
 from app.model_gateway.contracts import ModelRequest
 from app.permissions.capabilities import Capability
 from app.tools.builtin.memory_save import MemorySaveTool
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_rls_policies import _apply_migrations
 

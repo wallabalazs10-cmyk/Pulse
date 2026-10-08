@@ -15,12 +15,11 @@ from __future__ import annotations
 from typing import Literal
 
 import pytest
-from pydantic import SecretStr
-
 from app.common.config import ConfigurationError, Settings
 from app.voice.factory import build_stt_provider, voice_status
 from app.voice.providers.elevenlabs_stt import ElevenLabsSTTProvider
 from app.voice.stt import MockSTTProvider, NullSTTProvider, _default_script
+from pydantic import SecretStr
 
 MOCK_SENTENCE = "Szia, mit akartam venni?"
 

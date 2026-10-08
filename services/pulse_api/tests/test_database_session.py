@@ -14,7 +14,6 @@ import inspect
 from uuid import uuid4
 
 import pytest
-
 from app.api import dependencies
 from app.common.config import Settings
 from app.common.database import (

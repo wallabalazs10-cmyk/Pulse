@@ -108,16 +108,12 @@ class LanguageService:
 
         resolved = normalise(code)
         if resolved is None or not is_supported(resolved):
-            raise UnsupportedLanguageError(
-                f"{code!r} is not one of the supported languages."
-            )
+            raise UnsupportedLanguageError(f"{code!r} is not one of the supported languages.")
         if not can_speak(resolved):
             # Understanding a language Pulse cannot speak would make every
             # reply a substitution. Refused at the point of setting rather
             # than surprising the user on every turn.
-            raise UnsupportedLanguageError(
-                f"Pulse cannot yet speak {resolved!r}."
-            )
+            raise UnsupportedLanguageError(f"Pulse cannot yet speak {resolved!r}.")
 
         await self._session.execute(
             "update profiles set locale = $1 where id = $2",
@@ -172,9 +168,7 @@ class LanguageService:
     # ------------------------------------------------------------------
     @staticmethod
     def supported() -> tuple[Language, ...]:
-        return tuple(
-            language for code in supported_codes() if (language := get(code))
-        )
+        return tuple(language for code in supported_codes() if (language := get(code)))
 
     @staticmethod
     def fallback() -> str:

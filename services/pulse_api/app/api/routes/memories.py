@@ -47,9 +47,16 @@ from app.api.dependencies import (
 )
 from app.common.config import Settings
 from app.common.database import AuthenticatedSession, Database
+from app.embedding_gateway.errors import EmbeddingUnavailableError
+from app.embedding_gateway.gateway import EmbeddingGateway
+from app.memory.candidates import (
+    CandidateDetector,
+    CandidateOutcome,
+)
+from app.memory.detection import CandidateConfidence, CandidateDisposition
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
+from app.memory.indexing import MemoryIndexer, index_after_commit
 from app.memory.ranking import MatchConfidence
-from app.memory.retrieval import RetrievalStrategy
 from app.memory.repository import (
     ChangedBy,
     ConfirmationState,
@@ -58,19 +65,12 @@ from app.memory.repository import (
     MemoryConfidence,
     MemorySource,
 )
-from app.embedding_gateway.errors import EmbeddingUnavailableError
-from app.embedding_gateway.gateway import EmbeddingGateway
-from app.memory.candidates import (
-    CandidateDetector,
-    CandidateOutcome,
-)
-from app.memory.detection import CandidateConfidence, CandidateDisposition
-from app.memory.indexing import MemoryIndexer, index_after_commit
 from app.memory.retrieval import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     MemoryFilters,
     MemoryRetrieval,
+    RetrievalStrategy,
 )
 from app.memory.service import MemoryService
 from app.permissions.capabilities import Capability, PermissionDecision
@@ -178,9 +178,7 @@ def _to_response(memory: Memory) -> MemoryResponse:
     )
 
 
-_NOT_FOUND = HTTPException(
-    status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found."
-)
+_NOT_FOUND = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found.")
 
 
 def _forbidden(error: MemoryPermissionError) -> HTTPException:
@@ -203,9 +201,7 @@ async def list_memories(
     _: PermissionDecision = Depends(_memory_permitted),
 ) -> list[MemoryResponse]:
     try:
-        memories = await MemoryService(session).list_memories(
-            category=category, limit=limit
-        )
+        memories = await MemoryService(session).list_memories(category=category, limit=limit)
     except MemoryPermissionError as exc:
         raise _forbidden(exc) from None
     return [_to_response(memory) for memory in memories]
@@ -252,7 +248,6 @@ async def save_memory(
         ) from None
     background.add_task(index_after_commit, database, embeddings, session.user_id, memory.id)
     return _to_response(memory)
-
 
 
 class CandidateSignalResponse(BaseModel):

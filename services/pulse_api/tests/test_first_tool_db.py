@@ -14,8 +14,6 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.brain.errors import BrainError, ToolFailed
 from app.brain.events import ErrorCode
@@ -30,6 +28,8 @@ from app.tools.builtin.memory_save import TOOL_ID, MemorySaveTool
 from app.tools.contracts import SideEffect, ToolInvocation, ToolOutcome
 from app.tools.gateway import BrainToolPort, ToolGateway
 from app.tools.registry import build_registry
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -133,9 +133,9 @@ async def test_verification_rejects_an_unknown_id(database: Database) -> None:
     async with database.authenticated_session(user_id) as session:
         tool = MemorySaveTool(session)
 
-        assert await tool.verify(
-            {"memory_id": str(uuid4()), "title": "x"}, context(user_id)
-        ) is False
+        assert (
+            await tool.verify({"memory_id": str(uuid4()), "title": "x"}, context(user_id)) is False
+        )
         assert await tool.verify({"memory_id": "not-a-uuid"}, context(user_id)) is False
 
 
@@ -206,9 +206,7 @@ async def test_a_forged_context_user_id_does_not_change_ownership(
             ToolInvocation(tool_id=TOOL_ID, arguments=ARGS), context(victim)
         )
         memory_id = UUID(result.data["memory_id"])
-        owned = await session.fetchval(
-            "select user_id from memories where id = $1", memory_id
-        )
+        owned = await session.fetchval("select user_id from memories where id = $1", memory_id)
 
     assert owned == owner
 
@@ -221,9 +219,7 @@ async def test_unknown_arguments_never_reach_the_tool(database: Database) -> Non
 
     async with database.authenticated_session(user_id) as session:
         result = await gateway(session).invoke(
-            ToolInvocation(
-                tool_id=TOOL_ID, arguments={**ARGS, "user_id": str(uuid4())}
-            ),
+            ToolInvocation(tool_id=TOOL_ID, arguments={**ARGS, "user_id": str(uuid4())}),
             context(user_id),
         )
         count = await MemoryRepository(session).count(include_deleted=True)
@@ -253,9 +249,7 @@ async def test_an_invalid_category_is_refused(database: Database) -> None:
 
     async with database.authenticated_session(user_id) as session:
         result = await gateway(session).invoke(
-            ToolInvocation(
-                tool_id=TOOL_ID, arguments={"title": "x", "category": "ROOT"}
-            ),
+            ToolInvocation(tool_id=TOOL_ID, arguments={"title": "x", "category": "ROOT"}),
             context(user_id),
         )
 
@@ -338,9 +332,7 @@ async def test_a_tool_saved_memory_records_a_revision(database: Database) -> Non
         result = await gateway(session).invoke(
             ToolInvocation(tool_id=TOOL_ID, arguments=ARGS), context(user_id)
         )
-        revisions = await MemoryRepository(session).list_revisions(
-            UUID(result.data["memory_id"])
-        )
+        revisions = await MemoryRepository(session).list_revisions(UUID(result.data["memory_id"]))
 
     assert len(revisions) == 1
 
@@ -369,9 +361,7 @@ async def test_the_brain_port_can_run_the_tool(database: Database) -> None:
     user_id = await _user(database)
 
     async with database.authenticated_session(user_id) as session:
-        data = await BrainToolPort(gateway(session)).execute(
-            TOOL_ID, ARGS, context(user_id)
-        )
+        data = await BrainToolPort(gateway(session)).execute(TOOL_ID, ARGS, context(user_id))
 
     assert "memory_id" in data
 
@@ -385,9 +375,7 @@ async def test_the_brain_port_raises_without_permission(
 
     async with database.authenticated_session(user_id) as session:
         with pytest.raises(ToolFailed) as denied:
-            await BrainToolPort(gateway(session)).execute(
-                TOOL_ID, ARGS, context(user_id)
-            )
+            await BrainToolPort(gateway(session)).execute(TOOL_ID, ARGS, context(user_id))
 
     assert isinstance(denied.value, BrainError)
     assert denied.value.code is ErrorCode.TOOL_FAILED

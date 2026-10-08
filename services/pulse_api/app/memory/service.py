@@ -28,11 +28,6 @@ from uuid import UUID
 
 from app.common.database import AuthenticatedSession
 from app.memory.errors import MemoryConflictError, MemoryNotFoundError, MemoryPermissionError
-from app.telemetry.validation import (
-    TrustSignal,
-    record_memory_stored,
-    record_trust_signal,
-)
 from app.memory.repository import (
     ChangedBy,
     ConfirmationState,
@@ -43,8 +38,13 @@ from app.memory.repository import (
     MemoryRevision,
     MemorySource,
 )
-from app.permissions.capabilities import Capability, DecisionReason
+from app.permissions.capabilities import Capability
 from app.permissions.service import PermissionCenter
+from app.telemetry.validation import (
+    TrustSignal,
+    record_memory_stored,
+    record_trust_signal,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +79,7 @@ class DeletionSummary:
 _SOURCE_REASONS: dict[MemorySource, str] = {
     MemorySource.EXPLICIT: "You asked Pulse to remember this.",
     MemorySource.AUTOMATIC: (
-        "Pulse noticed this during a conversation and your settings allowed it "
-        "to be saved."
+        "Pulse noticed this during a conversation and your settings allowed it to be saved."
     ),
     MemorySource.IMPORTED: "This came from a source you connected to Pulse.",
 }
@@ -308,9 +307,7 @@ class MemoryService:
         record_trust_signal(TrustSignal.MEMORY_DELETED)
         return deleted
 
-    async def delete_all(
-        self, *, category: MemoryCategory | None = None
-    ) -> DeletionSummary:
+    async def delete_all(self, *, category: MemoryCategory | None = None) -> DeletionSummary:
         """Delete every memory, or every memory in one category.
 
         Smart Memory v0.1 §6: a user may delete individual memories, entire

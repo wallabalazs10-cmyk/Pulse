@@ -71,9 +71,7 @@ _ALWAYS_AVAILABLE: Final[frozenset[BrainState]] = frozenset(
 
 _TRANSITIONS: Final[dict[BrainState, frozenset[BrainState]]] = {
     BrainState.RECEIVED: frozenset({BrainState.UNDERSTANDING}),
-    BrainState.UNDERSTANDING: frozenset(
-        {BrainState.CONTEXT_RESOLUTION, BrainState.CLARIFICATION}
-    ),
+    BrainState.UNDERSTANDING: frozenset({BrainState.CONTEXT_RESOLUTION, BrainState.CLARIFICATION}),
     BrainState.CONTEXT_RESOLUTION: frozenset({BrainState.PERMISSION_CHECK}),
     # A missing permission is not a failure: Pulse explains what it needs
     # (Brain v0.1 §4), which is a response, not an error.
@@ -90,9 +88,7 @@ _TRANSITIONS: Final[dict[BrainState, frozenset[BrainState]]] = {
             BrainState.CLARIFICATION,
         }
     ),
-    BrainState.ACTION_CONFIRMATION: frozenset(
-        {BrainState.EXECUTION, BrainState.CLARIFICATION}
-    ),
+    BrainState.ACTION_CONFIRMATION: frozenset({BrainState.EXECUTION, BrainState.CLARIFICATION}),
     BrainState.EXECUTION: frozenset({BrainState.VERIFICATION}),
     BrainState.VERIFICATION: frozenset({BrainState.RESPONSE_GENERATION}),
     BrainState.RESPONSE_GENERATION: frozenset({BrainState.COMPLETE}),

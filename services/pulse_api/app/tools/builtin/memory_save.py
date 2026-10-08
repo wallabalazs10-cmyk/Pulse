@@ -98,9 +98,7 @@ class MemorySaveTool:
         self._session = session
         self._service = MemoryService(session)
 
-    async def run(
-        self, arguments: dict[str, Any], context: ExecutionContext
-    ) -> dict[str, Any]:
+    async def run(self, arguments: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
         """Save the memory and return what was created.
 
         ``context`` is deliberately not used to choose an owner: ownership
@@ -111,9 +109,7 @@ class MemorySaveTool:
         """
         memory_id = turn_memory_id(context.turn_id) if context.turn_id is not None else None
 
-        category = MemoryCategory(
-            arguments.get("category") or MemoryCategory.OTHER.value
-        )
+        category = MemoryCategory(arguments.get("category") or MemoryCategory.OTHER.value)
 
         try:
             memory = await self._service.save(
@@ -144,9 +140,7 @@ class MemorySaveTool:
             "created_at": memory.created_at.isoformat(),
         }
 
-    async def verify(
-        self, result: dict[str, Any], context: ExecutionContext
-    ) -> bool:
+    async def verify(self, result: dict[str, Any], context: ExecutionContext) -> bool:
         """Read the memory back and confirm it is really there.
 
         Returns ``False`` rather than raising when the memory cannot be found:

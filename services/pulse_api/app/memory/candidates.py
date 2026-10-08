@@ -141,11 +141,7 @@ class CandidateDetector:
         column exists to hold one. ``FEATURE_AUTO_MEMORY`` ships **false** by
         canonical decision, so the effective default is ASK.
         """
-        return (
-            SaveMode.AUTOMATIC
-            if self._settings.feature_auto_memory
-            else SaveMode.ASK
-        )
+        return SaveMode.AUTOMATIC if self._settings.feature_auto_memory else SaveMode.ASK
 
     async def review(self, text: str) -> CandidateReview | None:
         """Detect a candidate and decide what may happen to it.
@@ -247,9 +243,7 @@ class CandidateDetector:
 
         chosen_category = category or candidate.category
         if not self._category_enabled(chosen_category):
-            raise MemoryPermissionError(
-                None, f"The {chosen_category.value} category is disabled."
-            )
+            raise MemoryPermissionError(None, f"The {chosen_category.value} category is disabled.")
 
         # Accepted by the user, so it is confirmed -- but the *source* stays
         # AUTOMATIC, because Pulse proposed it. Recording it as EXPLICIT would
@@ -260,9 +254,7 @@ class CandidateDetector:
             title=title or candidate.title,
             summary=candidate.source_text if title else None,
             source_type=MemorySource.AUTOMATIC,
-            importance=(
-                importance if importance is not None else candidate.suggested_importance
-            ),
+            importance=(importance if importance is not None else candidate.suggested_importance),
             confidence=_map_confidence(candidate.confidence),
             confirmation_state=ConfirmationState.CONFIRMED,
         )
@@ -295,9 +287,7 @@ class CandidateDetector:
         for memory in existing:
             if not memory.title:
                 continue
-            ratio = difflib.SequenceMatcher(
-                None, normalised, _normalise(memory.title)
-            ).ratio()
+            ratio = difflib.SequenceMatcher(None, normalised, _normalise(memory.title)).ratio()
             if ratio >= DUPLICATE_SIMILARITY:
                 return memory
         return None
@@ -305,9 +295,7 @@ class CandidateDetector:
     async def _require_permission(self) -> None:
         decision = await self._permissions.check(Capability.LONG_TERM_MEMORY)
         if not decision.allowed:
-            raise MemoryPermissionError(
-                decision.reason, "Long-term memory is turned off."
-            )
+            raise MemoryPermissionError(decision.reason, "Long-term memory is turned off.")
 
 
 def _map_confidence(confidence: CandidateConfidence) -> MemoryConfidence:

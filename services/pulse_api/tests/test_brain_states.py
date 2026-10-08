@@ -8,7 +8,6 @@ illegal transitions are enumerated exhaustively rather than sampled.
 from __future__ import annotations
 
 import pytest
-
 from app.brain.states import (
     TERMINAL_STATES,
     UNSUCCESSFUL_STATES,
@@ -31,9 +30,7 @@ def test_terminal_states_have_no_successors(state: BrainState) -> None:
 
 @pytest.mark.parametrize("current", list(BrainState))
 @pytest.mark.parametrize("requested", list(BrainState))
-def test_every_transition_pair_is_decided(
-    current: BrainState, requested: BrainState
-) -> None:
+def test_every_transition_pair_is_decided(current: BrainState, requested: BrainState) -> None:
     """All 17 x 17 pairs resolve to a definite answer, never an exception."""
     assert isinstance(can_transition(current, requested), bool)
 
@@ -85,9 +82,7 @@ def test_execution_is_unreachable_without_the_permission_check() -> None:
 def test_complete_is_only_reachable_from_response_generation() -> None:
     """Failure can never be reported as success."""
     predecessors = [
-        state
-        for state in BrainState
-        if BrainState.COMPLETE in allowed_transitions(state)
+        state for state in BrainState if BrainState.COMPLETE in allowed_transitions(state)
     ]
 
     assert predecessors == [BrainState.RESPONSE_GENERATION]
@@ -102,7 +97,7 @@ def test_only_complete_counts_as_success() -> None:
     """Clarification and cancellation are endings, not successes."""
     for state in TERMINAL_STATES:
         machine = StateMachine()
-        machine._state = state  # noqa: SLF001 - asserting the accessor's rule
+        machine._state = state
         assert machine.succeeded is (state is BrainState.COMPLETE)
 
 

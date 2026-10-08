@@ -62,9 +62,7 @@ class BrainEvent:
 
 
 def response_started(trace_id: str, *, response_mode: str) -> BrainEvent:
-    return BrainEvent(
-        EventType.RESPONSE_STARTED, trace_id, {"response_mode": response_mode}
-    )
+    return BrainEvent(EventType.RESPONSE_STARTED, trace_id, {"response_mode": response_mode})
 
 
 def text_delta(trace_id: str, text: str) -> BrainEvent:
@@ -94,9 +92,7 @@ def audio_started(
 
 
 def tool_status(trace_id: str, *, tool_id: str, status: str) -> BrainEvent:
-    return BrainEvent(
-        EventType.TOOL_STATUS, trace_id, {"tool_id": tool_id, "status": status}
-    )
+    return BrainEvent(EventType.TOOL_STATUS, trace_id, {"tool_id": tool_id, "status": status})
 
 
 def device_action(
@@ -124,9 +120,7 @@ def error(trace_id: str, code: ErrorCode, message: str, **extra: Any) -> BrainEv
     ``message`` must already be safe to show a user: no secrets, no provider
     detail, no internal paths. Internal diagnostics belong in the trace.
     """
-    return BrainEvent(
-        EventType.ERROR, trace_id, {"code": code.value, "message": message, **extra}
-    )
+    return BrainEvent(EventType.ERROR, trace_id, {"code": code.value, "message": message, **extra})
 
 
 __all__ = [

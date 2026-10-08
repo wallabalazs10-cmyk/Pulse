@@ -17,8 +17,6 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
@@ -37,6 +35,8 @@ from app.embedding_gateway.gateway import EmbeddingGateway
 from app.memory.repository import MemoryCategory, MemoryRepository
 from app.permissions.capabilities import Capability, PermissionState
 from app.permissions.service import PermissionCenter
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -87,9 +87,7 @@ class SeededAdapter:
 
     async def embed(self, texts: list[str]) -> EmbeddingBatch:
         return EmbeddingBatch(
-            embeddings=tuple(
-                Embedding(unit_vector(_seed(t)), "seeded") for t in texts
-            ),
+            embeddings=tuple(Embedding(unit_vector(_seed(t)), "seeded") for t in texts),
             model_id="seeded",
         )
 
@@ -178,9 +176,7 @@ async def test_another_users_memory_never_enters_context(
 
     async with database.authenticated_session(other) as session:
         bundle = await ContextEngine(session, gateway()).resolve(
-            ContextRequest(
-                query="Their private preference", needs_long_term_memory=True
-            )
+            ContextRequest(query="Their private preference", needs_long_term_memory=True)
         )
 
     texts = [item.text for item in bundle.items]
@@ -244,9 +240,7 @@ async def test_memory_is_not_queried_unless_required(database: Database) -> None
         )
 
     layer = next(
-        result
-        for result in bundle.layers
-        if result.layer is ContextLayer.LONG_TERM_MEMORY
+        result for result in bundle.layers if result.layer is ContextLayer.LONG_TERM_MEMORY
     )
     assert layer.unavailable is ContextUnavailableReason.NOT_REQUESTED
     assert layer.items == ()
@@ -270,7 +264,7 @@ async def test_a_broken_provider_does_not_prevent_retrieval_being_skipped(
 # Degradation
 # ---------------------------------------------------------------------------
 async def test_denied_permission_degrades_visibly(database: Database) -> None:
-    """"No memories" and "memory switched off" must not look alike."""
+    """ "No memories" and "memory switched off" must not look alike."""
     user_id = await _user(database, memory=False)
 
     async with database.authenticated_session(user_id) as session:
@@ -278,9 +272,7 @@ async def test_denied_permission_degrades_visibly(database: Database) -> None:
             ContextRequest(query="anything", needs_long_term_memory=True)
         )
 
-    layer = next(
-        r for r in bundle.layers if r.layer is ContextLayer.LONG_TERM_MEMORY
-    )
+    layer = next(r for r in bundle.layers if r.layer is ContextLayer.LONG_TERM_MEMORY)
     assert layer.unavailable is ContextUnavailableReason.PERMISSION_DENIED
     assert bundle.degraded is True
 
@@ -294,9 +286,7 @@ async def test_an_unavailable_provider_degrades_visibly(database: Database) -> N
             ContextRequest(query="tea", needs_long_term_memory=True)
         )
 
-    layer = next(
-        r for r in bundle.layers if r.layer is ContextLayer.LONG_TERM_MEMORY
-    )
+    layer = next(r for r in bundle.layers if r.layer is ContextLayer.LONG_TERM_MEMORY)
     assert layer.unavailable is ContextUnavailableReason.RETRIEVAL_UNAVAILABLE
     assert bundle.degraded is True
 
@@ -423,7 +413,7 @@ async def test_rendered_context_labels_recalled_material(
 
 
 async def test_rendering_an_empty_bundle_returns_none(database: Database) -> None:
-    """"No context" must be distinguishable from "context that was blank"."""
+    """ "No context" must be distinguishable from "context that was blank"."""
     user_id = await _user(database)
 
     async with database.authenticated_session(user_id) as session:
@@ -581,12 +571,8 @@ async def test_req11_a_failed_retrieval_is_distinguishable_from_having_no_memori
             ContextRequest(query="tea", needs_long_term_memory=True)
         )
 
-    broken_layer = next(
-        r for r in broken.layers if r.layer is ContextLayer.LONG_TERM_MEMORY
-    )
-    empty_layer = next(
-        r for r in empty.layers if r.layer is ContextLayer.LONG_TERM_MEMORY
-    )
+    broken_layer = next(r for r in broken.layers if r.layer is ContextLayer.LONG_TERM_MEMORY)
+    empty_layer = next(r for r in empty.layers if r.layer is ContextLayer.LONG_TERM_MEMORY)
 
     # Identical observable content...
     assert broken_layer.items == ()
@@ -677,8 +663,7 @@ async def test_req09_budget_overflow_is_deterministic(database: Database) -> Non
         third = await engine.resolve(request)
 
     signatures = {
-        tuple(str(item.source_id) for item in bundle.items)
-        for bundle in (first, second, third)
+        tuple(str(item.source_id) for item in bundle.items) for bundle in (first, second, third)
     }
     assert len(signatures) == 1
     assert first.total_tokens <= 200
@@ -692,9 +677,7 @@ async def test_the_active_layer_reports_absence_when_no_message_is_given(
     async with database.authenticated_session(user_id) as session:
         bundle = await ContextEngine(session, gateway()).resolve(ContextRequest())
 
-    layer = next(
-        r for r in bundle.layers if r.layer is ContextLayer.ACTIVE_CONVERSATION
-    )
+    layer = next(r for r in bundle.layers if r.layer is ContextLayer.ACTIVE_CONVERSATION)
     assert layer.unavailable is ContextUnavailableReason.NOT_REQUESTED
     assert bundle.degraded is False
 

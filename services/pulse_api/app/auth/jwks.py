@@ -78,9 +78,7 @@ class JwksCache:
         looks like from here.
         """
         if not self._url:
-            raise SigningKeyUnavailableError(
-                "SUPABASE_JWT_JWKS_URL is not configured."
-            )
+            raise SigningKeyUnavailableError("SUPABASE_JWT_JWKS_URL is not configured.")
         if kid is None:
             raise SigningKeyUnavailableError("Token header carries no key id.")
 
@@ -99,9 +97,7 @@ class JwksCache:
             if key is not None:
                 return key
 
-        raise SigningKeyUnavailableError(
-            "No signing key matches the token's key id."
-        )
+        raise SigningKeyUnavailableError("No signing key matches the token's key id.")
 
     def _is_expired(self) -> bool:
         return not self._keys or (time.monotonic() - self._fetched_at) >= self._ttl

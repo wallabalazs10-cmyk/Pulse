@@ -56,9 +56,7 @@ class ToolGateway:
         self._permissions = permissions
 
     # ------------------------------------------------------------------
-    async def invoke(
-        self, invocation: ToolInvocation, context: ExecutionContext
-    ) -> ToolResult:
+    async def invoke(self, invocation: ToolInvocation, context: ExecutionContext) -> ToolResult:
         """Run the pipeline. Never raises for an expected refusal.
 
         Refusals are outcomes, not exceptions: the caller has to tell the user
@@ -80,13 +78,9 @@ class ToolGateway:
                 # It ran. Whether it worked is unknown, and unknown is not
                 # success -- especially for a tool with side effects, where the
                 # user may need to check manually.
-                raise ToolVerificationError(
-                    "The action ran but I couldn't confirm it worked."
-                )
+                raise ToolVerificationError("The action ran but I couldn't confirm it worked.")
 
-            metrics.increment(
-                TOOL_INVOCATIONS, tool_id=invocation.tool_id, outcome="SUCCESS"
-            )
+            metrics.increment(TOOL_INVOCATIONS, tool_id=invocation.tool_id, outcome="SUCCESS")
             log_event(
                 logger,
                 "tool.completed",
@@ -141,13 +135,9 @@ class ToolGateway:
         for capability in sorted(definition.required_permissions):
             decision = await self._permissions.check(capability)
             if not decision.allowed:
-                raise ToolPermissionError(
-                    f"I need permission for {capability.value} to do that."
-                )
+                raise ToolPermissionError(f"I need permission for {capability.value} to do that.")
 
-    def _check_confirmation(
-        self, definition: ToolDefinition, invocation: ToolInvocation
-    ) -> None:
+    def _check_confirmation(self, definition: ToolDefinition, invocation: ToolInvocation) -> None:
         """High-risk and irreversible tools require explicit approval.
 
         Actions v0.1 §3. Confirmation is carried on the invocation by the
@@ -155,9 +145,7 @@ class ToolGateway:
         gateway that assumed consent would defeat the purpose of asking.
         """
         if definition.requires_confirmation and not invocation.confirmed:
-            raise ConfirmationRequiredError(
-                f"This would {definition.scope}. Shall I go ahead?"
-            )
+            raise ConfirmationRequiredError(f"This would {definition.scope}. Shall I go ahead?")
 
     async def _execute(
         self, executor: Any, invocation: ToolInvocation, context: ExecutionContext
@@ -183,9 +171,7 @@ class ToolGateway:
             raise ToolExecutionError("That didn't work.")
         return result
 
-    async def _verify(
-        self, executor: Any, data: dict[str, Any], context: ExecutionContext
-    ) -> bool:
+    async def _verify(self, executor: Any, data: dict[str, Any], context: ExecutionContext) -> bool:
         """Confirm the result. A failing verifier means unverified, not failed.
 
         An exception here is treated as "could not confirm" rather than
@@ -239,9 +225,7 @@ class BrainToolPort:
             )
         return result.data
 
-    async def verify(
-        self, tool_id: str, result: dict[str, Any], context: ExecutionContext
-    ) -> bool:
+    async def verify(self, tool_id: str, result: dict[str, Any], context: ExecutionContext) -> bool:
         """Verification already happened inside :meth:`execute`.
 
         Returning ``True`` here would be a second, meaningless confirmation, so

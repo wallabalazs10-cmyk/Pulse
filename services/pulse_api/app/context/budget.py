@@ -56,9 +56,7 @@ def with_estimates(items: list[ContextItem]) -> list[ContextItem]:
     """Attach token estimates."""
     from dataclasses import replace
 
-    return [
-        replace(item, estimated_tokens=estimate_tokens(item.text)) for item in items
-    ]
+    return [replace(item, estimated_tokens=estimate_tokens(item.text)) for item in items]
 
 
 @dataclass(frozen=True, slots=True)

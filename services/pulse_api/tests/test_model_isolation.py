@@ -85,9 +85,7 @@ def code_only(source: str) -> str:
     """
     tree = ast.parse(source)
     for node in ast.walk(tree):
-        if isinstance(
-            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
-        ):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
             first = node.body[0] if node.body else None
             if (
                 isinstance(first, ast.Expr)
@@ -178,9 +176,7 @@ def test_contracts_import_no_provider_module() -> None:
             assert "providers" not in node.module, f"contracts imports {node.module}"
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                assert "providers" not in alias.name, (
-                    f"contracts imports {alias.name}"
-                )
+                assert "providers" not in alias.name, f"contracts imports {alias.name}"
 
 
 @pytest.mark.parametrize(

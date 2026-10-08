@@ -27,8 +27,6 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.brain.events import BrainEvent, EventType, response_completed, response_started
 from app.brain.events import text_delta as text_delta_event
 from app.brain.intent import ExecutionContext
@@ -52,6 +50,8 @@ from app.memory.service import MemoryService
 from app.model_gateway.contracts import ModelRequest
 from app.permissions.capabilities import Capability
 from app.security.injection import FENCE_OPEN
+from pydantic import SecretStr
+
 from tests.test_first_tool_db import _user
 from tests.test_memory_write_pipeline_db import memories_of, statuses, text
 from tests.test_rls_policies import _apply_migrations

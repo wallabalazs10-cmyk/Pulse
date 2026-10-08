@@ -11,12 +11,11 @@ from collections.abc import Iterator
 from typing import Any, cast
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.common.config import Settings, get_settings
 from app.common.env_registry import REGISTRY
 from app.main import create_app
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)

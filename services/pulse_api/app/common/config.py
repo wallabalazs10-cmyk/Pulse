@@ -176,9 +176,7 @@ class Settings(BaseSettings):
 
     def _require_present(self) -> None:
         """Every variable required for this environment must have a value."""
-        missing = tuple(
-            name for name in required_names(self.app_env) if not _has_value(self, name)
-        )
+        missing = tuple(name for name in required_names(self.app_env) if not _has_value(self, name))
         if missing:
             raise ConfigurationError(
                 f"Missing required configuration for APP_ENV={self.app_env}.",
@@ -208,8 +206,7 @@ class Settings(BaseSettings):
 
         if offenders:
             raise ConfigurationError(
-                f"APP_ENV={self.app_env} is pointing at a production project. "
-                "Refusing to start.",
+                f"APP_ENV={self.app_env} is pointing at a production project. Refusing to start.",
                 tuple(offenders),
             )
 

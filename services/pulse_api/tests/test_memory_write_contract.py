@@ -16,6 +16,7 @@ from app.conversation.extraction import MEMORY_TITLE_KIND, ModelIntentExtractor
 from app.permissions.capabilities import Capability
 from app.tools.builtin.memory_save import DEFINITION
 from app.tools.validation import validate
+
 from tests.test_brain_orchestrator import FakePermissions, context
 from tests.test_brain_write_execution import CountingGenerator, RecordingToolPort, text_of
 from tests.test_intent_extraction import FakeGateway

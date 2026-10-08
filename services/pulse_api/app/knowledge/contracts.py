@@ -82,10 +82,7 @@ class KnowledgeUnavailability:
     user_message: str = "I couldn't look that up just now."
 
     def __repr__(self) -> str:
-        return (
-            f"KnowledgeUnavailability(reason={self.reason.value}, "
-            f"retryable={self.retryable})"
-        )
+        return f"KnowledgeUnavailability(reason={self.reason.value}, retryable={self.retryable})"
 
 
 @dataclass(frozen=True, slots=True)

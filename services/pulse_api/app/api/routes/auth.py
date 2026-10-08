@@ -110,9 +110,7 @@ async def create_session(
     elevated privilege is used.
     """
     try:
-        profile_created = await ProfileRegistry(session).ensure_exists(
-            locale=payload.locale
-        )
+        profile_created = await ProfileRegistry(session).ensure_exists(locale=payload.locale)
         # A SESSION-state grant means "for this session". The schema has no
         # column tying a grant to one, so establishing a new session is where
         # that boundary is drawn (TASK 05).

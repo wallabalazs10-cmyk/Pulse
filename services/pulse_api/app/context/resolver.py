@@ -50,9 +50,7 @@ logger = logging.getLogger("pulse-api")
 #: this build that is ``EXTERNAL`` alone, which has no source yet, so a live
 #: turn resolves to nothing and the request the model receives is unchanged.
 #: The selection is the mechanism; the material arrives when a source does.
-CONVERSATION_CONTEXT_LAYERS: Final[frozenset[ContextLayer]] = frozenset(
-    {ContextLayer.EXTERNAL}
-)
+CONVERSATION_CONTEXT_LAYERS: Final[frozenset[ContextLayer]] = frozenset({ContextLayer.EXTERNAL})
 
 
 class BrainContextResolver:
@@ -174,15 +172,12 @@ def render(bundle: ContextBundle) -> str | None:
 
     current = bundle.by_layer(ContextLayer.ACTIVE_CONVERSATION)
     if current:
-        sections.append(
-            "The user just said:\n" + "\n".join(item.text for item in current)
-        )
+        sections.append("The user just said:\n" + "\n".join(item.text for item in current))
 
     history = bundle.by_layer(ContextLayer.RECENT_HISTORY)
     if history:
         sections.append(
-            "Earlier in this conversation:\n"
-            + "\n".join(item.text for item in history)
+            "Earlier in this conversation:\n" + "\n".join(item.text for item in history)
         )
 
     recalled = bundle.by_layer(ContextLayer.LONG_TERM_MEMORY)
@@ -214,9 +209,7 @@ def render(bundle: ContextBundle) -> str | None:
     if bundle.degraded:
         # Stated in the prompt, not just in telemetry: a model that knows part
         # of the context is missing can hedge instead of asserting.
-        sections.append(
-            "Note: some context could not be retrieved for this request."
-        )
+        sections.append("Note: some context could not be retrieved for this request.")
 
     return "\n\n".join(sections) if sections else None
 

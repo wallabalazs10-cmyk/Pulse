@@ -156,8 +156,10 @@ _CATEGORY_HINTS: Final[tuple[tuple[str, MemoryCategory], ...]] = (
     (r"\b(?:buy|shop|grocer|shopping list|pick up)\b", MemoryCategory.TASK),
     (r"\b(?:appointment|remind|don'?t forget|need to)\b", MemoryCategory.TASK),
     (r"\b(?:favou?rite|prefer|i like|i love|i hate)\b", MemoryCategory.PREFERENCE),
-    (r"\b(?:wife|husband|partner|mother|father|friend|brother|sister)\b",
-     MemoryCategory.RELATIONSHIP),
+    (
+        r"\b(?:wife|husband|partner|mother|father|friend|brother|sister)\b",
+        MemoryCategory.RELATIONSHIP,
+    ),
     (r"\b(?:live in|address|restaurant|cafe|city|street)\b", MemoryCategory.LOCATION),
     (r"\bmy (?:passport|birthday|licence|license)\b", MemoryCategory.PERSONAL),
 )

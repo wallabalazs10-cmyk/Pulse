@@ -60,9 +60,7 @@ VoiceStreamItem = VoiceEvent | BrainEvent | AudioChunk
 #: Legal transitions. Anything absent is rejected.
 _TRANSITIONS: Final[dict[VoiceState, frozenset[VoiceState]]] = {
     VoiceState.IDLE: frozenset({VoiceState.LISTENING, VoiceState.ERROR}),
-    VoiceState.LISTENING: frozenset(
-        {VoiceState.PROCESSING, VoiceState.IDLE, VoiceState.ERROR}
-    ),
+    VoiceState.LISTENING: frozenset({VoiceState.PROCESSING, VoiceState.IDLE, VoiceState.ERROR}),
     VoiceState.PROCESSING: frozenset(
         {VoiceState.SPEAKING, VoiceState.LISTENING, VoiceState.IDLE, VoiceState.ERROR}
     ),
@@ -188,9 +186,7 @@ class VoiceSession:
     # ------------------------------------------------------------------
     # Transcription
     # ------------------------------------------------------------------
-    async def listen(
-        self, audio: AsyncIterator[AudioChunk]
-    ) -> AsyncIterator[VoiceStreamItem]:
+    async def listen(self, audio: AsyncIterator[AudioChunk]) -> AsyncIterator[VoiceStreamItem]:
         """Transcribe an audio stream, yielding voice events.
 
         Reconnects on a retryable provider failure, passing the last final
@@ -215,10 +211,7 @@ class VoiceSession:
                         yield event
                 return
             except VoiceUnavailableError as exc:
-                if (
-                    not exc.retryable
-                    or attempt >= self._config.max_reconnect_attempts
-                ):
+                if not exc.retryable or attempt >= self._config.max_reconnect_attempts:
                     logger.warning(
                         "voice.session: transcriber failed (%s, retryable=%s) -- "
                         "giving up after %d reconnect(s)",
@@ -244,9 +237,7 @@ class VoiceSession:
                     attempt=attempt,
                 )
 
-    async def _run_once(
-        self, audio: AsyncIterator[AudioChunk]
-    ) -> AsyncIterator[VoiceStreamItem]:
+    async def _run_once(self, audio: AsyncIterator[AudioChunk]) -> AsyncIterator[VoiceStreamItem]:
         """One transcription attempt."""
         speech_started = False
 
@@ -282,9 +273,7 @@ class VoiceSession:
                 # is final-and-not-blank, so a partial or an empty utterance
                 # never reaches the Brain.
                 if speech_started:
-                    yield self._event(
-                        VoiceEventType.SPEECH_STOPPED, interrupted=False
-                    )
+                    yield self._event(VoiceEventType.SPEECH_STOPPED, interrupted=False)
                     speech_started = False
                 async with contextlib.aclosing(self._answer(transcript)) as answer:
                     async for item in answer:
@@ -293,9 +282,7 @@ class VoiceSession:
         if speech_started:
             yield self._event(VoiceEventType.SPEECH_STOPPED, interrupted=False)
 
-    async def _answer(
-        self, transcript: Transcript
-    ) -> AsyncIterator[VoiceStreamItem]:
+    async def _answer(self, transcript: Transcript) -> AsyncIterator[VoiceStreamItem]:
         """Answer a finished utterance, moving through the declared states.
 
         The states are the ones Blueprint §13.2 already defines and this class
@@ -330,10 +317,7 @@ class VoiceSession:
                         # answer the user has moved on from is not worth
                         # delivering.
                         break
-                    if (
-                        isinstance(item, AudioChunk)
-                        and self._state is not VoiceState.SPEAKING
-                    ):
+                    if isinstance(item, AudioChunk) and self._state is not VoiceState.SPEAKING:
                         self.transition(VoiceState.SPEAKING)
                         yield self.state_event()
                     yield item
@@ -361,9 +345,7 @@ class VoiceSession:
         elif self._state is VoiceState.INTERRUPTED:
             self.resume()
 
-    async def _guarded(
-        self, audio: AsyncIterator[AudioChunk]
-    ) -> AsyncIterator[AudioChunk]:
+    async def _guarded(self, audio: AsyncIterator[AudioChunk]) -> AsyncIterator[AudioChunk]:
         """Forward audio while the session is entitled to receive it.
 
         Two guards, both refusals rather than silent drops:
@@ -475,9 +457,7 @@ class VoiceSession:
         self._cancelled.set()
         if self._state is not VoiceState.IDLE:
             self._state = VoiceState.IDLE
-        return self._event(
-            VoiceEventType.SESSION_CLOSED, reconnects=self.reconnects
-        )
+        return self._event(VoiceEventType.SESSION_CLOSED, reconnects=self.reconnects)
 
 
 async def _anext_or_none(iterator: AsyncIterator[AudioChunk]) -> AudioChunk | None:

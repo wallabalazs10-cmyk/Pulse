@@ -23,7 +23,6 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
-
 from app.brain.errors import ToolFailed
 from app.brain.intent import ExecutionContext
 from app.common.database import Database
@@ -463,10 +462,10 @@ async def test_the_port_without_a_follow_up_behaves_as_before() -> None:
 # POST /v1/memories indexes after the response
 # ---------------------------------------------------------------------------
 def test_the_save_route_indexes_after_the_response_through_the_callers_session() -> None:
-    from fastapi.testclient import TestClient
-
     from app.api import dependencies
     from app.main import create_app
+    from fastapi.testclient import TestClient
+
     from tests.test_memory_routes import MEMORY as ROUTE_MEMORY
     from tests.test_memory_routes import USER as ROUTE_USER
     from tests.test_memory_routes import FakeSession as RouteSession

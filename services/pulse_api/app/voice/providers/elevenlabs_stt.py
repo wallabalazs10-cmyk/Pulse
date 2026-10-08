@@ -196,15 +196,11 @@ class ElevenLabsSTTProvider:
         pump: asyncio.Task[None] | None = None
 
         try:
-            pump = asyncio.ensure_future(
-                self._pump_audio(socket, audio, prior_text=prior_text)
-            )
+            pump = asyncio.ensure_future(self._pump_audio(socket, audio, prior_text=prior_text))
 
             while True:
                 try:
-                    raw = await asyncio.wait_for(
-                        socket.recv(), timeout=self._idle_timeout
-                    )
+                    raw = await asyncio.wait_for(socket.recv(), timeout=self._idle_timeout)
                 except TimeoutError as exc:
                     logger.warning(
                         "elevenlabs.stt: no message from transcriber for %.0fs "
@@ -246,7 +242,7 @@ class ElevenLabsSTTProvider:
             # pending task for its exception would raise InvalidStateError and
             # turn a normal finish into a crash.
             if pump.done() and pump.exception() is not None:
-                raise pump.exception()  # noqa: RSE102 - re-raise the pump's failure
+                raise pump.exception()
 
         finally:
             if pump is not None and not pump.done():
@@ -366,9 +362,7 @@ class ElevenLabsSTTProvider:
         )
 
     # ------------------------------------------------------------------
-    async def _open(
-        self, audio_format: AudioFormat | None, *, language: str | None = None
-    ) -> Any:
+    async def _open(self, audio_format: AudioFormat | None, *, language: str | None = None) -> Any:
         """Open the provider socket.
 
         The credential travels in a header, never in the URL: query strings end
@@ -427,9 +421,7 @@ class ElevenLabsSTTProvider:
             )
 
 
-def _provider_failure(
-    kind_name: object, message: dict[str, Any]
-) -> VoiceUnavailableError | None:
+def _provider_failure(kind_name: object, message: dict[str, Any]) -> VoiceUnavailableError | None:
     """A typed failure for a documented provider error frame, else ``None``.
 
     The provider's own explanation is logged -- it names the rejected thing
@@ -440,15 +432,21 @@ def _provider_failure(
         return None
     if kind_name in MSG_AUTH_ERRORS:
         reason, retryable, detail = (
-            VoiceUnavailableReason.NOT_CONFIGURED, False, "Transcriber rejected the credential."
+            VoiceUnavailableReason.NOT_CONFIGURED,
+            False,
+            "Transcriber rejected the credential.",
         )
     elif kind_name in MSG_INPUT_ERRORS:
         reason, retryable, detail = (
-            VoiceUnavailableReason.INVALID_AUDIO, False, "Transcriber rejected the audio input."
+            VoiceUnavailableReason.INVALID_AUDIO,
+            False,
+            "Transcriber rejected the audio input.",
         )
     elif kind_name in MSG_QUOTA_ERRORS:
         reason, retryable, detail = (
-            VoiceUnavailableReason.RATE_LIMITED, False, "Transcriber quota or limit exceeded."
+            VoiceUnavailableReason.RATE_LIMITED,
+            False,
+            "Transcriber quota or limit exceeded.",
         )
     elif kind_name in MSG_REQUEST_ERRORS:
         reason, retryable, detail = (
@@ -458,7 +456,9 @@ def _provider_failure(
         )
     elif kind_name in MSG_GENERIC_ERRORS or kind_name.endswith("_error"):
         reason, retryable, detail = (
-            VoiceUnavailableReason.PROVIDER_ERROR, False, "Transcriber reported an error."
+            VoiceUnavailableReason.PROVIDER_ERROR,
+            False,
+            "Transcriber reported an error.",
         )
     else:
         return None

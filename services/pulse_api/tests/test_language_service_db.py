@@ -13,13 +13,13 @@ from collections.abc import AsyncIterator, Iterator
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
-
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
 from app.conversation.repository import ASSISTANT_ROLE, USER_ROLE, ConversationRepository
 from app.language.service import LanguageService, UnsupportedLanguageError
+from pydantic import SecretStr
+
 from tests.test_rls_policies import _apply_migrations
 
 TEST_DSN = os.environ.get("TEST_DATABASE_URL", "").strip()
@@ -176,9 +176,7 @@ async def test_a_transcriber_language_beats_text_detection(
     """The transcriber heard the audio; a transcript may have lost the evidence."""
     user_id = await _user(database)
     async with database.authenticated_session(user_id) as session:
-        turn = await LanguageService(session).resolve_turn(
-            ENGLISH, transcribed_language="hu"
-        )
+        turn = await LanguageService(session).resolve_turn(ENGLISH, transcribed_language="hu")
 
     assert turn.input_language == "hu"
 

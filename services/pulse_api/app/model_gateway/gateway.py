@@ -18,7 +18,6 @@ and never a ``response_completed``.
 from __future__ import annotations
 
 import logging
-
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -119,6 +118,7 @@ class ModelGateway:
         self._guard()
         with metrics.timer(ROUTING_OVERHEAD):
             adapter = self._router.select(request)
+
         async def attempt() -> ModelResponse:
             with metrics.timer("model_generate_ms", provider=adapter.provider_id):
                 return await adapter.generate(request)
@@ -130,8 +130,9 @@ class ModelGateway:
             # restarting would replay it.
             response = await retry(
                 attempt,
-                is_retryable=lambda error: isinstance(error, ModelUnavailableError)
-                and error.retryable,
+                is_retryable=lambda error: (
+                    isinstance(error, ModelUnavailableError) and error.retryable
+                ),
                 policy=self._policy,
                 idempotent=True,
             )
@@ -180,16 +181,15 @@ class ModelGateway:
             adapter = self._router.select(request)
 
         async def attempt() -> dict[str, Any]:
-            with metrics.timer(
-                "model_structured_output_ms", provider=adapter.provider_id
-            ):
+            with metrics.timer("model_structured_output_ms", provider=adapter.provider_id):
                 return await adapter.structured_output(request, schema)
 
         try:
             document = await retry(
                 attempt,
-                is_retryable=lambda error: isinstance(error, ModelUnavailableError)
-                and error.retryable,
+                is_retryable=lambda error: (
+                    isinstance(error, ModelUnavailableError) and error.retryable
+                ),
                 policy=self._policy,
                 idempotent=True,
             )
@@ -263,11 +263,7 @@ class ModelGateway:
                 elif chunk.type is ChunkType.FINISH:
                     yield response_completed(
                         trace_id,
-                        state=(
-                            chunk.finish_reason.value
-                            if chunk.finish_reason
-                            else "COMPLETE"
-                        ),
+                        state=(chunk.finish_reason.value if chunk.finish_reason else "COMPLETE"),
                     )
         except ModelUnavailableError as exc:
             yield error(trace_id, exc.brain_error_code, exc.user_message)

@@ -12,16 +12,15 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from httpx import Response
-
 from app.api import dependencies
 from app.brain.events import response_completed, response_started, text_delta
 from app.conversation.errors import ConversationNotFoundError
 from app.conversation.repository import ASSISTANT_ROLE, USER_ROLE, Conversation, Turn
 from app.conversation.service import TurnResult
 from app.main import create_app
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
 
 
 def request_without_body_on_bodyless_methods(
@@ -48,9 +47,7 @@ TRACE = "33333333-3333-4333-8333-333333333333"
 
 def conversation() -> Conversation:
     now = datetime.now(tz=UTC)
-    return Conversation(
-        id=CONVERSATION, title="Test", started_at=now, last_activity_at=now
-    )
+    return Conversation(id=CONVERSATION, title="Test", started_at=now, last_activity_at=now)
 
 
 def turn(role: str, content: str) -> Turn:
@@ -156,14 +153,10 @@ def client() -> Iterator[tuple[TestClient, FastAPI]]:
         ("post", f"/v1/streams/{uuid4()}/cancel"),
     ],
 )
-def test_every_conversation_route_requires_authentication(
-    method: str, path: str
-) -> None:
+def test_every_conversation_route_requires_authentication(method: str, path: str) -> None:
     app = create_app()
     with TestClient(app) as raw:
-        response = request_without_body_on_bodyless_methods(
-            raw, method, path, {"text": "hi"}
-        )
+        response = request_without_body_on_bodyless_methods(raw, method, path, {"text": "hi"})
 
     assert response.status_code in (401, 503)
 
@@ -226,9 +219,7 @@ def test_a_user_id_in_the_body_is_ignored(client: tuple[TestClient, FastAPI]) ->
 def test_a_turn_returns_both_sides(client: tuple[TestClient, FastAPI]) -> None:
     http, _ = client
 
-    body = http.post(
-        f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hello"}
-    ).json()
+    body = http.post(f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hello"}).json()
 
     assert body["user_turn"]["content"] == "hello"
     assert body["assistant_turn"]["content"] == "hi"
@@ -239,9 +230,7 @@ def test_an_incomplete_turn_reports_it_rather_than_faking_an_answer() -> None:
     """No truncated reply dressed up as a whole one."""
     http, _ = next(client_with(FakeService(completed=False)))
 
-    body = http.post(
-        f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hello"}
-    ).json()
+    body = http.post(f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hello"}).json()
 
     assert body["completed"] is False
     assert body["assistant_turn"] is None
@@ -261,9 +250,7 @@ def test_the_request_id_is_returned_in_a_header(
     """Needed so a client can cancel a stream it has just started."""
     http, _ = client
 
-    response = http.post(
-        f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hi"}
-    )
+    response = http.post(f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hi"})
 
     assert UUID(response.headers["X-Request-Id"])
 

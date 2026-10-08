@@ -17,11 +17,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from app.common.env_registry import (
     CLIENT_BUILD_ONLY,
     REGISTRY,
-    Scope,
     client_safe_names,
     server_only_names,
 )
@@ -134,9 +132,7 @@ def test_no_server_only_variable_appears_in_client() -> None:
             if name in content:
                 offences.append(f"{path.relative_to(REPO_ROOT)} references {name}")
 
-    assert not offences, "server-only configuration leaked into the client: " + "; ".join(
-        offences
-    )
+    assert not offences, "server-only configuration leaked into the client: " + "; ".join(offences)
 
 
 @requires_repo

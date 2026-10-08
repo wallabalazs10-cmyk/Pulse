@@ -26,8 +26,6 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
-from pydantic import SecretStr
-
 from app.brain import routing
 from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
@@ -49,6 +47,7 @@ from app.memory.brain_port import BrainMemoryPort
 from app.model_gateway.contracts import ModelRequest
 from app.permissions.capabilities import Capability, PermissionState, evaluate
 from app.security.injection import FENCE_OPEN
+from pydantic import SecretStr
 
 USER = uuid4()
 CONVERSATION = uuid4()
@@ -191,9 +190,7 @@ class CapturingGateway:
 
 
 def context() -> ExecutionContext:
-    return ExecutionContext(
-        request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION
-    )
+    return ExecutionContext(request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION)
 
 
 def information_intent(goal: str = "did the bridge reopen?") -> Intent:
@@ -234,7 +231,10 @@ def brain_with(
         ports.memory = BrainMemoryPort(FakeDatabase(), USER, object())  # type: ignore[assignment,arg-type]
     if context_resolver:
         ports.context = SessionScopedContextResolver(  # type: ignore[assignment]
-            FakeDatabase(), USER, object(), layers=CONVERSATION_CONTEXT_LAYERS  # type: ignore[arg-type]
+            FakeDatabase(),
+            USER,
+            object(),
+            layers=CONVERSATION_CONTEXT_LAYERS,  # type: ignore[arg-type]
         )
     return BrainOrchestrator(FakePermissions(granted), ports), model  # type: ignore[arg-type]
 
@@ -285,9 +285,7 @@ async def test_an_information_turn_invokes_the_existing_provider() -> None:
 async def test_knowledge_is_retrieved_exactly_once_per_turn() -> None:
     """One turn, one search. A second retrieval path would show up here."""
     provider = Provider()
-    brain, _ = brain_with(
-        provider, intent=information_intent(), memory=True, context_resolver=True
-    )
+    brain, _ = brain_with(provider, intent=information_intent(), memory=True, context_resolver=True)
 
     with MemorySeam() as memory:
         async for _ in brain.stream("did the bridge reopen?", context()):
@@ -310,7 +308,9 @@ async def test_a_conversation_turn_never_looks_anything_up() -> None:
 
 async def test_a_blank_goal_reaches_no_provider() -> None:
     provider = Provider()
-    brain, _ = brain_with(provider, intent=Intent(goal="   ", request_types=(RequestType.INFORMATION,)))
+    brain, _ = brain_with(
+        provider, intent=Intent(goal="   ", request_types=(RequestType.INFORMATION,))
+    )
 
     await brain.handle("   ", context())
 
@@ -509,9 +509,7 @@ async def test_the_transcript_still_reaches_the_model_exactly_once() -> None:
         pass
 
     assert model.request is not None
-    whole = model.request.system + "\n".join(
-        message.content for message in model.request.messages
-    )
+    whole = model.request.system + "\n".join(message.content for message in model.request.messages)
     assert whole.count(HISTORY_TEXT) == 1
 
 
@@ -592,9 +590,7 @@ def test_the_production_factory_builds_a_real_source() -> None:
 def test_the_production_factory_without_a_key_yields_no_source() -> None:
     """An honest absence: the wiring is identical, and every lookup reports
     itself unavailable rather than quietly returning nothing."""
-    settings = Settings(
-        _env_file=None, knowledge_provider="tavily", knowledge_api_key=None
-    )
+    settings = Settings(_env_file=None, knowledge_provider="tavily", knowledge_api_key=None)
 
     gateway = build_knowledge_gateway(settings)
 
@@ -618,8 +614,6 @@ async def test_the_context_engine_performs_no_live_lookup() -> None:
 
     from app.context.contracts import ContextLayer
 
-    external = next(
-        result for result in bundle.layers if result.layer is ContextLayer.EXTERNAL
-    )
+    external = next(result for result in bundle.layers if result.layer is ContextLayer.EXTERNAL)
     assert external.items == ()
     assert external.unavailable is ContextUnavailableReason.NOT_IMPLEMENTED

@@ -17,9 +17,15 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
-
-from app.brain.events import BrainEvent, ErrorCode, EventType, error
-from app.brain.events import response_completed, response_started, text_delta
+from app.brain.events import (
+    BrainEvent,
+    ErrorCode,
+    EventType,
+    error,
+    response_completed,
+    response_started,
+    text_delta,
+)
 from app.brain.intent import ExecutionContext, Intent
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation
@@ -57,9 +63,7 @@ class ScriptedGenerator:
 
 
 def context() -> ExecutionContext:
-    return ExecutionContext(
-        request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION
-    )
+    return ExecutionContext(request_id=uuid4(), user_id=USER, conversation_id=CONVERSATION)
 
 
 def brain_with(generator: object) -> BrainOrchestrator:
@@ -139,9 +143,7 @@ async def test_a_generator_failure_never_yields_completion() -> None:
 async def test_a_provider_error_event_passes_through_unchanged() -> None:
     ctx = context()
     brain = brain_with(
-        ScriptedGenerator(
-            error(ctx.trace_id, ErrorCode.PROVIDER_UNAVAILABLE, "model is down")
-        )
+        ScriptedGenerator(error(ctx.trace_id, ErrorCode.PROVIDER_UNAVAILABLE, "model is down"))
     )
 
     events = [event async for event in brain.stream("hi", ctx)]
@@ -190,9 +192,7 @@ async def test_a_missing_permission_streams_an_explanation_not_an_error() -> Non
 
     class MemoryIntent:
         async def extract(self, text: str, ctx: ExecutionContext) -> Intent:
-            return Intent(
-                goal=text, request_types=(RequestType.MEMORY_RETRIEVAL,)
-            )
+            return Intent(goal=text, request_types=(RequestType.MEMORY_RETRIEVAL,))
 
     ctx = context()
     brain = BrainOrchestrator(
@@ -209,9 +209,7 @@ async def test_a_missing_permission_streams_an_explanation_not_an_error() -> Non
     assert EventType.ERROR not in types
     assert types[-1] is EventType.RESPONSE_COMPLETED
     body = "".join(
-        event.payload.get("text", "")
-        for event in events
-        if event.type is EventType.TEXT_DELTA
+        event.payload.get("text", "") for event in events if event.type is EventType.TEXT_DELTA
     )
     assert "LONG_TERM_MEMORY" in body
 
@@ -253,7 +251,7 @@ def test_history_is_replayed_in_pulse_message_shape() -> None:
         history=[turn(USER_ROLE, "first"), turn(ASSISTANT_ROLE, "second")],
     )
 
-    messages = generator._build_messages(Intent(goal="third"))  # noqa: SLF001
+    messages = generator._build_messages(Intent(goal="third"))
 
     assert [(m.role, m.content) for m in messages] == [
         ("user", "first"),
@@ -267,7 +265,7 @@ def test_empty_history_still_carries_the_current_goal() -> None:
 
     generator = ModelResponseGenerator(gateway=None, history=[])  # type: ignore[arg-type]
 
-    messages = generator._build_messages(Intent(goal="hello"))  # noqa: SLF001
+    messages = generator._build_messages(Intent(goal="hello"))
 
     assert [(m.role, m.content) for m in messages] == [("user", "hello")]
 
@@ -281,7 +279,7 @@ def test_blank_turns_are_not_replayed() -> None:
         history=[turn(USER_ROLE, "   "), turn(ASSISTANT_ROLE, "real")],
     )
 
-    messages = generator._build_messages(Intent(goal="next"))  # noqa: SLF001
+    messages = generator._build_messages(Intent(goal="next"))
 
     assert all(message.content.strip() for message in messages)
 
@@ -330,9 +328,7 @@ async def test_an_empty_gathering_leaves_the_request_unchanged() -> None:
 async def test_gathered_context_reaches_the_system_prompt() -> None:
     from app.conversation.generation import SYSTEM_PROMPT
 
-    request = await _request_for(
-        GatheredInformation(context_summary="they were planning a trip")
-    )
+    request = await _request_for(GatheredInformation(context_summary="they were planning a trip"))
 
     assert request.system.startswith(SYSTEM_PROMPT)  # type: ignore[attr-defined]
     assert "they were planning a trip" in request.system  # type: ignore[attr-defined]
@@ -356,9 +352,7 @@ async def test_blank_gathered_items_are_not_rendered() -> None:
     """An empty string from a port must not become an empty bullet."""
     from app.conversation.generation import SYSTEM_PROMPT
 
-    request = await _request_for(
-        GatheredInformation(context_summary="   ", memories=("", "  "))
-    )
+    request = await _request_for(GatheredInformation(context_summary="   ", memories=("", "  ")))
 
     assert request.system == SYSTEM_PROMPT  # type: ignore[attr-defined]
 

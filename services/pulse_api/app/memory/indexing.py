@@ -77,9 +77,7 @@ class MemoryIndexer:
 
     __slots__ = ("_embeddings", "_session")
 
-    def __init__(
-        self, session: AuthenticatedSession, embeddings: EmbeddingGateway
-    ) -> None:
+    def __init__(self, session: AuthenticatedSession, embeddings: EmbeddingGateway) -> None:
         self._session = session
         self._embeddings = embeddings
 
@@ -123,9 +121,7 @@ class MemoryIndexer:
         skipped = len(pending) - len(indexable)
 
         if not indexable:
-            return IndexingResult(
-                indexed=0, failed=skipped, remaining=await self._pending_count()
-            )
+            return IndexingResult(indexed=0, failed=skipped, remaining=await self._pending_count())
 
         try:
             batch = await self._embeddings.embed([text for _, text in indexable])

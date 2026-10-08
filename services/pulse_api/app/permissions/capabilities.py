@@ -79,8 +79,7 @@ CAPABILITY_PURPOSES: Final[dict[Capability, str]] = {
         "request and is not recorded continuously."
     ),
     Capability.LONG_TERM_MEMORY: (
-        "Remember things across conversations. Every memory can be inspected, "
-        "edited and deleted."
+        "Remember things across conversations. Every memory can be inspected, edited and deleted."
     ),
     Capability.FILES: "Read files you explicitly share with Pulse.",
     Capability.CALENDAR: "Read your calendar to answer questions about your schedule.",
@@ -124,9 +123,7 @@ class PermissionDecision:
         return self.allowed
 
 
-def evaluate(
-    capability: Capability, state: PermissionState | None
-) -> PermissionDecision:
+def evaluate(capability: Capability, state: PermissionState | None) -> PermissionDecision:
     """Decide whether ``capability`` may be used, given its stored ``state``.
 
     Fail-closed in three separate ways, because each covers a different
@@ -168,14 +165,8 @@ def evaluate(
             state=state,
         )
 
-    reason = (
-        DecisionReason.PAUSED
-        if state is PermissionState.PAUSED
-        else DecisionReason.DENIED
-    )
-    return PermissionDecision(
-        capability=capability, allowed=False, reason=reason, state=state
-    )
+    reason = DecisionReason.PAUSED if state is PermissionState.PAUSED else DecisionReason.DENIED
+    return PermissionDecision(capability=capability, allowed=False, reason=reason, state=state)
 
 
 def is_allowed(capability: Capability, state: PermissionState | None) -> bool:

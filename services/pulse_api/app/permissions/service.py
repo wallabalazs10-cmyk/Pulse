@@ -15,7 +15,6 @@ from datetime import datetime
 from typing import Final
 
 from app.common.database import AuthenticatedSession
-from app.telemetry.validation import TrustSignal, record_trust_signal
 from app.permissions.capabilities import (
     Capability,
     PermissionDecision,
@@ -26,6 +25,7 @@ from app.permissions.capabilities import (
     purpose_of,
 )
 from app.permissions.errors import CapabilityUnavailableError
+from app.telemetry.validation import TrustSignal, record_trust_signal
 
 #: Scope used when a caller does not specify one.
 DEFAULT_SCOPE: Final = PermissionScope.GLOBAL
@@ -65,8 +65,7 @@ class PermissionCenter:
         :func:`evaluate` treats both as a denial anyway.
         """
         value = await self._session.fetchval(
-            "select state from permissions "
-            "where user_id = $1 and capability = $2 and scope = $3",
+            "select state from permissions where user_id = $1 and capability = $2 and scope = $3",
             self._session.user_id,
             capability.value,
             scope.value,
@@ -105,9 +104,7 @@ class PermissionCenter:
                     capability=capability,
                     scope=DEFAULT_SCOPE,
                     state=(
-                        PermissionState(row["state"])
-                        if row is not None
-                        else PermissionState.DENIED
+                        PermissionState(row["state"]) if row is not None else PermissionState.DENIED
                     ),
                     granted_at=row["granted_at"] if row is not None else None,
                     updated_at=row["updated_at"] if row is not None else None,
@@ -143,9 +140,7 @@ class PermissionCenter:
                 f"{capability.value} is not available in this version."
             )
 
-        granted_at_sql = (
-            "now()" if state is not PermissionState.DENIED else "null"
-        )
+        granted_at_sql = "now()" if state is not PermissionState.DENIED else "null"
         row = await self._session.fetchrow(
             f"""
             insert into permissions (user_id, capability, scope, state, granted_at)

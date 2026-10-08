@@ -7,7 +7,6 @@ the guarantee that no secret value leaks into an error, a repr or a dump.
 from __future__ import annotations
 
 import pytest
-
 from app.common.config import ConfigurationError, Settings, get_settings
 from app.common.env_registry import (
     CLIENT_BUILD_ONLY,

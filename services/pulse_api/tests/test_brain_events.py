@@ -8,7 +8,6 @@ fixed target rather than each inventing one.
 from __future__ import annotations
 
 import pytest
-
 from app.brain.events import (
     BrainEvent,
     ErrorCode,
@@ -84,9 +83,7 @@ def test_an_error_event_carries_a_machine_code_and_a_human_message() -> None:
 
 
 def test_error_events_accept_extra_context() -> None:
-    event = error(
-        TRACE, ErrorCode.PERMISSION_REQUIRED, "need permission", capability="MICROPHONE"
-    )
+    event = error(TRACE, ErrorCode.PERMISSION_REQUIRED, "need permission", capability="MICROPHONE")
 
     assert event.payload["capability"] == "MICROPHONE"
 

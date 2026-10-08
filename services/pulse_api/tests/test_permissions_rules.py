@@ -12,7 +12,6 @@ permission is missing, so the denial cases matter more than the grants.
 from __future__ import annotations
 
 import pytest
-
 from app.permissions.capabilities import (
     CAPABILITY_PURPOSES,
     GRANTING_STATES,
@@ -69,11 +68,9 @@ def test_missing_permission_denies(capability: Capability) -> None:
 def test_missing_permission_is_distinguishable_from_refusal(
     capability: Capability,
 ) -> None:
-    """"Never asked" and "asked and refused" both deny, but are diagnosable."""
+    """ "Never asked" and "asked and refused" both deny, but are diagnosable."""
     assert evaluate(capability, None).reason is DecisionReason.NOT_GRANTED
-    assert (
-        evaluate(capability, PermissionState.DENIED).reason is DecisionReason.DENIED
-    )
+    assert evaluate(capability, PermissionState.DENIED).reason is DecisionReason.DENIED
 
 
 @pytest.mark.parametrize("capability", AVAILABLE)
@@ -132,8 +129,8 @@ def test_capabilities_match_the_database_constraint() -> None:
     Read from the migration rather than restated, so the test fails when either
     side changes alone.
     """
-    from pathlib import Path
     import re
+    from pathlib import Path
 
     migration = (
         Path(__file__).resolve().parents[3]
@@ -149,8 +146,8 @@ def test_capabilities_match_the_database_constraint() -> None:
 
 
 def test_states_and_scopes_match_the_database_constraints() -> None:
-    from pathlib import Path
     import re
+    from pathlib import Path
 
     migration = (
         Path(__file__).resolve().parents[3]

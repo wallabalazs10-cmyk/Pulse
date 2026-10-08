@@ -9,13 +9,25 @@ answered aloud.
 from __future__ import annotations
 
 import pytest
-
 from app.voice import languages
 from app.voice.languages import TTS_MODEL
 
 CANONICAL = (
-    "en", "hu", "de", "fr", "es", "it", "pt",
-    "nl", "pl", "cs", "sk", "ro", "uk", "tr", "ru",
+    "en",
+    "hu",
+    "de",
+    "fr",
+    "es",
+    "it",
+    "pt",
+    "nl",
+    "pl",
+    "cs",
+    "sk",
+    "ro",
+    "uk",
+    "tr",
+    "ru",
 )
 
 
@@ -71,9 +83,7 @@ def test_the_late_added_languages_are_present(code: str) -> None:
         (None, None),
     ],
 )
-def test_tags_are_normalised_to_the_primary_subtag(
-    raw: str | None, expected: str | None
-) -> None:
+def test_tags_are_normalised_to_the_primary_subtag(raw: str | None, expected: str | None) -> None:
     """Providers and users both supply varying forms; normalise once."""
     assert languages.normalise(raw) == expected
 
@@ -123,9 +133,7 @@ def test_substitution_is_always_disclosed_when_it_happens() -> None:
     """Sweeps the matrix: answering in a different language is never silent."""
     for detected in (*CANONICAL, "ja", None):
         for preferred in ("hu", None, "ja"):
-            resolved, substituted = languages.resolve_output_language(
-                detected, preferred
-            )
+            resolved, substituted = languages.resolve_output_language(detected, preferred)
             normalised = languages.normalise(detected)
             if normalised is not None and normalised != resolved:
                 assert substituted is True, f"{detected}/{preferred} hid a switch"

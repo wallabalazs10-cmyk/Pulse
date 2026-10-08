@@ -9,7 +9,6 @@ from __future__ import annotations
 from uuid import UUID
 
 import pytest
-
 from app.context.budget import (
     CHARS_PER_TOKEN,
     LAYER_SHARE,
@@ -66,9 +65,7 @@ def test_authority_cannot_be_set_by_a_caller() -> None:
 
 def test_retrieved_memory_is_never_authoritative() -> None:
     """However high it ranked. A confident retrieval is still a retrieval."""
-    strong = ContextItem(
-        layer=ContextLayer.LONG_TERM_MEMORY, text="x", relevance=0.99
-    )
+    strong = ContextItem(layer=ContextLayer.LONG_TERM_MEMORY, text="x", relevance=0.99)
 
     assert strong.authority is ContextAuthority.RECALLED
 
@@ -107,10 +104,9 @@ def test_each_layer_gets_a_share() -> None:
 # Truncation order
 # ---------------------------------------------------------------------------
 def test_memory_is_dropped_before_history() -> None:
-    items = (
-        [item(ContextLayer.RECENT_HISTORY, "H" * 200, i) for i in range(5)]
-        + [item(ContextLayer.LONG_TERM_MEMORY, "M" * 200, 20 + i) for i in range(5)]
-    )
+    items = [item(ContextLayer.RECENT_HISTORY, "H" * 200, i) for i in range(5)] + [
+        item(ContextLayer.LONG_TERM_MEMORY, "M" * 200, 20 + i) for i in range(5)
+    ]
 
     allocation = allocate(items, budget_tokens=600)
 
@@ -197,10 +193,9 @@ def test_the_kept_set_is_returned_in_priority_order() -> None:
 
 
 def test_allocation_is_deterministic() -> None:
-    items = (
-        [item(ContextLayer.RECENT_HISTORY, "H" * 200, i) for i in range(5)]
-        + [item(ContextLayer.LONG_TERM_MEMORY, "M" * 200, 20 + i) for i in range(5)]
-    )
+    items = [item(ContextLayer.RECENT_HISTORY, "H" * 200, i) for i in range(5)] + [
+        item(ContextLayer.LONG_TERM_MEMORY, "M" * 200, 20 + i) for i in range(5)
+    ]
 
     first = allocate(list(items), budget_tokens=400)
     second = allocate(list(items), budget_tokens=400)
@@ -237,7 +232,5 @@ def test_an_impossible_budget_keeps_only_the_current_turn() -> None:
 
     allocation = allocate(items, budget_tokens=5)
 
-    assert [kept.layer for kept in allocation.kept] == [
-        ContextLayer.ACTIVE_CONVERSATION
-    ]
+    assert [kept.layer for kept in allocation.kept] == [ContextLayer.ACTIVE_CONVERSATION]
     assert len(allocation.dropped) == 2

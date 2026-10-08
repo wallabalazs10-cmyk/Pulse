@@ -21,13 +21,12 @@ from uuid import uuid4
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.jwks import JwksCache
 from app.auth.tokens import AccessTokenVerifier, extract_bearer_token
 from app.common.config import Settings
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 ISSUER = "https://project-ref.supabase.co/auth/v1"
 AUDIENCE = "authenticated"
@@ -130,9 +129,7 @@ async def test_session_id_is_captured_when_present(
     verifier: AccessTokenVerifier, key_pair: tuple[rsa.RSAPrivateKey, dict[str, Any]]
 ) -> None:
     private_key, _ = key_pair
-    token = make_token(
-        private_key, subject=str(uuid4()), extra={"session_id": "sess-123"}
-    )
+    token = make_token(private_key, subject=str(uuid4()), extra={"session_id": "sess-123"})
 
     identity = await verifier.verify(token)
 
@@ -144,9 +141,7 @@ async def test_identity_repr_hides_the_session(
 ) -> None:
     """Identities end up in logs and tracebacks; the session must not."""
     private_key, _ = key_pair
-    token = make_token(
-        private_key, subject=str(uuid4()), extra={"session_id": "sess-secret"}
-    )
+    token = make_token(private_key, subject=str(uuid4()), extra={"session_id": "sess-secret"})
 
     identity = await verifier.verify(token)
 
@@ -254,9 +249,7 @@ async def test_hmac_token_signed_with_the_public_key_is_rejected(
         ).encode()
     )
     signing_input = header + b"." + payload
-    signature = b64(
-        hmac.new(public_pem.encode(), signing_input, hashlib.sha256).digest()
-    )
+    signature = b64(hmac.new(public_pem.encode(), signing_input, hashlib.sha256).digest())
     token = (signing_input + b"." + signature).decode()
 
     with pytest.raises(InvalidCredentialsError):
@@ -295,9 +288,7 @@ async def test_token_without_key_id_is_rejected(
 
 
 @pytest.mark.parametrize("garbage", ["", "abc", "a.b", "a.b.c", "...", "Bearer"])
-async def test_garbage_is_rejected(
-    verifier: AccessTokenVerifier, garbage: str
-) -> None:
+async def test_garbage_is_rejected(verifier: AccessTokenVerifier, garbage: str) -> None:
     with pytest.raises((InvalidCredentialsError, SigningKeyUnavailableError)):
         await verifier.verify(garbage)
 

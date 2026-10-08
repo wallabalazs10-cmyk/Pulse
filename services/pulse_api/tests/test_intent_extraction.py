@@ -21,7 +21,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-
 from app.brain.intent import Confidence, Entity, ExecutionContext, Intent, RequestType
 from app.conversation.extraction import (
     EXTRACTION_PROMPT,

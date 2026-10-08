@@ -53,9 +53,7 @@ class BrainKnowledgePort:
         """The most recent failure, for the trace."""
         return self._last_error
 
-    async def query(
-        self, intent: Intent, context: ExecutionContext
-    ) -> tuple[str, ...]:
+    async def query(self, intent: Intent, context: ExecutionContext) -> tuple[str, ...]:
         """Retrieve live information for an intent."""
         self._last_error = None
 
@@ -68,9 +66,7 @@ class BrainKnowledgePort:
                 KnowledgeQuery(
                     text=goal,
                     domain=KnowledgeDomain.GENERAL_WEB,
-                    freshness=_FRESHNESS.get(
-                        intent.freshness_requirement, FreshnessWindow.ANY
-                    ),
+                    freshness=_FRESHNESS.get(intent.freshness_requirement, FreshnessWindow.ANY),
                     locale=intent.language,
                     max_results=self._max_results,
                 )

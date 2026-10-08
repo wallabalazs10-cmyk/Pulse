@@ -44,18 +44,18 @@ from app.api.routes import (
     tools,
     voice,
 )
-from app.common.env_registry import missing_required
-from app.common.config import SERVICE_NAME, SERVICE_VERSION, ConfigurationError, get_settings
 from app.auth.tokens import AccessTokenVerifier
+from app.common.config import SERVICE_NAME, SERVICE_VERSION, ConfigurationError, get_settings
 from app.common.database import Database, DatabaseNotConfiguredError
+from app.common.env_registry import missing_required
 from app.conversation.streams import StreamRegistry
-from app.voice.factory import build_stt_provider, build_tts_provider, voice_status
 from app.embedding_gateway.gateway import build_embedding_gateway
 from app.knowledge.gateway import build_knowledge_gateway
 from app.memory.indexing import wait_for_background_indexing
-from app.telemetry.logging import configure_logging
-from app.telemetry.metrics import metrics, record_provider_health
 from app.model_gateway.gateway import build_gateway
+from app.telemetry.logging import configure_logging
+from app.telemetry.metrics import record_provider_health
+from app.voice.factory import build_stt_provider, build_tts_provider, voice_status
 
 configure_logging(SERVICE_NAME)
 logger = logging.getLogger(SERVICE_NAME)
@@ -88,8 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     absent = missing_required(settings.app_env, dict(os.environ))
     if absent:
         raise RuntimeError(
-            f"Missing required configuration for {settings.app_env}: "
-            f"{', '.join(absent)}"
+            f"Missing required configuration for {settings.app_env}: {', '.join(absent)}"
         )
     database = Database(settings)
 

@@ -483,17 +483,13 @@ async def test_audio_is_announced_before_it_arrives() -> None:
     assert announcements[0].payload["encoding"] == AudioFormat().encoding.value
     assert announcements[0].payload["sample_rate_hz"] == AudioFormat().sample_rate_hz
 
-    first_audio = next(
-        index for index, item in enumerate(items) if isinstance(item, AudioChunk)
-    )
+    first_audio = next(index for index, item in enumerate(items) if isinstance(item, AudioChunk))
     assert items.index(announcements[0]) < first_audio
 
 
 async def test_a_long_chunk_is_split_to_the_transport_limit() -> None:
     oversized = b"\x01" * (MAX_AUDIO_FRAME_BYTES + 100)
-    session, _ = session_with(
-        FakeConversations(*completed_stream()), FakeTTS((oversized,))
-    )
+    session, _ = session_with(FakeConversations(*completed_stream()), FakeTTS((oversized,)))
 
     items = await run(session)
 
@@ -515,9 +511,7 @@ async def test_the_reply_text_is_streamed_before_the_audio() -> None:
         for index, item in enumerate(items)
         if isinstance(item, BrainEvent) and item.type is EventType.TEXT_DELTA
     )
-    first_audio = next(
-        index for index, item in enumerate(items) if isinstance(item, AudioChunk)
-    )
+    first_audio = next(index for index, item in enumerate(items) if isinstance(item, AudioChunk))
     assert last_text < first_audio
 
 

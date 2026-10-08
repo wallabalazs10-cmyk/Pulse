@@ -177,16 +177,12 @@ class ContextBundle:
     @property
     def authoritative(self) -> tuple[ContextItem, ...]:
         return tuple(
-            item
-            for item in self.items
-            if item.authority is ContextAuthority.AUTHORITATIVE
+            item for item in self.items if item.authority is ContextAuthority.AUTHORITATIVE
         )
 
     @property
     def recalled(self) -> tuple[ContextItem, ...]:
-        return tuple(
-            item for item in self.items if item.authority is ContextAuthority.RECALLED
-        )
+        return tuple(item for item in self.items if item.authority is ContextAuthority.RECALLED)
 
     @property
     def has_reliable_context(self) -> bool:
@@ -204,20 +200,14 @@ class ContextBundle:
         lines: list[str] = []
         for result in self.layers:
             if result.unavailable is not None:
-                lines.append(
-                    f"{result.layer.value}: unavailable ({result.unavailable.value})"
-                )
+                lines.append(f"{result.layer.value}: unavailable ({result.unavailable.value})")
             elif result.contributed:
                 suffix = f", {result.truncated} omitted" if result.truncated else ""
-                lines.append(
-                    f"{result.layer.value}: {len(result.items)} item(s){suffix}"
-                )
+                lines.append(f"{result.layer.value}: {len(result.items)} item(s){suffix}")
         return tuple(lines)
 
     def unavailable_layers(self) -> tuple[ContextLayer, ...]:
-        return tuple(
-            result.layer for result in self.layers if result.unavailable is not None
-        )
+        return tuple(result.layer for result in self.layers if result.unavailable is not None)
 
 
 @dataclass(frozen=True, slots=True)

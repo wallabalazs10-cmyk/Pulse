@@ -9,16 +9,12 @@ report as an opaque "connection closed before full header was received".
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from collections.abc import Iterator
-from uuid import UUID, uuid4
-
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from uuid import UUID
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import dependencies
 from app.api.routes.voice import encode_event
 from app.main import create_app
@@ -29,6 +25,8 @@ from app.permissions.capabilities import (
 )
 from app.voice.contracts import Transcript, TranscriptKind, VoiceEvent, VoiceEventType
 from app.voice.stt import MockSTTProvider
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 
@@ -77,9 +75,7 @@ def _install_fakes(app: FastAPI, *, granted: bool, authenticated: bool) -> None:
 
             if not authenticated:
                 raise InvalidCredentialsError("no")
-            return VerifiedIdentity(
-                user_id=USER, session_id=None, issued_at=None, expires_at=None
-            )
+            return VerifiedIdentity(user_id=USER, session_id=None, issued_at=None, expires_at=None)
 
     app.state.verifier = Verifier()
     app.state.database = FakeDatabase(granted)
@@ -94,9 +90,7 @@ def app_with(*, granted: bool = True, authenticated: bool = True) -> FastAPI:
 
 
 @contextmanager
-def client_for(
-    *, granted: bool = True, authenticated: bool = True
-) -> Iterator[TestClient]:
+def client_for(*, granted: bool = True, authenticated: bool = True) -> Iterator[TestClient]:
     """A client whose fakes survive startup.
 
     Entering `TestClient` runs the lifespan; the fakes are installed after that
@@ -121,9 +115,7 @@ def granted_app() -> Iterator[FastAPI]:
 # Encoding
 # ---------------------------------------------------------------------------
 def test_events_encode_as_json_text_frames() -> None:
-    frame = encode_event(
-        VoiceEvent(VoiceEventType.TRANSCRIPT_FINAL, "s1", {"text": "hello"})
-    )
+    frame = encode_event(VoiceEvent(VoiceEventType.TRANSCRIPT_FINAL, "s1", {"text": "hello"}))
     body = json.loads(frame)
 
     assert body == {"type": "transcript_final", "session_id": "s1", "text": "hello"}
@@ -156,9 +148,7 @@ def test_an_unauthenticated_socket_is_accepted_then_told_why() -> None:
     accept first and send a typed ``error`` frame instead.
     """
     with client_for(authenticated=False) as client:
-        with client.websocket_connect(
-            "/v1/voice/session?access_token=bad"
-        ) as socket:
+        with client.websocket_connect("/v1/voice/session?access_token=bad") as socket:
             event = json.loads(socket.receive_text())
 
     assert event["type"] == "error"
@@ -169,9 +159,7 @@ def test_an_unauthenticated_socket_is_accepted_then_told_why() -> None:
 def test_a_missing_microphone_permission_is_reported_after_acceptance() -> None:
     """A denied microphone is a reason the client can show, not a dropped socket."""
     with client_for(granted=False) as client:
-        with client.websocket_connect(
-            "/v1/voice/session?access_token=good"
-        ) as socket:
+        with client.websocket_connect("/v1/voice/session?access_token=good") as socket:
             event = json.loads(socket.receive_text())
 
     assert event["type"] == "error"
@@ -181,9 +169,7 @@ def test_a_missing_microphone_permission_is_reported_after_acceptance() -> None:
 
 def test_a_permitted_session_opens_and_streams() -> None:
     with client_for(granted=True) as client:
-        with client.websocket_connect(
-            "/v1/voice/session?access_token=good"
-        ) as socket:
+        with client.websocket_connect("/v1/voice/session?access_token=good") as socket:
             first = json.loads(socket.receive_text())
             assert first["type"] == "session_started"
 
@@ -200,9 +186,7 @@ def test_a_permitted_session_opens_and_streams() -> None:
 
 def test_an_interrupt_control_frame_stops_the_session() -> None:
     with client_for(granted=True) as client:
-        with client.websocket_connect(
-            "/v1/voice/session?access_token=good"
-        ) as socket:
+        with client.websocket_connect("/v1/voice/session?access_token=good") as socket:
             socket.receive_text()
             socket.send_text(json.dumps({"type": "interrupt"}))
             messages = []

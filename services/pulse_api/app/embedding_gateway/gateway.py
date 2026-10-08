@@ -46,9 +46,7 @@ class EmbeddingCircuitBreaker:
     cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS
     probe_successes_required: int = DEFAULT_PROBE_SUCCESSES
 
-    _state: EmbeddingHealthState = field(
-        default=EmbeddingHealthState.HEALTHY, init=False
-    )
+    _state: EmbeddingHealthState = field(default=EmbeddingHealthState.HEALTHY, init=False)
     _failures: int = field(default=0, init=False)
     _probes: int = field(default=0, init=False)
     _opened_at: float | None = field(default=None, init=False)

@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.common.config import SERVICE_NAME, SERVICE_VERSION, get_settings
 from app.common.env_registry import required_names
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 def test_health_returns_ok(client: TestClient) -> None:
