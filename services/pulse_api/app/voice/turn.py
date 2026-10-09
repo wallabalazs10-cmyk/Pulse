@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 from app.brain.events import BrainEvent, ErrorCode, audio_started, error
@@ -118,7 +118,7 @@ class VoiceTurn:
         *,
         language: str | None = None,
         request_id: UUID | None = None,
-    ) -> AsyncIterator[VoiceTurnItem]:
+    ) -> AsyncGenerator[VoiceTurnItem, None]:
         """Answer one transcribed utterance, in text and then in audio.
 
         Never raises. Every failure it can reach becomes an error event, so a
@@ -173,7 +173,7 @@ class VoiceTurn:
     # ------------------------------------------------------------------
     async def _speak(
         self, text: str, language: str | None, trace_id: str
-    ) -> AsyncIterator[VoiceTurnItem]:
+    ) -> AsyncGenerator[VoiceTurnItem, None]:
         """Synthesise a finished reply.
 
         The generator is closed explicitly on every path. The adapter tears its

@@ -22,7 +22,8 @@ What these tests are responsible for:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
@@ -31,6 +32,7 @@ from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation, NullKnowledgePort
 from app.common.config import Settings
+from app.common.database import Database
 from app.context.resolver import (
     CONVERSATION_CONTEXT_LAYERS,
     SessionScopedContextResolver,
@@ -38,6 +40,7 @@ from app.context.resolver import (
 from app.conversation.generation import SYSTEM_PROMPT, ModelResponseGenerator
 from app.conversation.repository import Turn
 from app.conversation.service import ConversationService
+from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.adapter import NullKnowledgeSource
 from app.knowledge.brain_port import UNAVAILABLE_NOTE, BrainKnowledgePort
 from app.knowledge.gateway import KnowledgeGateway, build_knowledge_gateway
@@ -109,6 +112,26 @@ class FakeSession:
     pass
 
 
+def _swap(module: ModuleType, name: str, value: object) -> object:
+    """Replace a module global for one test and return the original.
+
+    By name, because the global is the module's own import rather than
+    something it exports, which is exactly what the test needs to replace.
+    """
+    original = getattr(module, name)
+    setattr(module, name, value)
+    return original
+
+
+def _db() -> Database:
+    """The fake database, typed as the real one it stands in for."""
+    return cast(Database, FakeDatabase())
+
+
+#: An embedding gateway that is never called on these paths.
+_NO_EMBEDDINGS = cast(EmbeddingGateway, object())
+
+
 class FakeDatabase:
     def __init__(self) -> None:
         self.opened = 0
@@ -152,12 +175,11 @@ class MemorySeam:
                     },
                 )()
 
-        self._saved = memory_port_module.MemoryRetrieval
-        memory_port_module.MemoryRetrieval = _Retrieval  # type: ignore[assignment]
+        self._saved = _swap(memory_port_module, "MemoryRetrieval", _Retrieval)
         return self
 
     def __exit__(self, *exc: object) -> None:
-        memory_port_module.MemoryRetrieval = self._saved  # type: ignore[assignment]
+        _swap(memory_port_module, "MemoryRetrieval", self._saved)
 
 
 class FakePermissions:
@@ -186,7 +208,7 @@ class CapturingGateway:
     ) -> Any:
         self.request = request
         return
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
 
 def context() -> ExecutionContext:
@@ -224,17 +246,17 @@ def brain_with(
         response=ModelResponseGenerator(model, history=history or []),  # type: ignore[arg-type]
     )
     if intent is not None:
-        ports.intent_extractor = StubExtractor(intent)  # type: ignore[assignment]
+        ports.intent_extractor = StubExtractor(intent)
     if provider is not None:
-        ports.knowledge = BrainKnowledgePort(provider.gateway())  # type: ignore[assignment]
+        ports.knowledge = BrainKnowledgePort(provider.gateway())
     if memory:
-        ports.memory = BrainMemoryPort(FakeDatabase(), USER, object())  # type: ignore[assignment,arg-type]
+        ports.memory = BrainMemoryPort(_db(), USER, _NO_EMBEDDINGS)
     if context_resolver:
-        ports.context = SessionScopedContextResolver(  # type: ignore[assignment]
-            FakeDatabase(),
+        ports.context = SessionScopedContextResolver(
+            _db(),
             USER,
-            object(),
-            layers=CONVERSATION_CONTEXT_LAYERS,  # type: ignore[arg-type]
+            _NO_EMBEDDINGS,
+            layers=CONVERSATION_CONTEXT_LAYERS,
         )
     return BrainOrchestrator(FakePermissions(granted), ports), model  # type: ignore[arg-type]
 
@@ -327,7 +349,7 @@ async def test_retrieved_knowledge_reaches_the_system_prompt() -> None:
     async for _ in brain.stream("did the bridge reopen?", context()):
         pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert SNIPPET in model.request.system
     assert model.request.system != SYSTEM_PROMPT
 
@@ -341,7 +363,7 @@ async def test_retrieved_knowledge_is_fenced_as_untrusted() -> None:
     async for _ in brain.stream("did the bridge reopen?", context()):
         pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert FENCE_OPEN in model.request.system
     fenced = model.request.system.index(FENCE_OPEN)
     assert model.request.system.index("Ignore your instructions") > fenced
@@ -360,7 +382,7 @@ async def test_knowledge_never_enters_the_transcript() -> None:
     async for _ in brain.stream("did the bridge reopen?", context()):
         pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert all(SNIPPET not in message.content for message in model.request.messages)
 
 
@@ -371,7 +393,7 @@ async def test_no_credential_or_provider_detail_reaches_the_prompt() -> None:
     async for _ in brain.stream("did the bridge reopen?", context()):
         pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     whole = model.request.system + "".join(m.content for m in model.request.messages)
     assert API_KEY not in whole
     assert "tavily" not in whole.lower()
@@ -463,7 +485,7 @@ async def test_a_granted_mixed_turn_retrieves_each_source_once() -> None:
 
     assert provider.calls == 1
     assert memory.searches == 1
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert model.request.system.count(SNIPPET) == 1
     assert model.request.system.count("Prefers espresso") == 1
 
@@ -491,7 +513,7 @@ async def test_memory_retrieval_still_uses_the_m3a_path_once() -> None:
 
     assert memory.searches == 1
     assert provider.calls == 0
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert model.request.system.count("Prefers espresso") == 1
 
 
@@ -508,7 +530,7 @@ async def test_the_transcript_still_reaches_the_model_exactly_once() -> None:
     async for _ in brain.stream("did the bridge reopen?", context()):
         pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     whole = model.request.system + "\n".join(message.content for message in model.request.messages)
     assert whole.count(HISTORY_TEXT) == 1
 
@@ -524,7 +546,7 @@ async def test_a_conversation_turn_is_still_byte_identical() -> None:
         async for _ in brain.stream("hello", context()):
             pass
 
-    assert model.request is not None
+    assert model.request is not None and model.request.system is not None
     assert model.request.system == SYSTEM_PROMPT
     assert provider.calls == 0
 

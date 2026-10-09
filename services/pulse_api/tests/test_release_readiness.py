@@ -52,7 +52,7 @@ def test_a_blank_value_counts_as_missing() -> None:
 
 
 def test_a_satisfied_environment_reports_nothing_missing() -> None:
-    present = {var.name: "value" for var in required_for("production")}
+    present: dict[str, str | None] = {var.name: "value" for var in required_for("production")}
 
     assert missing_required("production", present) == ()
 

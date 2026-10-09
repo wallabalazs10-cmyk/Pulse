@@ -31,6 +31,12 @@ from app.embedding_gateway.gateway import EmbeddingCircuitBreaker, EmbeddingGate
 DIMS = CANONICAL_DIMENSIONS
 
 
+def _state(breaker: EmbeddingCircuitBreaker) -> EmbeddingHealthState:
+    """Read the state afresh. A property mypy would otherwise keep narrowed
+    from the previous assert, although the breaker moved on in between."""
+    return breaker.state
+
+
 def vector(seed: float = 0.1, size: int = DIMS) -> tuple[float, ...]:
     return tuple(seed for _ in range(size))
 
@@ -231,13 +237,13 @@ def test_the_circuit_probes_after_a_real_cooldown() -> None:
     breaker.record_failure()
     breaker.record_failure()
 
-    assert breaker.state is EmbeddingHealthState.UNAVAILABLE
+    assert _state(breaker) is EmbeddingHealthState.UNAVAILABLE
     assert breaker.allows_request() is False
 
     time.sleep(0.06)
 
     assert breaker.allows_request() is True
-    assert breaker.state is EmbeddingHealthState.DEGRADED
+    assert _state(breaker) is EmbeddingHealthState.DEGRADED
 
 
 def test_probes_must_succeed_before_traffic_returns() -> None:
@@ -250,10 +256,10 @@ def test_probes_must_succeed_before_traffic_returns() -> None:
     breaker.allows_request()
 
     breaker.record_success()
-    assert breaker.state is EmbeddingHealthState.DEGRADED
+    assert _state(breaker) is EmbeddingHealthState.DEGRADED
 
     breaker.record_success()
-    assert breaker.state is EmbeddingHealthState.HEALTHY
+    assert _state(breaker) is EmbeddingHealthState.HEALTHY
 
 
 async def test_an_adapter_bug_is_reported_as_a_provider_error() -> None:

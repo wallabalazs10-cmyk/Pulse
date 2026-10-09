@@ -147,8 +147,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.knowledge_gateway = knowledge_gateway
     knowledge_status = knowledge_gateway.status()
     logger.info("Knowledge gateway ready", extra={"component": "knowledge"})
+    sources = knowledge_status.get("sources")
     record_provider_health(
-        provider=str(knowledge_status.get("sources", ["none"])[0]),
+        provider=str(sources[0]) if isinstance(sources, list) and sources else "none",
         healthy=bool(knowledge_status.get("configured")),
         component="knowledge",
     )

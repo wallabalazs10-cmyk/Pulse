@@ -51,7 +51,7 @@ class NullTTSProvider:
             "Speech synthesis arrives in TASK 10.",
             retryable=False,
         )
-        yield b""  # pragma: no cover - makes this an async generator
+        yield b""  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
     async def health(self) -> bool:
         return False

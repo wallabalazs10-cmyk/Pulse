@@ -161,7 +161,7 @@ async def test_cancellation_propagates_and_is_not_an_error() -> None:
     ctx = context()
 
     class SlowGenerator:
-        async def generate(self, intent, ctx_, info):  # type: ignore[no-untyped-def]
+        async def generate(self, intent, ctx_, info):
             yield response_started(ctx.trace_id, response_mode="TEXT")
             await asyncio.sleep(10)
             yield response_completed(ctx.trace_id, state="COMPLETE")
@@ -198,7 +198,7 @@ async def test_a_missing_permission_streams_an_explanation_not_an_error() -> Non
     brain = BrainOrchestrator(
         DenyAll(),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=MemoryIntent(),  # type: ignore[arg-type]
+            intent_extractor=MemoryIntent(),
             response=ScriptedGenerator(),
         ),
     )
@@ -230,7 +230,7 @@ async def test_a_denied_permission_never_reaches_the_generator() -> None:
     brain = BrainOrchestrator(
         DenyAll(),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=MemoryIntent(),  # type: ignore[arg-type]
+            intent_extractor=MemoryIntent(),
             response=generator,
         ),
     )
@@ -298,7 +298,7 @@ class CapturingGateway:
     ) -> AsyncIterator[BrainEvent]:
         self.request = request
         return
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
 
 async def _request_for(information: GatheredInformation, **kwargs: object) -> object:

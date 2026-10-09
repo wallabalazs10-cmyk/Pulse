@@ -442,18 +442,16 @@ class ConversationService:
         # exactly as it did before -- an honest absence rather than a port that
         # always returns nothing.
         if self._embeddings is not None:
-            ports.context = SessionScopedContextResolver(  # type: ignore[assignment]
+            ports.context = SessionScopedContextResolver(
                 self._database,
                 user_id,
                 self._embeddings,
                 layers=CONVERSATION_CONTEXT_LAYERS,
             )
-            ports.memory = BrainMemoryPort(  # type: ignore[assignment]
-                self._database, user_id, self._embeddings
-            )
+            ports.memory = BrainMemoryPort(self._database, user_id, self._embeddings)
 
         if self._knowledge is not None:
-            ports.knowledge = BrainKnowledgePort(self._knowledge)  # type: ignore[assignment]
+            ports.knowledge = BrainKnowledgePort(self._knowledge)
 
         # The conversation port (M11) needs only the database and the gateway,
         # both always present, so it is supplied unconditionally. The

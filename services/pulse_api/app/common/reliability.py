@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -85,7 +86,7 @@ class RetryPolicy:
         )
         spread = nominal * self.jitter_ratio
         source = rng or random
-        return max(0.0, nominal + source.uniform(-spread, spread))
+        return float(max(0.0, nominal + source.uniform(-spread, spread)))
 
 
 @dataclass(slots=True)
@@ -190,13 +191,8 @@ class CircuitBreaker:
     _failures: int = field(default=0, init=False)
     _probes: int = field(default=0, init=False)
     _opened_at: float | None = field(default=None, init=False)
-    _clock: Callable[[], float] = field(default=None, init=False)  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        if self._clock is None:
-            import time
-
-            self._clock = time.monotonic
+    #: Monotonic by default; a test replaces it to move time deterministically.
+    _clock: Callable[[], float] = field(default=time.monotonic, init=False)
 
     @property
     def state(self) -> BreakerState:

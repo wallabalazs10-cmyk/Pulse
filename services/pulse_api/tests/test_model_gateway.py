@@ -40,6 +40,12 @@ from app.model_gateway.router import ModelRouter, check_constraints
 TRACE = "11111111-1111-4111-8111-111111111111"
 
 
+def _state(breaker: CircuitBreaker) -> HealthState:
+    """Read the state afresh. A property mypy would otherwise keep narrowed
+    from the previous assert, although the breaker moved on in between."""
+    return breaker.state
+
+
 def request(**kwargs: object) -> ModelRequest:
     return ModelRequest(
         messages=(Message(role="user", content="hello"),),
@@ -284,13 +290,13 @@ def test_the_circuit_probes_after_the_cooldown() -> None:
     breaker.record_failure()
     breaker.record_failure()
 
-    assert breaker.state is HealthState.UNAVAILABLE
+    assert _state(breaker) is HealthState.UNAVAILABLE
     assert breaker.allows_request() is False
 
     time.sleep(0.06)
 
     assert breaker.allows_request() is True
-    assert breaker.state is HealthState.DEGRADED
+    assert _state(breaker) is HealthState.DEGRADED
 
 
 def test_probes_must_succeed_before_traffic_returns() -> None:
@@ -301,10 +307,10 @@ def test_probes_must_succeed_before_traffic_returns() -> None:
     assert breaker.allows_request() is True
 
     breaker.record_success()
-    assert breaker.state is HealthState.DEGRADED
+    assert _state(breaker) is HealthState.DEGRADED
 
     breaker.record_success()
-    assert breaker.state is HealthState.HEALTHY
+    assert _state(breaker) is HealthState.HEALTHY
 
 
 def test_a_failed_probe_reopens_the_circuit() -> None:
@@ -319,7 +325,7 @@ def test_a_failed_probe_reopens_the_circuit() -> None:
     breaker.record_failure()
 
     # Reopened, and the cooldown clock restarted -- so it is observably open.
-    assert breaker.state is HealthState.UNAVAILABLE
+    assert _state(breaker) is HealthState.UNAVAILABLE
 
 
 # ---------------------------------------------------------------------------

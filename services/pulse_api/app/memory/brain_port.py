@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from uuid import UUID
 
 from app.brain.intent import ExecutionContext, Intent
@@ -152,7 +153,7 @@ class BrainMemoryPort:
         )
 
 
-def _render(memories: object) -> tuple[str, ...]:
+def _render(memories: Iterable[object] | None) -> tuple[str, ...]:
     """Fence what was recalled, one fenced item per memory.
 
     A memory may have been imported, auto-detected, or stored before a rule

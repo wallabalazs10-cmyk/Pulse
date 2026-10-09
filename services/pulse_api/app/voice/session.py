@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 from uuid import UUID, uuid4
@@ -186,7 +186,9 @@ class VoiceSession:
     # ------------------------------------------------------------------
     # Transcription
     # ------------------------------------------------------------------
-    async def listen(self, audio: AsyncIterator[AudioChunk]) -> AsyncIterator[VoiceStreamItem]:
+    async def listen(
+        self, audio: AsyncIterator[AudioChunk]
+    ) -> AsyncGenerator[VoiceStreamItem, None]:
         """Transcribe an audio stream, yielding voice events.
 
         Reconnects on a retryable provider failure, passing the last final
@@ -237,7 +239,9 @@ class VoiceSession:
                     attempt=attempt,
                 )
 
-    async def _run_once(self, audio: AsyncIterator[AudioChunk]) -> AsyncIterator[VoiceStreamItem]:
+    async def _run_once(
+        self, audio: AsyncIterator[AudioChunk]
+    ) -> AsyncGenerator[VoiceStreamItem, None]:
         """One transcription attempt."""
         speech_started = False
 
@@ -282,7 +286,7 @@ class VoiceSession:
         if speech_started:
             yield self._event(VoiceEventType.SPEECH_STOPPED, interrupted=False)
 
-    async def _answer(self, transcript: Transcript) -> AsyncIterator[VoiceStreamItem]:
+    async def _answer(self, transcript: Transcript) -> AsyncGenerator[VoiceStreamItem, None]:
         """Answer a finished utterance, moving through the declared states.
 
         The states are the ones Blueprint §13.2 already defines and this class

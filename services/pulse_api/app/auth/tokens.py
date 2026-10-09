@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 import jwt
@@ -30,6 +30,9 @@ import jwt
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.jwks import JwksCache
 from app.common.config import Settings
+
+if TYPE_CHECKING:
+    from jwt.types import Options
 
 #: Asymmetric algorithms only. An allow-list is the defence against both the
 #: `alg: none` forgery and the HMAC-signed-with-the-public-key confusion.
@@ -106,7 +109,7 @@ class AccessTokenVerifier:
         # Read the kid without trusting anything else in the header.
         key = await self._jwks.get_signing_key(header.get("kid"))
 
-        options = {
+        options: Options = {
             "require": ["exp", "sub"],
             "verify_signature": True,
             "verify_exp": True,

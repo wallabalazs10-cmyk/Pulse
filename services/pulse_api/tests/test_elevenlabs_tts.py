@@ -11,7 +11,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from typing import Any
+from collections.abc import AsyncGenerator
+from typing import Any, cast
 
 import pytest
 from app.common.config import Settings
@@ -61,7 +62,9 @@ def settings_for(*, key: str = API_KEY, voice: str = VOICE_ID) -> Settings:
     )
 
 
-def provider_with(socket: FakeSocket, **kwargs: Any) -> tuple[ElevenLabsTTSProvider, dict]:
+def provider_with(
+    socket: FakeSocket, **kwargs: Any
+) -> tuple[ElevenLabsTTSProvider, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
     async def connect(url: str, **connect_kwargs: Any) -> FakeSocket:
@@ -235,7 +238,7 @@ async def test_interruption_closes_the_socket_immediately() -> None:
 
     stream = provider.synthesize("a long reply", "en")
     first = await anext(stream)
-    await stream.aclose()
+    await cast(AsyncGenerator[bytes, None], stream).aclose()
 
     assert first == b"first"
     assert socket.closed is True

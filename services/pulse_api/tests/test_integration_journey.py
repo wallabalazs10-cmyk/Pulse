@@ -72,7 +72,7 @@ async def test_a_permitted_turn_streams_and_converges_to_complete() -> None:
     brain = BrainOrchestrator(
         Permissions({Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=MemoryIntent(),  # type: ignore[arg-type]
+            intent_extractor=MemoryIntent(),
             response=Generator(
                 text_delta(ctx.trace_id, "he"),
                 text_delta(ctx.trace_id, "llo"),
@@ -101,7 +101,7 @@ async def test_a_denied_capability_never_reaches_the_generator() -> None:
     brain = BrainOrchestrator(
         permissions,  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=MemoryIntent(),  # type: ignore[arg-type]
+            intent_extractor=MemoryIntent(),
             response=generator,
         ),
     )
@@ -123,7 +123,7 @@ async def test_a_denied_capability_produces_no_persistable_turn() -> None:
     brain = BrainOrchestrator(
         Permissions(granted=set()),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=MemoryIntent(),  # type: ignore[arg-type]
+            intent_extractor=MemoryIntent(),
             response=Generator(),
         ),
     )
@@ -213,11 +213,11 @@ async def test_a_tool_requiring_a_denied_capability_never_runs() -> None:
         def __init__(self) -> None:
             self.runs = 0
 
-        async def run(self, arguments: dict, ctx: ExecutionContext) -> dict:
+        async def run(self, arguments: dict[str, Any], ctx: ExecutionContext) -> dict[str, Any]:
             self.runs += 1
             return {"ok": True}
 
-        async def verify(self, result: dict, ctx: ExecutionContext) -> bool:
+        async def verify(self, result: dict[str, Any], ctx: ExecutionContext) -> bool:
             return True
 
     executor = Executor()

@@ -49,7 +49,7 @@ class FakeDatabase:
         granted = self.granted
 
         class Ctx:
-            async def __aenter__(self):  # type: ignore[no-untyped-def]
+            async def __aenter__(self):
                 return FakeSession(granted)
 
             async def __aexit__(self, *args: object) -> None:

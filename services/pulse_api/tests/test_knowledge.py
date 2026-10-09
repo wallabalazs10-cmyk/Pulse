@@ -44,13 +44,14 @@ def settings_for(*, key: str = API_KEY, provider: str = "tavily") -> Settings:
     )
 
 
-def source_with(handler: Any, **kwargs: Any) -> tuple[TavilySource, dict]:
+def source_with(handler: Any, **kwargs: Any) -> tuple[TavilySource, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
     def wrapped(request: httpx.Request) -> httpx.Response:
         captured["body"] = request.content
         captured["url"] = str(request.url)
-        return handler(request)
+        response: httpx.Response = handler(request)
+        return response
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(wrapped))
     return TavilySource(settings_for(**kwargs), client=client), captured

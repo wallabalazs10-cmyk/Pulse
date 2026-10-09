@@ -28,7 +28,7 @@ import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import TracebackType
-from typing import Any, Final
+from typing import Any, Final, cast
 from uuid import UUID
 
 import asyncpg
@@ -167,7 +167,10 @@ class Database:
         if self._pool is None:
             raise DatabaseNotConfiguredError("Database pool is not connected.")
 
-        async with self._pool.acquire() as connection:
+        async with self._pool.acquire() as proxy:
+            # The pool hands out a proxy that forwards every Connection method;
+            # typed as the connection it stands for.
+            connection = cast("asyncpg.Connection[Any]", proxy)
             async with connection.transaction():
                 await _apply_authenticated_context(connection, user_id)
                 yield AuthenticatedSession(connection, user_id)
@@ -187,7 +190,8 @@ class Database:
         if self._pool is None:
             raise DatabaseNotConfiguredError("Database pool is not connected.")
         del reason
-        async with self._pool.acquire() as connection:
+        async with self._pool.acquire() as proxy:
+            connection = cast("asyncpg.Connection[Any]", proxy)  # as above
             async with connection.transaction():
                 yield connection
 

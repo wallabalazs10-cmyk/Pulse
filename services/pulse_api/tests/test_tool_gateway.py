@@ -9,13 +9,14 @@ unauthorized tool.**
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 from app.brain.errors import BrainError, ToolFailed
 from app.brain.events import ErrorCode
 from app.brain.intent import ExecutionContext, RiskLevel
+from app.common.database import AuthenticatedSession
 from app.permissions.capabilities import (
     Capability,
     PermissionState,
@@ -53,7 +54,7 @@ class RecordingExecutor:
     def __init__(
         self,
         *,
-        result: dict | None = None,
+        result: dict[str, Any] | None = None,
         fail: bool = False,
         verifies: bool = True,
         verify_raises: bool = False,
@@ -64,7 +65,7 @@ class RecordingExecutor:
         self.verify_raises = verify_raises
         self.runs = 0
 
-    async def run(self, arguments: dict[str, Any], ctx: ExecutionContext) -> dict:
+    async def run(self, arguments: dict[str, Any], ctx: ExecutionContext) -> dict[str, Any]:
         self.runs += 1
         if self.fail:
             raise RuntimeError("tool exploded")
@@ -140,7 +141,7 @@ async def test_the_registry_ships_exactly_the_approved_tool() -> None:
     still the thing worth guarding -- exactly one tool ships, and it is that one
     -- so the assertion is inverted rather than deleted.
     """
-    registry = build_registry(object())
+    registry = build_registry(cast(AuthenticatedSession, object()))
 
     assert len(registry) == 1
     assert [d.tool_id for d in registry.definitions()] == ["memory.save"]
@@ -432,7 +433,8 @@ async def test_every_failure_names_the_step() -> None:
     ]
 
     for tools, tool_id, arguments, step in cases:
-        result = await tools.invoke(ToolInvocation(tool_id=tool_id, arguments=arguments), context())
+        invocation = ToolInvocation(tool_id=tool_id, arguments=cast(dict[str, Any], arguments))
+        result = await tools.invoke(invocation, context())
         assert result.failed_step == step
 
 

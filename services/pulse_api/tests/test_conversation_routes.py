@@ -35,9 +35,12 @@ def request_without_body_on_bodyless_methods(
     status code, which does not depend on a payload.
     """
     send = getattr(client, method)
+    response: Response
     if method in ("get", "delete", "head", "options"):
-        return send(path)
-    return send(path, json=body)
+        response = send(path)
+    else:
+        response = send(path, json=body)
+    return response
 
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
@@ -71,23 +74,21 @@ class FakeService:
         if self.missing:
             raise ConversationNotFoundError("nope")
 
-    async def create_conversation(self, user_id, *, title=None):  # type: ignore[no-untyped-def]
+    async def create_conversation(self, user_id, *, title=None):
         return conversation()
 
-    async def list_conversations(self, user_id):  # type: ignore[no-untyped-def]
+    async def list_conversations(self, user_id):
         return [conversation()]
 
-    async def get_conversation(self, user_id, conversation_id):  # type: ignore[no-untyped-def]
+    async def get_conversation(self, user_id, conversation_id):
         self._guard()
         return conversation()
 
-    async def list_turns(self, user_id, conversation_id):  # type: ignore[no-untyped-def]
+    async def list_turns(self, user_id, conversation_id):
         self._guard()
         return [turn(USER_ROLE, "hello")]
 
-    async def run_turn(  # type: ignore[no-untyped-def]
-        self, user_id, request, *, request_id=None
-    ):
+    async def run_turn(self, user_id, request, *, request_id=None):
         self._guard()
         self.turn_requests.append(request)
         return TurnResult(
@@ -97,9 +98,7 @@ class FakeService:
             completed=self.completed,
         )
 
-    def stream_turn(  # type: ignore[no-untyped-def]
-        self, user_id, request, *, request_id=None
-    ):
+    def stream_turn(self, user_id, request, *, request_id=None):
         """Return an async iterator, matching the real service.
 
         Deliberately a plain ``def``. The production ``stream_turn`` is an async
@@ -258,7 +257,7 @@ def test_the_request_id_is_returned_in_a_header(
 def test_a_supplied_turn_id_reaches_the_service(
     client: tuple[TestClient, FastAPI],
 ) -> None:
-    http, _ = client
+    http, app = client
     turn_id = uuid4()
 
     http.post(
@@ -266,7 +265,7 @@ def test_a_supplied_turn_id_reaches_the_service(
         json={"text": "hi", "turn_id": str(turn_id)},
     )
 
-    service = http.app.dependency_overrides[dependencies.get_conversation_service]()
+    service = app.dependency_overrides[dependencies.get_conversation_service]()
     assert service.turn_requests[-1].turn_id == turn_id
 
 

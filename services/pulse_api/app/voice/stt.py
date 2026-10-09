@@ -199,7 +199,7 @@ class NullSTTProvider:
             "No speech-to-text provider is configured.",
             retryable=False,
         )
-        yield Transcript(text="", kind=TranscriptKind.FINAL)  # pragma: no cover
+        yield Transcript(text="", kind=TranscriptKind.FINAL)  # type: ignore[unreachable]  # pragma: no cover
 
     async def health(self) -> bool:
         return False

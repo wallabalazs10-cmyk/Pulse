@@ -21,6 +21,12 @@ from app.common.reliability import (
 )
 
 
+def _state(breaker: CircuitBreaker) -> BreakerState:
+    """Read the state afresh. A property mypy would otherwise keep narrowed
+    from the previous assert, although the breaker moved on in between."""
+    return breaker.state
+
+
 class Transient(Exception):
     retryable = True
 
@@ -215,7 +221,7 @@ def test_the_breaker_opens_after_repeated_failures() -> None:
     for _ in range(3):
         breaker.record_failure()
 
-    assert breaker.state is BreakerState.OPEN
+    assert _state(breaker) is BreakerState.OPEN
     assert breaker.allows_request() is False
 
 
@@ -237,12 +243,12 @@ def test_the_breaker_probes_after_the_cooldown() -> None:
 
     breaker.record_failure()
     breaker.record_failure()
-    assert breaker.state is BreakerState.OPEN
+    assert _state(breaker) is BreakerState.OPEN
 
     clock.advance(11)
 
     assert breaker.allows_request() is True
-    assert breaker.state is BreakerState.HALF_OPEN
+    assert _state(breaker) is BreakerState.HALF_OPEN
 
 
 def test_probes_must_succeed_before_traffic_returns() -> None:
@@ -255,10 +261,10 @@ def test_probes_must_succeed_before_traffic_returns() -> None:
     breaker.allows_request()
 
     breaker.record_success()
-    assert breaker.state is BreakerState.HALF_OPEN
+    assert _state(breaker) is BreakerState.HALF_OPEN
 
     breaker.record_success()
-    assert breaker.state is BreakerState.CLOSED
+    assert _state(breaker) is BreakerState.CLOSED
 
 
 def test_a_failed_probe_reopens_the_breaker() -> None:
@@ -274,7 +280,7 @@ def test_a_failed_probe_reopens_the_breaker() -> None:
     breaker.record_failure()
     breaker.record_failure()
 
-    assert breaker.state is BreakerState.OPEN
+    assert _state(breaker) is BreakerState.OPEN
 
 
 class _Clock:

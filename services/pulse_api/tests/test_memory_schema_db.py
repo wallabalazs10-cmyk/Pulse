@@ -247,6 +247,7 @@ async def test_deletion_purges_content_and_leaves_a_tombstone(
         )
 
     assert deleted.is_deleted is True
+    assert raw is not None
     row = dict(raw)
     assert row["title"] is None
     assert row["summary"] is None

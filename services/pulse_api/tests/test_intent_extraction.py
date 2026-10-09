@@ -17,7 +17,7 @@ The rules under test:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -55,7 +55,7 @@ class FakeGateway:
         self.schema = schema
         if self.error is not None:
             raise self.error
-        return self.document  # type: ignore[return-value]
+        return cast(dict[str, Any], self.document)
 
 
 def context() -> ExecutionContext:

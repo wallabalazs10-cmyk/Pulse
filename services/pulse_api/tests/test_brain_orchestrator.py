@@ -138,7 +138,7 @@ async def test_a_denied_capability_is_never_gathered() -> None:
         FakePermissions(granted=set()),  # type: ignore[arg-type]
         BrainPorts(
             intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))),
-            memory=memory,  # type: ignore[arg-type]
+            memory=memory,
         ),
     )
 
@@ -153,7 +153,7 @@ async def test_a_granted_capability_is_gathered() -> None:
         FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
         BrainPorts(
             intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,))),
-            memory=memory,  # type: ignore[arg-type]
+            memory=memory,
         ),
     )
 
@@ -212,8 +212,8 @@ async def test_vision_is_refused_before_anything_is_gathered() -> None:
         FakePermissions(granted={Capability.SCREEN_VISION}),  # type: ignore[arg-type]
         BrainPorts(
             intent_extractor=StubExtractor(Intent(request_types=(RequestType.VISION_ANALYSIS,))),
-            memory=memory,  # type: ignore[arg-type]
-            knowledge=knowledge,  # type: ignore[arg-type]
+            memory=memory,
+            knowledge=knowledge,
         ),
     )
 
@@ -225,6 +225,7 @@ async def test_vision_is_refused_before_anything_is_gathered() -> None:
 
     assert Capability.SCREEN_VISION in result.missing_permissions
     assert result.final_state is BrainState.COMPLETE
+    assert result.user_message is not None
     assert "SCREEN_VISION" in result.user_message
 
 
@@ -248,6 +249,7 @@ async def test_a_missing_permission_is_explained_rather_than_failed() -> None:
     result = await brain.handle("look at this", context())
 
     assert Capability.SCREEN_VISION in result.missing_permissions
+    assert result.user_message is not None
     assert "SCREEN_VISION" in result.user_message
 
     # Explained, not errored: no ERROR event is emitted for a permission gap.
@@ -385,7 +387,7 @@ async def test_an_unexpected_error_becomes_a_failure_not_a_traceback() -> None:
 
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(intent_extractor=ExplodingExtractor()),  # type: ignore[arg-type]
+        BrainPorts(intent_extractor=ExplodingExtractor()),
     )
 
     result = await brain.handle("hello", context())
@@ -403,7 +405,7 @@ async def test_a_failed_run_never_claims_success() -> None:
 
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(intent_extractor=ExplodingExtractor()),  # type: ignore[arg-type]
+        BrainPorts(intent_extractor=ExplodingExtractor()),
     )
 
     result = await brain.handle("hello", context())
@@ -428,8 +430,8 @@ async def test_independent_reads_run_together() -> None:
                     )
                 )
             ),
-            memory=memory,  # type: ignore[arg-type]
-            knowledge=knowledge,  # type: ignore[arg-type]
+            memory=memory,
+            knowledge=knowledge,
         ),
     )
 
@@ -504,7 +506,7 @@ async def test_the_resolved_context_reaches_gathered_information() -> None:
     resolver = RecordingContext()
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(context=resolver),  # type: ignore[arg-type]
+        BrainPorts(context=resolver),
     )
 
     result = await brain.handle("hello", context())
@@ -518,7 +520,7 @@ async def test_an_unresolved_context_stays_absent() -> None:
     """A resolver with nothing to say must not invent an empty summary."""
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(context=RecordingContext(summary=None)),  # type: ignore[arg-type]
+        BrainPorts(context=RecordingContext(summary=None)),
     )
 
     result = await brain.handle("hello", context())
@@ -541,7 +543,7 @@ async def test_the_resolved_context_is_not_recorded_on_the_trace() -> None:
     """The summary is user content; the trace must stay free of it."""
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(context=RecordingContext(summary="a private detail")),  # type: ignore[arg-type]
+        BrainPorts(context=RecordingContext(summary="a private detail")),
     )
 
     result = await brain.handle("hello", context())

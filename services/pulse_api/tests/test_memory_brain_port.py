@@ -19,6 +19,7 @@ What these tests are responsible for:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
@@ -65,6 +66,17 @@ class FakeDatabase:
             yield object()
         finally:
             self.closed += 1
+
+
+def _swap(module: ModuleType, name: str, value: object) -> object:
+    """Replace a module global for one test and return the original.
+
+    By name, because the global is the module's own import rather than
+    something it exports, which is exactly what the test needs to replace.
+    """
+    original = getattr(module, name)
+    setattr(module, name, value)
+    return original
 
 
 class FakeEmbeddings:
@@ -174,7 +186,7 @@ class CapturingGenerator:
     ) -> Any:
         self.information = information
         return
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
 
 def context() -> ExecutionContext:
@@ -201,14 +213,14 @@ class _Patch:
     def __init__(self, retrieval: FakeRetrieval) -> None:
         self.retrieval = retrieval
         self.database: FakeDatabase | None = None
-        self._original = brain_port_module.MemoryRetrieval
+        self._original: object = None
 
     def __enter__(self) -> _Patch:
-        brain_port_module.MemoryRetrieval = self.retrieval.bind()  # type: ignore[assignment]
+        self._original = _swap(brain_port_module, "MemoryRetrieval", self.retrieval.bind())
         return self
 
     def __exit__(self, *exc: object) -> None:
-        brain_port_module.MemoryRetrieval = self._original  # type: ignore[assignment]
+        _swap(brain_port_module, "MemoryRetrieval", self._original)
 
 
 # ---------------------------------------------------------------------------
@@ -434,8 +446,8 @@ async def test_memory_retrieval_intent_asks_the_memory_port() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(memory_intent()),  # type: ignore[arg-type]
-            memory=port,  # type: ignore[arg-type]
+            intent_extractor=StubExtractor(memory_intent()),
+            memory=port,
         ),
     )
 
@@ -450,7 +462,7 @@ async def test_a_conversation_intent_never_asks_the_memory_port() -> None:
     port = RecordingMemoryPort()
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
-        BrainPorts(memory=port),  # type: ignore[arg-type]
+        BrainPorts(memory=port),
     )
 
     result = await brain.handle("hello", context())
@@ -466,8 +478,8 @@ async def test_a_missing_permission_stops_the_turn_before_retrieval() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted=set()),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(memory_intent()),  # type: ignore[arg-type]
-            memory=port,  # type: ignore[arg-type]
+            intent_extractor=StubExtractor(memory_intent()),
+            memory=port,
         ),
     )
 
@@ -484,9 +496,9 @@ async def test_recalled_memories_reach_the_generation_layer() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor(memory_intent()),  # type: ignore[arg-type]
-            memory=RecordingMemoryPort(("Prefers espresso",)),  # type: ignore[arg-type]
-            response=generator,  # type: ignore[arg-type]
+            intent_extractor=StubExtractor(memory_intent()),
+            memory=RecordingMemoryPort(("Prefers espresso",)),
+            response=generator,
         ),
     )
 

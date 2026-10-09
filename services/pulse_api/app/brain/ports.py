@@ -152,7 +152,7 @@ class NullResponseGenerator(NotImplementedPort):
         information: GatheredInformation,
     ) -> AsyncIterator[BrainEvent]:
         raise NotImplementedError("Response generation requires a model gateway.")
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
 
 class NullContextResolver(NotImplementedPort):

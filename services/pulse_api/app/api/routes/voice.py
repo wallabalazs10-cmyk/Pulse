@@ -46,6 +46,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
@@ -315,7 +316,7 @@ async def _audio_frames(
 
 
 async def _configure(
-    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn, control: dict
+    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn, control: dict[str, Any]
 ) -> None:
     """Apply a client ``config`` frame.
 

@@ -13,8 +13,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator
-from typing import Any
+from collections.abc import AsyncGenerator, AsyncIterator
+from typing import Any, cast
 
 import pytest
 from app.common.config import Settings
@@ -22,6 +22,7 @@ from app.voice.contracts import (
     AudioChunk,
     AudioEncoding,
     AudioFormat,
+    Transcript,
     TranscriptKind,
     VoiceUnavailableReason,
 )
@@ -80,7 +81,9 @@ def settings_for(*, key: str = API_KEY) -> Settings:
     )
 
 
-def provider_with(socket: FakeSocket, **kwargs: Any) -> tuple[ElevenLabsSTTProvider, dict]:
+def provider_with(
+    socket: FakeSocket, **kwargs: Any
+) -> tuple[ElevenLabsSTTProvider, dict[str, Any]]:
     captured: dict[str, Any] = {}
 
     async def connect(url: str, **connect_kwargs: Any) -> FakeSocket:
@@ -505,7 +508,7 @@ async def test_cancellation_tears_the_socket_down() -> None:
 
     stream = provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)
     await anext(stream)
-    await stream.aclose()
+    await cast(AsyncGenerator[Transcript, None], stream).aclose()
 
     assert socket.closed is True
 

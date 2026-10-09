@@ -9,6 +9,7 @@ Pure: no database, no provider.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from uuid import UUID
 
 from app.context.budget import allocate
@@ -95,7 +96,7 @@ def test_eviction_does_not_reset_an_active_limit() -> None:
 # ---------------------------------------------------------------------------
 # CPU budgets
 # ---------------------------------------------------------------------------
-def measure(operation: object, iterations: int) -> float:
+def measure(operation: Callable[[], object], iterations: int) -> float:
     """Median microseconds per operation over five runs."""
     import statistics
 

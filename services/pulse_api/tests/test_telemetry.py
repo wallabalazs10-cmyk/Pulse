@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any, cast
 
 import pytest
 from app.telemetry.context import bind, current, current_request_id, release
@@ -26,8 +27,14 @@ from app.telemetry.redaction import (
 )
 
 
-def render(record: logging.LogRecord) -> dict:
-    return json.loads(StructuredFormatter().format(record))
+def _section(registry: MetricsRegistry, name: str) -> dict[str, Any]:
+    """One part of the snapshot, typed for indexing (the snapshot is
+    ``dict[str, object]`` because its parts differ in shape)."""
+    return cast(dict[str, Any], registry.snapshot()[name])
+
+
+def render(record: logging.LogRecord) -> dict[str, Any]:
+    return cast(dict[str, Any], json.loads(StructuredFormatter().format(record)))
 
 
 def make_record(message: str, **extra: object) -> logging.LogRecord:
@@ -253,9 +260,9 @@ def test_counters_and_labels_are_recorded() -> None:
     registry.increment("http_requests", path="/v1/memories", method="GET")
     registry.increment("http_requests", path="/v1/memories", method="GET")
 
-    snapshot = registry.snapshot()
+    counters = _section(registry, "counters")
 
-    assert snapshot["counters"]["http_requests{method=GET,path=/v1/memories}"] == 2
+    assert counters["http_requests{method=GET,path=/v1/memories}"] == 2
 
 
 def test_latency_is_recorded_even_when_the_block_raises() -> None:
@@ -265,7 +272,7 @@ def test_latency_is_recorded_even_when_the_block_raises() -> None:
     with pytest.raises(RuntimeError), registry.timer("model_generate_ms"):
         raise RuntimeError("boom")
 
-    latency = registry.snapshot()["latency"]
+    latency = _section(registry, "latency")
     assert any("outcome=error" in key for key in latency)
 
 
@@ -275,7 +282,7 @@ def test_a_successful_block_is_labelled_ok() -> None:
     with registry.timer("model_generate_ms"):
         pass
 
-    assert any("outcome=ok" in key for key in registry.snapshot()["latency"])
+    assert any("outcome=ok" in key for key in _section(registry, "latency"))
 
 
 def test_provider_health_is_numeric_for_alerting() -> None:
@@ -283,7 +290,7 @@ def test_provider_health_is_numeric_for_alerting() -> None:
     registry = MetricsRegistry()
     registry.set_gauge("provider_health", 0.0, provider="claude", component="model")
 
-    gauges = registry.snapshot()["gauges"]
+    gauges = _section(registry, "gauges")
     assert gauges["provider_health{component=model,provider=claude}"] == 0.0
 
 
@@ -292,7 +299,7 @@ def test_label_values_are_bounded() -> None:
     registry = MetricsRegistry()
     registry.increment("x", path="y" * 500)
 
-    key = next(iter(registry.snapshot()["counters"]))
+    key = next(iter(_section(registry, "counters")))
     assert len(key) < 200
 
 
@@ -306,7 +313,7 @@ def test_a_histogram_reports_an_average() -> None:
     registry.observe("m", 100)
     registry.observe("m", 300)
 
-    assert registry.snapshot()["latency"]["m"]["average_ms"] == 200.0
+    assert _section(registry, "latency")["m"]["average_ms"] == 200.0
 
 
 def test_the_snapshot_carries_no_free_text() -> None:

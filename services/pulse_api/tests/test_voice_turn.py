@@ -372,7 +372,7 @@ async def test_a_voice_turn_uses_the_existing_intent_extraction() -> None:
     extractor = StubExtractor((RequestType.CONVERSATION,))
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
-        BrainPorts(intent_extractor=extractor, response=CapturingResponder()),  # type: ignore[arg-type]
+        BrainPorts(intent_extractor=extractor, response=CapturingResponder()),
     )
     conversations = BrainBackedConversations(brain)
     session, _ = session_with(conversations, FakeTTS())
@@ -388,9 +388,9 @@ async def test_a_voice_turn_retrieves_memory_like_a_typed_one() -> None:
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor((RequestType.MEMORY_RETRIEVAL,)),  # type: ignore[arg-type]
-            memory=memory,  # type: ignore[arg-type]
-            response=responder,  # type: ignore[arg-type]
+            intent_extractor=StubExtractor((RequestType.MEMORY_RETRIEVAL,)),
+            memory=memory,
+            response=responder,
         ),
     )
     session, _ = session_with(BrainBackedConversations(brain), FakeTTS())
@@ -407,9 +407,9 @@ async def test_a_voice_turn_looks_information_up_like_a_typed_one() -> None:
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor((RequestType.INFORMATION,)),  # type: ignore[arg-type]
-            knowledge=knowledge,  # type: ignore[arg-type]
-            response=responder,  # type: ignore[arg-type]
+            intent_extractor=StubExtractor((RequestType.INFORMATION,)),
+            knowledge=knowledge,
+            response=responder,
         ),
     )
     session, _ = session_with(BrainBackedConversations(brain), FakeTTS())
@@ -425,9 +425,9 @@ async def test_a_denied_permission_stops_a_spoken_memory_turn() -> None:
     brain = BrainOrchestrator(
         FakePermissions(granted=set()),  # type: ignore[arg-type]
         BrainPorts(
-            intent_extractor=StubExtractor((RequestType.MEMORY_RETRIEVAL,)),  # type: ignore[arg-type]
-            memory=memory,  # type: ignore[arg-type]
-            response=CapturingResponder(),  # type: ignore[arg-type]
+            intent_extractor=StubExtractor((RequestType.MEMORY_RETRIEVAL,)),
+            memory=memory,
+            response=CapturingResponder(),
         ),
     )
     tts = FakeTTS()

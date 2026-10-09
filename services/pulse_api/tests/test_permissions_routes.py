@@ -38,9 +38,12 @@ def request_without_body_on_bodyless_methods(
     status code, which does not depend on a payload.
     """
     send = getattr(client, method)
+    response: Response
     if method in ("get", "delete", "head", "options"):
-        return send(path)
-    return send(path, json=body)
+        response = send(path)
+    else:
+        response = send(path, json=body)
+    return response
 
 
 USER_A = UUID("11111111-1111-4111-8111-111111111111")

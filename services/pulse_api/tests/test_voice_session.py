@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from app.voice.contracts import (
     AudioFormat,
     Transcript,
     TranscriptKind,
+    VoiceEvent,
     VoiceEventType,
     VoiceState,
     VoiceUnavailableReason,
@@ -44,7 +46,7 @@ def session(provider: object, **config: object) -> VoiceSession:
     )
 
 
-async def collect(voice: VoiceSession, audio: AsyncIterator[AudioChunk]) -> list:
+async def collect(voice: VoiceSession, audio: AsyncIterator[AudioChunk]) -> list[Any]:
     return [event async for event in voice.listen(audio)]
 
 
@@ -184,8 +186,10 @@ async def test_interrupting_stops_emitting_transcripts() -> None:
     provider = MockSTTProvider(delay=0.01)
     voice = session(provider)
 
-    events = []
+    events: list[VoiceEvent] = []
     async for event in voice.listen(frames(count=10, delay=0.01)):
+        if not isinstance(event, VoiceEvent):
+            continue  # audio and Brain events carry no transcript state
         events.append(event)
         if event.type is VoiceEventType.TRANSCRIPT_PARTIAL:
             voice.interrupt()
@@ -396,12 +400,10 @@ class _ReconnectingProvider:
         self.sessions = 0
         self.prior_texts: list[str | None] = []
 
-    def capabilities(self):  # type: ignore[no-untyped-def]
+    def capabilities(self):
         return MockSTTProvider().capabilities()
 
-    async def transcribe(  # type: ignore[no-untyped-def]
-        self, audio, *, audio_format, language=None, prior_text=None
-    ):
+    async def transcribe(self, audio, *, audio_format, language=None, prior_text=None):
         self.sessions += 1
         self.prior_texts.append(prior_text)
         if self.sessions == 1:

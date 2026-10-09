@@ -8,6 +8,7 @@ without learning what users said.
 from __future__ import annotations
 
 import json
+from typing import Any, cast
 
 import pytest
 from app.telemetry.metrics import MetricsRegistry
@@ -21,6 +22,12 @@ from app.telemetry.validation import (
     record_turn,
     record_voice_session,
 )
+
+
+def _section(registry: MetricsRegistry, name: str) -> dict[str, Any]:
+    """One part of the snapshot, typed for indexing (the snapshot is
+    ``dict[str, object]`` because its parts differ in shape)."""
+    return cast(dict[str, Any], registry.snapshot()[name])
 
 
 def test_every_named_dimension_has_a_signal() -> None:
@@ -67,7 +74,7 @@ def test_memory_usefulness_is_a_ratio_not_a_count(
     record_memory_stored(source="AUTOMATIC")
     record_memory_recalled(1)
 
-    counters = registry.snapshot()["counters"]
+    counters = _section(registry, "counters")
     stored = sum(v for k, v in counters.items() if "memory_stored" in k)
     recalled = sum(v for k, v in counters.items() if "memory_recalled" in k)
 
@@ -84,7 +91,7 @@ def test_recalling_nothing_records_nothing(
 
     record_memory_recalled(0)
 
-    assert registry.snapshot()["counters"] == {}
+    assert _section(registry, "counters") == {}
 
 
 def test_trust_is_measured_by_withdrawal() -> None:
@@ -102,7 +109,7 @@ def test_trust_is_measured_by_withdrawal() -> None:
 
 def test_interruption_is_not_counted_as_a_voice_failure() -> None:
     """Interrupting Pulse is a feature; counting it as unreliability is wrong."""
-    assert VoiceOutcome.INTERRUPTED is not VoiceOutcome.FAILED
+    assert len({VoiceOutcome.INTERRUPTED, VoiceOutcome.FAILED}) == 2
 
 
 # ---------------------------------------------------------------------------

@@ -241,8 +241,9 @@ class ElevenLabsSTTProvider:
             # safe; now that a clean close ends the loop immediately, asking a
             # pending task for its exception would raise InvalidStateError and
             # turn a normal finish into a crash.
-            if pump.done() and pump.exception() is not None:
-                raise pump.exception()
+            failure = pump.exception() if pump.done() else None
+            if failure is not None:
+                raise failure
 
         finally:
             if pump is not None and not pump.done():

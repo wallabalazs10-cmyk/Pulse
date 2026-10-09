@@ -20,12 +20,14 @@ What these tests are responsible for:
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
 from uuid import uuid4
 
 from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.ports import GatheredInformation, NullContextResolver
+from app.common.database import Database
 from app.context import engine as engine_module
 from app.context import resolver as resolver_module
 from app.context.contracts import (
@@ -47,6 +49,7 @@ from app.context.resolver import (
 from app.conversation.generation import SYSTEM_PROMPT, ModelResponseGenerator
 from app.conversation.repository import Turn
 from app.conversation.service import ConversationService
+from app.embedding_gateway.gateway import EmbeddingGateway
 from app.memory import brain_port as memory_port_module
 from app.model_gateway.contracts import ModelRequest
 from app.permissions.capabilities import Capability, PermissionState, evaluate
@@ -64,6 +67,26 @@ HISTORY_TEXT = "I am flying to Vienna on Tuesday"
 # ---------------------------------------------------------------------------
 class FakeSession:
     """Enough of an AuthenticatedSession to construct the engine."""
+
+
+def _swap(module: ModuleType, name: str, value: object) -> object:
+    """Replace a module global for one test and return the original.
+
+    By name, because the global is the module's own import rather than
+    something it exports, which is exactly what the test needs to replace.
+    """
+    original = getattr(module, name)
+    setattr(module, name, value)
+    return original
+
+
+def _db(error: Exception | None = None) -> Database:
+    """The fake database, typed as the real one it stands in for."""
+    return cast(Database, FakeDatabase(error))
+
+
+#: An embedding gateway that is never called on these paths.
+_NO_EMBEDDINGS = cast(EmbeddingGateway, object())
 
 
 class FakeDatabase:
@@ -154,22 +177,18 @@ class Seams:
                 )
 
         self._saved = {
-            "repo": engine_module.ConversationRepository,
-            "engine_retrieval": engine_module.MemoryRetrieval,
-            "permissions": engine_module.PermissionCenter,
-            "port_retrieval": memory_port_module.MemoryRetrieval,
+            "repo": _swap(engine_module, "ConversationRepository", _Repository),
+            "engine_retrieval": _swap(engine_module, "MemoryRetrieval", _Retrieval),
+            "permissions": _swap(engine_module, "PermissionCenter", _Permissions),
+            "port_retrieval": _swap(memory_port_module, "MemoryRetrieval", _Retrieval),
         }
-        engine_module.ConversationRepository = _Repository  # type: ignore[assignment]
-        engine_module.MemoryRetrieval = _Retrieval  # type: ignore[assignment]
-        engine_module.PermissionCenter = _Permissions  # type: ignore[assignment]
-        memory_port_module.MemoryRetrieval = _Retrieval  # type: ignore[assignment]
         return self
 
     def __exit__(self, *exc: object) -> None:
-        engine_module.ConversationRepository = self._saved["repo"]  # type: ignore[assignment]
-        engine_module.MemoryRetrieval = self._saved["engine_retrieval"]  # type: ignore[assignment]
-        engine_module.PermissionCenter = self._saved["permissions"]  # type: ignore[assignment]
-        memory_port_module.MemoryRetrieval = self._saved["port_retrieval"]  # type: ignore[assignment]
+        _swap(engine_module, "ConversationRepository", self._saved["repo"])
+        _swap(engine_module, "MemoryRetrieval", self._saved["engine_retrieval"])
+        _swap(engine_module, "PermissionCenter", self._saved["permissions"])
+        _swap(memory_port_module, "MemoryRetrieval", self._saved["port_retrieval"])
 
 
 class ExternalSourceEngine(ContextEngine):
@@ -225,7 +244,7 @@ class CapturingGateway:
     ) -> Any:
         self.request = request
         return
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
 
 def _turn(role: str, content: str) -> Turn:
@@ -406,8 +425,8 @@ async def test_a_live_turn_sends_the_transcript_exactly_once() -> None:
         brain = BrainOrchestrator(
             FakePermissions(),  # type: ignore[arg-type]
             BrainPorts(
-                context=SessionScopedContextResolver(  # type: ignore[arg-type]
-                    FakeDatabase(), USER, object(), layers=CONVERSATION_CONTEXT_LAYERS
+                context=SessionScopedContextResolver(
+                    _db(), USER, _NO_EMBEDDINGS, layers=CONVERSATION_CONTEXT_LAYERS
                 ),
                 response=ModelResponseGenerator(gateway, history=history),  # type: ignore[arg-type]
             ),
@@ -415,7 +434,7 @@ async def test_a_live_turn_sends_the_transcript_exactly_once() -> None:
         async for _ in brain.stream("and back on Friday", context()):
             pass
 
-    assert gateway.request is not None
+    assert gateway.request is not None and gateway.request.system is not None
     whole_request = gateway.request.system + "\n".join(
         message.content for message in gateway.request.messages
     )
@@ -438,22 +457,22 @@ async def test_a_live_conversation_turn_is_byte_identical_to_before() -> None:
             (
                 after,
                 SessionScopedContextResolver(
-                    FakeDatabase(), USER, object(), layers=CONVERSATION_CONTEXT_LAYERS
+                    _db(), USER, _NO_EMBEDDINGS, layers=CONVERSATION_CONTEXT_LAYERS
                 ),
             ),
         ):
             brain = BrainOrchestrator(
                 FakePermissions(),  # type: ignore[arg-type]
                 BrainPorts(
-                    context=resolver,  # type: ignore[arg-type]
+                    context=resolver,
                     response=ModelResponseGenerator(gateway, history=history),  # type: ignore[arg-type]
                 ),
             )
             async for _ in brain.stream("hello", context()):
                 pass
 
-    assert before.request is not None
-    assert after.request is not None
+    assert before.request is not None and before.request.system is not None
+    assert after.request is not None and after.request.system is not None
     assert after.request.system == before.request.system == SYSTEM_PROMPT
     assert after.request.messages == before.request.messages
 
@@ -467,17 +486,16 @@ async def test_additional_context_reaches_the_system_prompt() -> None:
     Brain and the real generator."""
     counter = Counter()
     gateway = CapturingGateway()
-    saved = resolver_module.ContextEngine
-    resolver_module.ContextEngine = ExternalSourceEngine  # type: ignore[assignment]
+    saved = _swap(resolver_module, "ContextEngine", ExternalSourceEngine)
     try:
         with Seams(counter):
             brain = BrainOrchestrator(
                 FakePermissions(),  # type: ignore[arg-type]
                 BrainPorts(
-                    context=SessionScopedContextResolver(  # type: ignore[arg-type]
-                        FakeDatabase(),
+                    context=SessionScopedContextResolver(
+                        _db(),
                         USER,
-                        object(),
+                        _NO_EMBEDDINGS,
                         layers=CONVERSATION_CONTEXT_LAYERS,
                     ),
                     response=ModelResponseGenerator(gateway),  # type: ignore[arg-type]
@@ -486,9 +504,9 @@ async def test_additional_context_reaches_the_system_prompt() -> None:
             async for _ in brain.stream("what's on today?", context()):
                 pass
     finally:
-        resolver_module.ContextEngine = saved  # type: ignore[assignment]
+        _swap(resolver_module, "ContextEngine", saved)
 
-    assert gateway.request is not None
+    assert gateway.request is not None and gateway.request.system is not None
     assert "dentist at 16:00" in gateway.request.system
     assert gateway.request.system != SYSTEM_PROMPT
 
@@ -524,13 +542,11 @@ async def test_a_memory_turn_retrieves_exactly_once() -> None:
         brain = BrainOrchestrator(
             FakePermissions(granted={Capability.LONG_TERM_MEMORY}),  # type: ignore[arg-type]
             BrainPorts(
-                intent_extractor=StubExtractor(intent),  # type: ignore[arg-type]
-                context=SessionScopedContextResolver(  # type: ignore[arg-type]
-                    FakeDatabase(), USER, object(), layers=CONVERSATION_CONTEXT_LAYERS
+                intent_extractor=StubExtractor(intent),
+                context=SessionScopedContextResolver(
+                    _db(), USER, _NO_EMBEDDINGS, layers=CONVERSATION_CONTEXT_LAYERS
                 ),
-                memory=memory_port_module.BrainMemoryPort(  # type: ignore[arg-type]
-                    FakeDatabase(), USER, object()
-                ),
+                memory=memory_port_module.BrainMemoryPort(_db(), USER, _NO_EMBEDDINGS),
                 response=ModelResponseGenerator(gateway),  # type: ignore[arg-type]
             ),
         )
@@ -538,7 +554,7 @@ async def test_a_memory_turn_retrieves_exactly_once() -> None:
             pass
 
     assert counter.memory_searches == 1
-    assert gateway.request is not None
+    assert gateway.request is not None and gateway.request.system is not None
     assert gateway.request.system.count("Prefers espresso") == 1
 
 
@@ -556,13 +572,11 @@ async def test_a_denied_memory_permission_still_stops_the_turn() -> None:
         brain = BrainOrchestrator(
             FakePermissions(granted=set()),  # type: ignore[arg-type]
             BrainPorts(
-                intent_extractor=StubExtractor(intent),  # type: ignore[arg-type]
-                context=SessionScopedContextResolver(  # type: ignore[arg-type]
-                    FakeDatabase(), USER, object(), layers=CONVERSATION_CONTEXT_LAYERS
+                intent_extractor=StubExtractor(intent),
+                context=SessionScopedContextResolver(
+                    _db(), USER, _NO_EMBEDDINGS, layers=CONVERSATION_CONTEXT_LAYERS
                 ),
-                memory=memory_port_module.BrainMemoryPort(  # type: ignore[arg-type]
-                    FakeDatabase(), USER, object()
-                ),
+                memory=memory_port_module.BrainMemoryPort(_db(), USER, _NO_EMBEDDINGS),
                 response=ModelResponseGenerator(gateway),  # type: ignore[arg-type]
             ),
         )
@@ -578,9 +592,9 @@ async def test_a_denied_memory_permission_still_stops_the_turn() -> None:
 # ---------------------------------------------------------------------------
 async def test_an_unreachable_context_source_costs_context_not_the_turn() -> None:
     resolver = SessionScopedContextResolver(
-        FakeDatabase(error=RuntimeError("pool exhausted")),  # type: ignore[arg-type]
+        _db(RuntimeError("pool exhausted")),
         USER,
-        object(),
+        _NO_EMBEDDINGS,
     )
 
     assert await resolver.resolve(context()) is None
@@ -591,8 +605,8 @@ async def test_a_failing_resolver_leaves_the_turn_answerable() -> None:
     brain = BrainOrchestrator(
         FakePermissions(),  # type: ignore[arg-type]
         BrainPorts(
-            context=SessionScopedContextResolver(  # type: ignore[arg-type]
-                FakeDatabase(error=RuntimeError("pool exhausted")), USER, object()
+            context=SessionScopedContextResolver(
+                _db(RuntimeError("pool exhausted")), USER, _NO_EMBEDDINGS
             ),
             response=ModelResponseGenerator(gateway),  # type: ignore[arg-type]
         ),

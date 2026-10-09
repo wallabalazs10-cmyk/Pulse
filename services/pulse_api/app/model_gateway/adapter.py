@@ -79,7 +79,7 @@ class NullModelAdapter:
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ModelChunk]:
         raise self._fail()
-        yield  # pragma: no cover - makes this an async generator
+        yield  # type: ignore[unreachable]  # pragma: no cover - makes this an async generator
 
     async def structured_output(
         self, request: ModelRequest, schema: dict[str, Any]
