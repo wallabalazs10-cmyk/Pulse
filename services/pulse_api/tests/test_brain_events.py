@@ -92,5 +92,5 @@ def test_events_are_immutable() -> None:
     """A transport must not be able to rewrite an event on its way out."""
     event = text_delta(TRACE, "hello")
 
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):  # dataclasses.FrozenInstanceError
         event.type = EventType.ERROR  # type: ignore[misc]

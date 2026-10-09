@@ -478,7 +478,7 @@ async def test_deleting_a_profile_removes_all_owned_data(database: Database) -> 
             "conversation_turns",
         ):
             remaining = await connection.fetchval(
-                f"select count(*) from {table} where user_id = $1",
+                f"select count(*) from {table} where user_id = $1",  # noqa: S608 - fixed table list
                 user_id,
             )
             assert remaining == 0, f"{table} still holds rows for the deleted user"

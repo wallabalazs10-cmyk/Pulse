@@ -455,7 +455,7 @@ async def test_the_trace_records_every_step() -> None:
 
 async def test_the_trace_holds_no_user_content() -> None:
     """Brain v0.1 §12: traceable, but privacy-minimised."""
-    secret = "my bank password is hunter2"
+    secret = "my bank password is hunter2"  # noqa: S105  # fixture text, not a credential
     brain = BrainOrchestrator(FakePermissions())  # type: ignore[arg-type]
 
     result = await brain.handle(secret, context())

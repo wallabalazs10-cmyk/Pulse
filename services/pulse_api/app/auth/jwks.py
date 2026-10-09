@@ -19,6 +19,7 @@ unknown ``kid`` triggers at most one refetch per cooldown window.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
 
@@ -26,6 +27,8 @@ import httpx
 import jwt
 
 from app.auth.errors import SigningKeyUnavailableError
+
+logger = logging.getLogger("pulse-api")
 
 #: Minimum gap between refreshes triggered by an unknown key id.
 UNKNOWN_KID_COOLDOWN_SECONDS = 60.0
@@ -148,6 +151,9 @@ def _parse_jwks(document: dict[str, Any]) -> dict[str, Any]:
         try:
             keys[kid] = jwt.PyJWK(entry).key
         except Exception:
+            # One malformed entry must not take the whole key set down; the
+            # kid is a public identifier, the key material is never logged.
+            logger.warning("jwks: skipping unusable key entry kid=%s", kid)
             continue
     if not keys:
         raise SigningKeyUnavailableError("Signing key document contains no usable keys.")

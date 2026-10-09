@@ -56,9 +56,27 @@ ignore = [
     "E501", # line length is enforced by the formatter
 ]
 
+# Language detection keeps a few non-Latin letters on purpose: they are the
+# signal, not a typo (see app/language/detection.py and its test).
+allowed-confusables = ["а", "б", "о", "і", "ı"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency idiom: `Depends(...)` / `Query(...)` in a default is how
+# the framework reads the signature. `requires(...)` is Pulse's own permission
+# dependency built the same way.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Header",
+    "fastapi.Body",
+    "fastapi.Path",
+    "app.permissions.guard.requires",
+]
+
 [tool.ruff.lint.per-file-ignores]
-# assert is the point of a test file
-"tests/**/*.py" = ["S101"]
+# assert is the point of a test file; `random` seeds fixtures, not keys; a test
+# may touch the file system from an async body.
+"tests/**/*.py" = ["S101", "S311", "ASYNC240"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -239,7 +239,7 @@ async def test_a_locked_language_governs_output_while_detection_continues() -> N
     voice = session(provider, preferred_language="hu")
 
     events = await collect(voice, frames())
-    detected = [e for e in events if e.type is VoiceEventType.LANGUAGE_DETECTED][0]
+    detected = next(e for e in events if e.type is VoiceEventType.LANGUAGE_DETECTED)
 
     assert detected.payload["language"] == "en"
     assert detected.payload["output_language"] == "hu"
@@ -254,7 +254,7 @@ async def test_an_unsupported_language_falls_back_and_says_so() -> None:
     voice = session(provider)
 
     events = await collect(voice, frames())
-    detected = [e for e in events if e.type is VoiceEventType.LANGUAGE_DETECTED][0]
+    detected = next(e for e in events if e.type is VoiceEventType.LANGUAGE_DETECTED)
 
     assert detected.payload["supported"] is False
     assert detected.payload["output_language"] == "en"
@@ -274,7 +274,7 @@ async def test_hungarian_text_survives_the_pipeline() -> None:
     voice = session(provider)
 
     events = await collect(voice, frames())
-    final = [e for e in events if e.type is VoiceEventType.TRANSCRIPT_FINAL][0]
+    final = next(e for e in events if e.type is VoiceEventType.TRANSCRIPT_FINAL)
 
     assert final.payload["text"] == "Hány percet játszott Szoboszlai?"
 

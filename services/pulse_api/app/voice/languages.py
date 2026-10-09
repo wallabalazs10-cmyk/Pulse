@@ -158,13 +158,15 @@ def resolve_output_language(detected: str | None, preferred: str | None = None) 
     """
     if preferred and can_speak(preferred):
         resolved = normalise(preferred)
-        assert resolved is not None
+        if resolved is None:  # can_speak() guarantees otherwise; never stripped by -O
+            raise ValueError(f"Speakable language {preferred!r} did not normalise.")
         detected_normalised = normalise(detected)
         return resolved, detected_normalised is not None and detected_normalised != resolved
 
     if can_speak(detected):
         resolved = normalise(detected)
-        assert resolved is not None
+        if resolved is None:  # as above
+            raise ValueError(f"Speakable language {detected!r} did not normalise.")
         return resolved, False
 
     return FALLBACK_LANGUAGE, True

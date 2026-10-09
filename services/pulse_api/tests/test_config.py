@@ -16,7 +16,7 @@ from app.common.env_registry import (
 )
 
 SERVICE_ROLE_VALUE = "test-service-role-value-do-not-log"
-DB_PASSWORD_VALUE = "test-db-password-do-not-log"
+DB_PASSWORD_VALUE = "test-db-password-do-not-log"  # noqa: S105  # fixture value, not a credential
 
 
 def _clear_pulse_env(monkeypatch: pytest.MonkeyPatch) -> None:

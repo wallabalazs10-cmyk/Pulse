@@ -193,7 +193,7 @@ REQUEST_ERRORS: Final = "http_errors"
 #: poor proxy: a long answer that starts instantly feels fast, and a short one
 #: that stalls for three seconds feels broken. Master §10 asks for fast
 #: perceived acknowledgement, which is this number and not the other one.
-TIME_TO_FIRST_TOKEN: Final = "time_to_first_token_ms"
+TIME_TO_FIRST_TOKEN: Final = "time_to_first_token_ms"  # noqa: S105  # a metric name, not a secret
 
 #: Whole-turn duration, kept separately rather than instead.
 TURN_DURATION: Final = "turn_duration_ms"
