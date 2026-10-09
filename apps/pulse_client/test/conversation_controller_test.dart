@@ -80,12 +80,14 @@ void main() {
   test('a complete stream produces a settled reply and returns to idle',
       () async {
     final ConversationController controller = ConversationController(
-      _client(_sse(<String>[
-        _frame('response_started', <String, Object?>{}),
-        _frame('text_delta', <String, Object?>{'text': 'he'}),
-        _frame('text_delta', <String, Object?>{'text': 'llo'}),
-        _frame('response_completed', <String, Object?>{}),
-      ])),
+      _client(
+        _sse(<String>[
+          _frame('response_started', <String, Object?>{}),
+          _frame('text_delta', <String, Object?>{'text': 'he'}),
+          _frame('text_delta', <String, Object?>{'text': 'llo'}),
+          _frame('response_completed', <String, Object?>{}),
+        ]),
+      ),
     );
 
     await controller.send('hi');
@@ -101,9 +103,11 @@ void main() {
     // The server refuses to persist a partial reply; the client must not
     // present one as complete either.
     final ConversationController controller = ConversationController(
-      _client(_sse(<String>[
-        _frame('text_delta', <String, Object?>{'text': 'half a sen'}),
-      ])),
+      _client(
+        _sse(<String>[
+          _frame('text_delta', <String, Object?>{'text': 'half a sen'}),
+        ]),
+      ),
     );
 
     await controller.send('hi');
@@ -119,13 +123,15 @@ void main() {
   test('an error event surfaces a safe message and drops the partial reply',
       () async {
     final ConversationController controller = ConversationController(
-      _client(_sse(<String>[
-        _frame('text_delta', <String, Object?>{'text': 'partial'}),
-        _frame('error', <String, Object?>{
-          'code': 'PROVIDER_UNAVAILABLE',
-          'message': 'I could not reach my model.',
-        }),
-      ])),
+      _client(
+        _sse(<String>[
+          _frame('text_delta', <String, Object?>{'text': 'partial'}),
+          _frame('error', <String, Object?>{
+            'code': 'PROVIDER_UNAVAILABLE',
+            'message': 'I could not reach my model.',
+          }),
+        ]),
+      ),
     );
 
     await controller.send('hi');
@@ -138,12 +144,14 @@ void main() {
   test('a permission refusal shows the permission state, not an error',
       () async {
     final ConversationController controller = ConversationController(
-      _client(_sse(<String>[
-        _frame('error', <String, Object?>{
-          'code': 'PERMISSION_REQUIRED',
-          'message': 'I need permission for LONG_TERM_MEMORY.',
-        }),
-      ])),
+      _client(
+        _sse(<String>[
+          _frame('error', <String, Object?>{
+            'code': 'PERMISSION_REQUIRED',
+            'message': 'I need permission for LONG_TERM_MEMORY.',
+          }),
+        ]),
+      ),
     );
 
     await controller.send('what did I say?');
@@ -156,11 +164,13 @@ void main() {
   test('unknown event types are ignored rather than breaking the stream',
       () async {
     final ConversationController controller = ConversationController(
-      _client(_sse(<String>[
-        _frame('something_new', <String, Object?>{'x': 1}),
-        _frame('text_delta', <String, Object?>{'text': 'ok'}),
-        _frame('response_completed', <String, Object?>{}),
-      ])),
+      _client(
+        _sse(<String>[
+          _frame('something_new', <String, Object?>{'x': 1}),
+          _frame('text_delta', <String, Object?>{'text': 'ok'}),
+          _frame('response_completed', <String, Object?>{}),
+        ]),
+      ),
     );
 
     await controller.send('hi');

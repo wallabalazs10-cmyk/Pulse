@@ -215,11 +215,14 @@ void main() {
 
       await harness.begin();
 
-      expect(seen, containsAllInOrder(<VoicePhase>[
-        VoicePhase.idle,
-        VoicePhase.connecting,
-        VoicePhase.listening,
-      ]));
+      expect(
+        seen,
+        containsAllInOrder(<VoicePhase>[
+          VoicePhase.idle,
+          VoicePhase.connecting,
+          VoicePhase.listening,
+        ]),
+      );
     });
 
     test('the socket authenticates with the app token provider', () async {
@@ -231,8 +234,10 @@ void main() {
       expect(harness.socket.connectedUrl?.path, '/v1/voice/session');
       // The identity is the token, and nothing else is offered as one.
       expect(
-        harness.socket.controls.any((Map<String, Object?> c) =>
-            c.containsKey('user_id') || c.containsKey('user')),
+        harness.socket.controls.any(
+          (Map<String, Object?> c) =>
+              c.containsKey('user_id') || c.containsKey('user'),
+        ),
         isFalse,
       );
     });
@@ -435,10 +440,12 @@ void main() {
       final _Harness harness = _Harness();
       await harness.begin();
 
-      await harness.serverSends(_event('error', <String, Object?>{
-        'code': 'PROVIDER_UNAVAILABLE',
-        'message': 'I can\'t look things up right now.',
-      }));
+      await harness.serverSends(
+        _event('error', <String, Object?>{
+          'code': 'PROVIDER_UNAVAILABLE',
+          'message': 'I can\'t look things up right now.',
+        }),
+      );
 
       expect(harness.state.phase, VoicePhase.error);
       expect(harness.state.errorMessage, "I can't look things up right now.");
@@ -449,10 +456,12 @@ void main() {
       final _Harness harness = _Harness();
       await harness.begin();
 
-      await harness.serverSends(_event('voice_error', <String, Object?>{
-        'reason': 'CONNECTION_LOST',
-        'retrying': true,
-      }));
+      await harness.serverSends(
+        _event('voice_error', <String, Object?>{
+          'reason': 'CONNECTION_LOST',
+          'retrying': true,
+        }),
+      );
 
       expect(harness.state.phase, VoicePhase.listening);
       expect(harness.state.errorMessage, isNull);
@@ -462,11 +471,13 @@ void main() {
       final _Harness harness = _Harness();
       await harness.begin();
 
-      await harness.serverSends(_event('voice_error', <String, Object?>{
-        'reason': 'PROVIDER_ERROR',
-        'retrying': false,
-        'message': 'I could not hear you just now.',
-      }));
+      await harness.serverSends(
+        _event('voice_error', <String, Object?>{
+          'reason': 'PROVIDER_ERROR',
+          'retrying': false,
+          'message': 'I could not hear you just now.',
+        }),
+      );
 
       expect(harness.state.phase, VoicePhase.error);
       expect(harness.microphone.stopCalls, greaterThan(0));

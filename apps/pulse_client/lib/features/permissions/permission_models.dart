@@ -62,8 +62,10 @@ class PermissionItem {
   /// Title-cased capability name for display.
   String get displayName => capability
       .split('_')
-      .map((String word) =>
-          word.isEmpty ? word : word[0] + word.substring(1).toLowerCase())
+      .map(
+        (String word) =>
+            word.isEmpty ? word : word[0] + word.substring(1).toLowerCase(),
+      )
       .join(' ');
 
   static PermissionState _state(String? raw) => switch (raw) {

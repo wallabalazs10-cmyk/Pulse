@@ -32,7 +32,7 @@ Future<void> bootstrap() async {
 
   await Supabase.initialize(
     url: config.supabaseUrl,
-    anonKey: config.supabaseAnonKey,
+    publishableKey: config.supabaseAnonKey,
   );
 
   runApp(

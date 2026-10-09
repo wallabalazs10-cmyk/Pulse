@@ -31,7 +31,7 @@ class RecordMicrophoneCapture implements MicrophoneCapture {
 
   @override
   Future<Stream<Uint8List>> start() => _recorder.startStream(
-        RecordConfig(
+        const RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: VoiceAudioFormat.sampleRateHz,
           numChannels: VoiceAudioFormat.channels,
