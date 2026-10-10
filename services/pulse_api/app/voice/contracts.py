@@ -178,6 +178,11 @@ class VoiceEventType(StrEnum):
     LANGUAGE_DETECTED = "language_detected"
     SESSION_CLOSED = "session_closed"
     VOICE_ERROR = "voice_error"
+    MODE_CHANGED = "mode_changed"
+    """The session switched between answering and interpreting (M13)."""
+
+    INTERPRETATION = "interpretation"
+    """One utterance and its translation, with the direction it went in."""
 
 
 @dataclass(frozen=True, slots=True)

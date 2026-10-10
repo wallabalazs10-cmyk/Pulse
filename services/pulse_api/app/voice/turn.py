@@ -117,9 +117,14 @@ class VoiceTurn:
         text: str,
         *,
         language: str | None = None,
+        source_language: str | None = None,
         request_id: UUID | None = None,
     ) -> AsyncGenerator[VoiceTurnItem, None]:
         """Answer one transcribed utterance, in text and then in audio.
+
+        ``source_language`` is accepted for the session's responder contract
+        and not used: an answer goes out in ``language``, which the session has
+        already resolved from what was detected and what the user locked.
 
         Never raises. Every failure it can reach becomes an error event, so a
         provider outage ends a turn rather than a session.
@@ -174,46 +179,65 @@ class VoiceTurn:
     async def _speak(
         self, text: str, language: str | None, trace_id: str
     ) -> AsyncGenerator[VoiceTurnItem, None]:
-        """Synthesise a finished reply.
+        """Synthesise a finished reply."""
+        async with contextlib.aclosing(
+            speak(self._tts, text, language, trace_id, audio_format=self._audio_format)
+        ) as audio:
+            async for item in audio:
+                yield item
 
-        The generator is closed explicitly on every path. The adapter tears its
-        provider socket down in ``finally``, so an abandoned generator is an
-        abandoned socket -- the one resource in this module that does not clean
-        itself up.
-        """
-        audio = self._tts.synthesize(text, language or "en")
-        started = False
-        sequence = 0
 
-        try:
-            async for payload in audio:
-                if not payload:
-                    continue
-                if not started:
-                    started = True
-                    yield audio_started(
-                        trace_id,
-                        encoding=self._audio_format.encoding.value,
-                        sample_rate_hz=self._audio_format.sample_rate_hz,
-                        channels=self._audio_format.channels,
-                    )
-                for frame in _framed(payload):
-                    yield AudioChunk(data=frame, sequence=sequence)
-                    sequence += 1
-        except VoiceUnavailableError as exc:
-            # A classified failure: unconfigured, a language Pulse cannot
-            # speak, a provider outage. ``user_message`` is written to be shown.
-            yield error(
-                trace_id,
-                ErrorCode.PROVIDER_UNAVAILABLE,
-                exc.user_message,
-                retryable=exc.retryable,
-            )
-        except Exception:
-            logger.exception("Speech synthesis failed; the reply stays text.")
-            yield error(trace_id, ErrorCode.PROVIDER_UNAVAILABLE, SPEECH_UNAVAILABLE)
-        finally:
-            await _aclose(audio)
+async def speak(
+    tts: TTSProvider,
+    text: str,
+    language: str | None,
+    trace_id: str,
+    *,
+    audio_format: AudioFormat,
+) -> AsyncGenerator[VoiceTurnItem, None]:
+    """Synthesise finished text as ``audio_started`` and framed audio.
+
+    Shared by the answering turn and the interpreter (M13), so both speak
+    through one path with one set of failure rules.
+
+    The generator is closed explicitly on every path. The adapter tears its
+    provider socket down in ``finally``, so an abandoned generator is an
+    abandoned socket -- the one resource in this module that does not clean
+    itself up.
+    """
+    audio = tts.synthesize(text, language or "en")
+    started = False
+    sequence = 0
+
+    try:
+        async for payload in audio:
+            if not payload:
+                continue
+            if not started:
+                started = True
+                yield audio_started(
+                    trace_id,
+                    encoding=audio_format.encoding.value,
+                    sample_rate_hz=audio_format.sample_rate_hz,
+                    channels=audio_format.channels,
+                )
+            for frame in _framed(payload):
+                yield AudioChunk(data=frame, sequence=sequence)
+                sequence += 1
+    except VoiceUnavailableError as exc:
+        # A classified failure: unconfigured, a language Pulse cannot
+        # speak, a provider outage. ``user_message`` is written to be shown.
+        yield error(
+            trace_id,
+            ErrorCode.PROVIDER_UNAVAILABLE,
+            exc.user_message,
+            retryable=exc.retryable,
+        )
+    except Exception:
+        logger.exception("Speech synthesis failed; the reply stays text.")
+        yield error(trace_id, ErrorCode.PROVIDER_UNAVAILABLE, SPEECH_UNAVAILABLE)
+    finally:
+        await _aclose(audio)
 
 
 def _framed(payload: bytes) -> tuple[bytes, ...]:
@@ -243,4 +267,4 @@ async def _aclose(stream: object) -> None:
         logger.debug("Ignoring error while closing the audio stream.", exc_info=True)
 
 
-__all__ = ["SPEECH_UNAVAILABLE", "VoiceTurn", "VoiceTurnItem"]
+__all__ = ["SPEECH_UNAVAILABLE", "VoiceTurn", "VoiceTurnItem", "speak"]

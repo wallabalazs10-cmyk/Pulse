@@ -29,6 +29,15 @@ when it sees ``transcript_final`` and resumes when the state returns to
 ``LISTENING``. Barging in is done with ``{"type": "interrupt"}``, which is
 exactly why control messages share this socket.
 
+**Interpreter mode (M13)** is switched on the same socket with a ``config``
+frame: ``{"type": "config", "mode": "interpreter", "self_language": "hu",
+"partner_language": "de" | null, "speak": true}``. Later ``config`` frames may
+change any of those fields; ``{"mode": "assistant"}`` switches back. Each
+accepted change is acknowledged with ``mode_changed``; a refused one with a
+``voice_error`` whose reason is ``INVALID_CONFIG``. While interpreting, each
+finished utterance produces the Brain's text events for the translation, an
+``interpretation`` event, and -- with ``speak`` on -- the translation's audio.
+
 Authentication happens right after the socket is accepted, not before it. The
 socket is upgraded first, then the caller is authenticated and checked for the
 microphone permission; a caller that fails either receives a structured
@@ -46,6 +55,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -54,6 +64,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from app.api.dependencies import (
     get_conversation_service,
     get_database,
+    get_model_gateway,
     get_token_verifier,
 )
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
@@ -67,6 +78,11 @@ from app.voice.contracts import (
     AudioChunk,
     VoiceEvent,
     VoiceEventType,
+)
+from app.voice.interpreter import (
+    InterpreterTurn,
+    TranslationGateway,
+    parse_settings,
 )
 from app.voice.session import VoiceSession, VoiceSessionConfig
 from app.voice.stt import STTProvider
@@ -188,9 +204,14 @@ async def voice_session(websocket: WebSocket) -> None:
     tts: TTSProvider = getattr(websocket.app.state, "tts_provider", None) or NullTTSProvider()
     turn = VoiceTurn(conversations, tts, user_id)
     voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
+    modes = _Modes(
+        assistant=turn,
+        tts=tts,
+        gateway=get_model_gateway(websocket),  # type: ignore[arg-type]
+    )
 
     try:
-        async for item in voice.listen(_audio_frames(websocket, voice, turn)):
+        async for item in voice.listen(_audio_frames(websocket, voice, modes)):
             await _send(websocket, item)
     except WebSocketDisconnect:
         # The user closed the connection. Not an error.
@@ -256,8 +277,22 @@ def encode_brain_event_frame(event: BrainEvent) -> str:
     )
 
 
+@dataclass(slots=True)
+class _Modes:
+    """The two answering halves a session can switch between."""
+
+    assistant: VoiceTurn
+    tts: TTSProvider
+    gateway: TranslationGateway
+    interpreter: InterpreterTurn | None = None
+
+
+#: The fields of a ``config`` frame that belong to interpreter mode.
+_INTERPRETER_FIELDS = ("self_language", "partner_language", "speak")
+
+
 async def _audio_frames(
-    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn
+    websocket: WebSocket, voice: VoiceSession, modes: _Modes
 ) -> AsyncIterator[AudioChunk]:
     """Yield inbound audio, handling control frames in line.
 
@@ -306,7 +341,7 @@ async def _audio_frames(
 
         action = control.get("type")
         if action == "config":
-            await _configure(websocket, voice, turn, control)
+            await _configure(websocket, voice, modes, control)
             continue
         if action == "interrupt":
             voice.interrupt()
@@ -316,31 +351,72 @@ async def _audio_frames(
 
 
 async def _configure(
-    websocket: WebSocket, voice: VoiceSession, turn: VoiceTurn, control: dict[str, Any]
+    websocket: WebSocket, voice: VoiceSession, modes: _Modes, control: dict[str, Any]
 ) -> None:
     """Apply a client ``config`` frame.
 
-    The only field that matters today is the conversation to speak into. It is
-    checked against the database under the caller's own row level security, so
-    an id belonging to someone else is not found rather than adopted -- a
-    client-supplied identifier is a request, never an authorisation.
+    Two independent parts: the conversation to speak into, and the mode. The
+    conversation id is checked against the database under the caller's own
+    row level security, so an id belonging to someone else is not found rather
+    than adopted -- a client-supplied identifier is a request, never an
+    authorisation. The mode fields are validated whole before any is applied.
     """
     requested = control.get("conversation_id")
-    if requested is None:
+    if requested is not None:
+        try:
+            await modes.assistant.use_conversation(UUID(str(requested)))
+        except (ValueError, ConversationNotFoundError):
+            await _voice_error(websocket, voice, "NOT_FOUND")
+
+    mode = control.get("mode")
+    if mode == "assistant":
+        modes.interpreter = None
+        voice.use_turn(modes.assistant)
+        await _send_voice_event(websocket, voice, VoiceEventType.MODE_CHANGED, mode="assistant")
+        return
+    if mode is not None and mode != "interpreter":
+        await _voice_error(websocket, voice, "INVALID_CONFIG")
+        return
+    if mode is None and (
+        modes.interpreter is None or not any(key in control for key in _INTERPRETER_FIELDS)
+    ):
         return
 
+    current = modes.interpreter.settings if modes.interpreter is not None else None
     try:
-        await turn.use_conversation(UUID(str(requested)))
-    except (ValueError, ConversationNotFoundError):
-        await websocket.send_text(
-            encode_event(
-                VoiceEvent(
-                    VoiceEventType.VOICE_ERROR,
-                    str(voice.session_id),
-                    {"reason": "NOT_FOUND", "retrying": False},
-                )
-            )
+        settings = parse_settings(control, current)
+    except ValueError:
+        await _voice_error(websocket, voice, "INVALID_CONFIG")
+        return
+
+    if modes.interpreter is None:
+        modes.interpreter = InterpreterTurn(
+            modes.gateway, modes.tts, settings, session_id=str(voice.session_id)
         )
+        voice.use_turn(modes.interpreter)
+    else:
+        modes.interpreter.configure(settings)
+    await _send_voice_event(
+        websocket,
+        voice,
+        VoiceEventType.MODE_CHANGED,
+        mode="interpreter",
+        self_language=settings.self_language,
+        partner_language=settings.partner_language,
+        speak=settings.speak,
+    )
+
+
+async def _voice_error(websocket: WebSocket, voice: VoiceSession, reason: str) -> None:
+    await _send_voice_event(
+        websocket, voice, VoiceEventType.VOICE_ERROR, reason=reason, retrying=False
+    )
+
+
+async def _send_voice_event(
+    websocket: WebSocket, voice: VoiceSession, event_type: VoiceEventType, **payload: object
+) -> None:
+    await websocket.send_text(encode_event(VoiceEvent(event_type, str(voice.session_id), payload)))
 
 
 __all__ = [

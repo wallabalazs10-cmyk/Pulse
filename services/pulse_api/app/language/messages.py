@@ -67,6 +67,16 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Earlier conversations could not be read just now.",
         "hu": "A korábbi beszélgetéseket most nem sikerült elolvasni.",
     },
+    "interpreter_partner_unknown": {
+        "en": (
+            "I don't know which language to translate into yet. "
+            "Pick the other person's language, or let them speak first."
+        ),
+        "hu": (
+            "Még nem tudom, milyen nyelvre fordítsak. "
+            "Válaszd ki a partnered nyelvét, vagy hadd szólaljon meg ő először."
+        ),
+    },
 }
 
 

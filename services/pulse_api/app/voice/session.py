@@ -27,7 +27,7 @@ import contextlib
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from typing import Final, Protocol
 from uuid import UUID, uuid4
 
 from app.brain.events import BrainEvent
@@ -47,15 +47,33 @@ from app.voice.stt import STTProvider
 
 logger = logging.getLogger("pulse-api")
 
-if TYPE_CHECKING:  # pragma: no cover - import only for typing
-    from app.voice.turn import VoiceTurn
-
 #: What a voice stream carries. Voice events describe the user speaking; Brain
 #: events describe Pulse answering, in the same shapes the text transport
 #: sends; audio chunks are the spoken reply, which a transport writes as binary
 #: rather than as JSON. ``app.brain.events`` stays the one definition of the
 #: answering half -- this module adds no second event set.
 VoiceStreamItem = VoiceEvent | BrainEvent | AudioChunk
+
+
+class VoiceResponder(Protocol):
+    """The answering half of a session: what happens to a finished utterance.
+
+    ``VoiceTurn`` answers it through the conversation pipeline; the interpreter
+    (M13) translates it. The session owns neither decision -- it only moves
+    through its states around whichever responder it holds.
+    """
+
+    def respond(
+        self,
+        text: str,
+        *,
+        language: str | None = None,
+        source_language: str | None = None,
+    ) -> AsyncGenerator[VoiceStreamItem, None]:
+        """``language`` is what Pulse would answer in; ``source_language`` is
+        what the person actually spoke, unresolved."""
+        ...
+
 
 #: Legal transitions. Anything absent is rejected.
 _TRANSITIONS: Final[dict[VoiceState, frozenset[VoiceState]]] = {
@@ -116,7 +134,7 @@ class VoiceSession:
         config: VoiceSessionConfig | None = None,
         *,
         session_id: UUID | None = None,
-        turn: VoiceTurn | None = None,
+        turn: VoiceResponder | None = None,
     ) -> None:
         self._provider = provider
         self._config = config or VoiceSessionConfig()
@@ -135,6 +153,15 @@ class VoiceSession:
     @property
     def state(self) -> VoiceState:
         return self._state
+
+    def use_turn(self, turn: VoiceResponder | None) -> None:
+        """Swap the answering half.
+
+        Takes effect from the next finished utterance: ``_answer`` reads the
+        responder when an utterance arrives, so one already being answered
+        finishes with the responder it started with.
+        """
+        self._turn = turn
 
     @property
     def is_listening(self) -> bool:
@@ -310,10 +337,11 @@ class VoiceSession:
         yield self.state_event()
 
         language, _ = self.output_language()
+        source = languages.normalise(transcript.language) or self.detected_language
 
         try:
             async with contextlib.aclosing(
-                self._turn.respond(transcript.text, language=language)
+                self._turn.respond(transcript.text, language=language, source_language=source)
             ) as answer:
                 async for item in answer:
                     if self.interrupted:
@@ -472,6 +500,7 @@ async def _anext_or_none(iterator: AsyncIterator[AudioChunk]) -> AudioChunk | No
 
 __all__ = [
     "MAX_RECONNECT_ATTEMPTS",
+    "VoiceResponder",
     "VoiceSession",
     "VoiceSessionConfig",
     "VoiceStreamItem",
