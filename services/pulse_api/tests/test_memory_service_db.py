@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
-from app.common.database import Database
+from app.common.database import AuthenticatedSession, Database
 from app.memory.errors import MemoryConflictError, MemoryNotFoundError, MemoryPermissionError
 from app.memory.repository import (
     ChangedBy,
@@ -530,3 +530,53 @@ async def test_concurrent_identical_saves_leave_exactly_one_memory(database: Dat
     async with database.authenticated_session(user_id) as session:
         count = await session.fetchval("select count(*) from memories where id = $1", memory_id)
     assert count == 1
+
+
+async def _import_pieces(session: AuthenticatedSession, count: int) -> None:
+    repository = MemoryRepository(session)
+    for index in range(count):
+        await repository.create(
+            category=MemoryCategory.OTHER,
+            title=f"Piece {index}",
+            source_type=MemorySource.IMPORTED,
+            tags=("doc:one",),
+        )
+
+
+async def test_the_memory_list_leaves_imported_pieces_out(database: Database) -> None:
+    user_id = await _user_with_memory_enabled(database)
+    async with database.authenticated_session(user_id) as session:
+        service = MemoryService(session)
+        await service.save(category=MemoryCategory.OTHER, title="Mine")
+        await _import_pieces(session, 3)
+
+        titles = [memory.title for memory in await service.list_memories()]
+
+    assert titles == ["Mine"]
+
+
+async def test_delete_all_removes_imported_pieces_too(database: Database) -> None:
+    user_id = await _user_with_memory_enabled(database)
+    async with database.authenticated_session(user_id) as session:
+        service = MemoryService(session)
+        await service.save(category=MemoryCategory.OTHER, title="Mine")
+        await _import_pieces(session, 3)
+
+        summary = await service.delete_all()
+        live = await session.fetchval("select count(*) from memories where deleted_at is null")
+
+    assert summary.deleted == 4
+    assert live == 0
+
+
+async def test_delete_all_does_not_stop_at_one_batch(database: Database) -> None:
+    """A large remembered document must not leave the rest of it behind."""
+    user_id = await _user_with_memory_enabled(database)
+    async with database.authenticated_session(user_id) as session:
+        await _import_pieces(session, 520)
+
+        summary = await MemoryService(session).delete_all()
+        live = await session.fetchval("select count(*) from memories where deleted_at is null")
+
+    assert summary.deleted == 520
+    assert live == 0

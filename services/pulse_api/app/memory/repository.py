@@ -364,20 +364,31 @@ class MemoryRepository:
         *,
         category: MemoryCategory | None = None,
         include_deleted: bool = False,
+        include_imported: bool = False,
         limit: int = 100,
     ) -> list[Memory]:
-        """List memories, newest first. Tombstones excluded by default."""
+        """List memories, newest first. Tombstones excluded by default.
+
+        **Imported memories are excluded by default** (M14). A document the
+        person asked Pulse to remember is stored as many ``IMPORTED`` pieces; in
+        the list of things Pulse knows *about them* those pieces would drown the
+        few that matter. Callers that must reach every row -- deleting all of a
+        person's data -- say so with ``include_imported=True``.
+        """
         rows = await self._session.fetch(
             f"""
             select {_COLUMNS} from memories
             where ($1::text is null or category = $1)
               and ($2 or deleted_at is null)
+              and ($4 or source_type <> $5)
             order by created_at desc
             limit $3
             """,  # noqa: S608 - _COLUMNS is a module constant
             category.value if category else None,
             include_deleted,
             min(max(limit, 1), 500),
+            include_imported,
+            MemorySource.IMPORTED.value,
         )
         return [_to_memory(row) for row in rows]
 

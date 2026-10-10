@@ -76,6 +76,11 @@ class DeletionSummary:
     category: MemoryCategory | None = None
 
 
+#: One round deletes up to this many; the loop repeats until nothing is left.
+_DELETE_BATCH = 500
+#: A ceiling on the loop only, so a fault cannot spin forever (500 x 200 rows).
+_MAX_DELETE_ROUNDS = 200
+
 _SOURCE_REASONS: dict[MemorySource, str] = {
     MemorySource.EXPLICIT: "You asked Pulse to remember this.",
     MemorySource.AUTOMATIC: (
@@ -320,14 +325,26 @@ class MemoryService:
         """
         await self._require_memory_permission()
 
-        targets = await self._repository.list_memories(
-            category=category, include_deleted=False, limit=500
-        )
-        for memory in targets:
-            await self._repository.delete(memory.id)
+        deleted = 0
+        for _ in range(_MAX_DELETE_ROUNDS):
+            # Imported pieces (a remembered document) are the person's data
+            # too, and there can be hundreds of them: one fixed-size batch
+            # would stop short and report success. Tombstoned rows leave the
+            # listing, so each round sees only what is still there.
+            targets = await self._repository.list_memories(
+                category=category,
+                include_deleted=False,
+                include_imported=True,
+                limit=_DELETE_BATCH,
+            )
+            if not targets:
+                break
+            for memory in targets:
+                await self._repository.delete(memory.id)
+            deleted += len(targets)
 
         record_trust_signal(TrustSignal.ALL_MEMORIES_DELETED)
-        return DeletionSummary(deleted=len(targets), category=category)
+        return DeletionSummary(deleted=deleted, category=category)
 
 
 __all__ = [

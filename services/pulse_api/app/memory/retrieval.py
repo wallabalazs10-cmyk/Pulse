@@ -131,6 +131,12 @@ class MemoryFilters:
     include_expired: bool = True
     """Expired memories are ranked down, not removed -- the user may be asking
     precisely about the thing that lapsed."""
+    include_imported: bool = False
+    """Imported memories (the pieces of a remembered document) are left out
+    unless asked for. Recall about the person must not be crowded out by a
+    hundred paragraphs of a contract, and the document is found on purpose --
+    ``source_type=IMPORTED`` with its ``doc:<id>`` tag -- not by accident.
+    Naming a ``source_type`` is already a deliberate choice, so it wins."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,6 +356,8 @@ class MemoryRetrieval:
             add("and category = ${n}", filters.category.value)
         if filters.source_type is not None:
             add("and source_type = ${n}", filters.source_type.value)
+        elif not filters.include_imported:
+            add("and source_type <> ${n}", MemorySource.IMPORTED.value)
         if filters.confirmation_state is not None:
             add("and confirmation_state = ${n}", filters.confirmation_state.value)
         if filters.min_importance is not None:

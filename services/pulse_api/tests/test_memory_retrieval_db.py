@@ -31,7 +31,7 @@ from app.common.database import Database
 from app.embedding_gateway.contracts import Embedding, EmbeddingBatch
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.memory.errors import MemoryPermissionError
-from app.memory.repository import MemoryCategory, MemoryRepository
+from app.memory.repository import MemoryCategory, MemoryRepository, MemorySource
 from app.memory.retrieval import (
     EXACT_SCAN_THRESHOLD,
     MemoryFilters,
@@ -405,3 +405,60 @@ def _parse_vector(raw: object) -> tuple[float, ...]:
 def _cosine_distance(a: tuple[float, ...], b: tuple[float, ...]) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     return 1.0 - dot
+
+
+# ---------------------------------------------------------------------------
+# Imported memories (M14.1a): opt-in, never crowding out the person's own
+# ---------------------------------------------------------------------------
+async def _store_imported(database: Database, user_id: UUID, title: str, *, tag: str) -> UUID:
+    """An imported piece, indexed with the same vector as ``title``'s seed."""
+    async with database.authenticated_session(user_id) as session:
+        memory = await MemoryRepository(session).create(
+            category=MemoryCategory.OTHER,
+            title=title,
+            source_type=MemorySource.IMPORTED,
+            tags=(tag,),
+        )
+        values = unit_vector(_seed(title))
+        literal = "[" + ",".join(f"{v:.7g}" for v in values) + "]"
+        await session.execute(
+            "update memories set embedding = $1::vector where id = $2", literal, memory.id
+        )
+    return memory.id
+
+
+async def test_imported_pieces_do_not_surface_in_ordinary_recall(database: Database) -> None:
+    caller = await _user(database)
+    await _store(database, caller, "My own memory", seed_text="topic")
+    await _store_imported(database, caller, "topic", tag="doc:one")
+
+    async with database.authenticated_session(caller) as session:
+        result = await MemoryRetrieval(session, gateway()).search("topic")
+
+    assert [memory.title for memory in result.memories] == ["My own memory"]
+
+
+async def test_imported_pieces_are_found_by_their_document(database: Database) -> None:
+    caller = await _user(database)
+    await _store_imported(database, caller, "topic", tag="doc:one")
+    await _store_imported(database, caller, "topic", tag="doc:two")
+
+    async with database.authenticated_session(caller) as session:
+        result = await MemoryRetrieval(session, gateway()).search(
+            "topic",
+            filters=MemoryFilters(source_type=MemorySource.IMPORTED, tags=("doc:one",)),
+        )
+
+    assert len(result) == 1
+    assert result.memories[0].tags == ("doc:one",)
+
+
+async def test_structured_search_also_leaves_imported_out(database: Database) -> None:
+    caller = await _user(database)
+    await _store(database, caller, "Mine")
+    await _store_imported(database, caller, "Piece", tag="doc:one")
+
+    async with database.authenticated_session(caller) as session:
+        result = await MemoryRetrieval(session, gateway()).search(None)
+
+    assert [memory.title for memory in result.memories] == ["Mine"]
