@@ -26,6 +26,18 @@ Future<void> _frames(WidgetTester tester) async {
   }
 }
 
+/// Closing a session cancels stream subscriptions, whose futures complete on
+/// the real event loop -- which a widget test's fake clock never visits. A few
+/// short real-time turns, each followed by a pump, let that teardown finish.
+Future<void> _teardown(WidgetTester tester) async {
+  for (int i = 0; i < 3; i++) {
+    await tester.runAsync<void>(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
 void main() {
   testWidgets('before a session it offers the languages and a start button',
       (WidgetTester tester) async {
@@ -101,5 +113,124 @@ void main() {
     await _frames(tester);
 
     expect(find.text('The model is unavailable.'), findsNothing);
+  });
+
+  testWidgets('saving is offered once something was translated', (
+    WidgetTester tester,
+  ) async {
+    final InterpreterHarness harness =
+        InterpreterHarness(partnerLanguage: 'de');
+    await tester.pumpWidget(_app(harness));
+    await tester.tap(find.text('Start interpreting'));
+    await _frames(tester);
+
+    // Nothing to keep yet: the button does nothing.
+    await tester.tap(find.text('Save conversation'));
+    await _frames(tester);
+    expect(
+      harness.socket.controls.where((c) => c['type'] == 'save'),
+      isEmpty,
+    );
+
+    harness.socket.receive(interpretationFrame());
+    await _frames(tester);
+    await tester.tap(find.text('Save conversation'));
+    await _frames(tester);
+    expect(
+      harness.socket.controls.where((c) => c['type'] == 'save'),
+      hasLength(1),
+    );
+
+    harness.socket.receive(
+      eventFrame('interpretation_saved', <String, Object?>{
+        'conversation_id': 'conversation-1',
+        'saved': 1,
+        'omitted': 0,
+      }),
+    );
+    await _frames(tester);
+
+    expect(find.text('Saved to your conversations.'), findsOneWidget);
+  });
+
+  testWidgets('stopping with an unsaved conversation asks first', (
+    WidgetTester tester,
+  ) async {
+    final InterpreterHarness harness =
+        InterpreterHarness(partnerLanguage: 'de');
+    await tester.pumpWidget(_app(harness));
+    await tester.tap(find.text('Start interpreting'));
+    await _frames(tester);
+    harness.socket.receive(interpretationFrame());
+    await _frames(tester);
+
+    await tester.tap(find.text('Stop'));
+    await _frames(tester);
+    expect(find.text('Save this conversation?'), findsOneWidget);
+
+    await tester.tap(find.text('Keep interpreting'));
+    await _frames(tester);
+    expect(harness.socket.closeCalls, 0);
+    expect(harness.state.isActive, isTrue);
+
+    await tester.tap(find.text('Stop'));
+    await _frames(tester);
+    await tester.tap(find.text("Don't save"));
+    await _frames(tester);
+    await _teardown(tester);
+    expect(harness.socket.closeCalls, 1);
+    expect(harness.state.isActive, isFalse);
+  });
+
+  testWidgets('stopping with nothing to save does not ask', (
+    WidgetTester tester,
+  ) async {
+    final InterpreterHarness harness =
+        InterpreterHarness(partnerLanguage: 'de');
+    await tester.pumpWidget(_app(harness));
+    await tester.tap(find.text('Start interpreting'));
+    await _frames(tester);
+
+    await tester.tap(find.text('Stop'));
+    await _frames(tester);
+    await _teardown(tester);
+
+    expect(find.text('Save this conversation?'), findsNothing);
+    expect(harness.socket.closeCalls, 1);
+  });
+
+  testWidgets('the dialog can save before stopping', (
+    WidgetTester tester,
+  ) async {
+    final InterpreterHarness harness =
+        InterpreterHarness(partnerLanguage: 'de');
+    await tester.pumpWidget(_app(harness));
+    await tester.tap(find.text('Start interpreting'));
+    await _frames(tester);
+    harness.socket.receive(interpretationFrame());
+    await _frames(tester);
+
+    await tester.tap(find.text('Stop'));
+    await _frames(tester);
+    await tester.tap(find.text('Save'));
+    await _frames(tester);
+    expect(
+      harness.socket.controls.where((c) => c['type'] == 'save'),
+      hasLength(1),
+    );
+    expect(harness.socket.closeCalls, 0);
+
+    harness.socket.receive(
+      eventFrame('interpretation_saved', <String, Object?>{
+        'conversation_id': 'conversation-1',
+        'saved': 1,
+        'omitted': 0,
+      }),
+    );
+    await _frames(tester);
+    await _teardown(tester);
+
+    expect(harness.socket.closeCalls, 1);
+    expect(harness.state.isActive, isFalse);
   });
 }

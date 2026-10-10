@@ -44,11 +44,13 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     required String selfLanguage,
     String? partnerLanguage,
     bool readAloud = true,
+    Duration saveTimeout = const Duration(seconds: 15),
   })  : _microphone = microphone,
         _player = player,
         _socket = socket,
         _tokens = tokens,
         _url = url,
+        _saveTimeout = saveTimeout,
         super(
           InterpreterState(
             selfLanguage: selfLanguage,
@@ -74,11 +76,16 @@ class InterpreterController extends StateNotifier<InterpreterState> {
   final VoiceSocket _socket;
   final AuthTokenProvider _tokens;
   final Uri _url;
+  final Duration _saveTimeout;
 
   StreamSubscription<Object>? _frames;
   StreamSubscription<Uint8List>? _audio;
   final BytesBuilder _reply = BytesBuilder();
   bool _disposed = false;
+
+  /// Waiting for the server to say whether a save worked.
+  Completer<bool>? _saveWaiter;
+  Timer? _saveTimer;
 
   /// Open a session: permission, then socket, then microphone.
   ///
@@ -96,6 +103,9 @@ class InterpreterController extends StateNotifier<InterpreterState> {
       heard: '',
       liveTranslation: '',
       lines: const <InterpretedLine>[],
+      unsavedCount: 0,
+      saving: false,
+      clearNotice: true,
     );
 
     bool granted = false;
@@ -153,6 +163,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
 
   /// Close the session cleanly. What is on screen stays until the next start.
   Future<void> stop() async {
+    _finishSave(false);
     await _stopCapture();
     await _quietly(_player.stop);
     _socket.sendControl(<String, Object?>{'type': 'close'});
@@ -177,6 +188,59 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     } else if (state.errorMessage != null) {
       state = state.copyWith(clearError: true);
     }
+  }
+
+  /// Ask the server to keep the conversation so far.
+  ///
+  /// The server holds the words, not this screen, so this only works while the
+  /// session is open -- which is why leaving asks first. Resolves `true` when
+  /// the conversation is safely kept (or there was nothing new to keep) and
+  /// `false` when it was not, with the reason on screen.
+  Future<bool> save() async {
+    if (_disposed || !state.isActive) {
+      return false;
+    }
+    final Completer<bool>? pending = _saveWaiter;
+    if (pending != null) {
+      return pending.future;
+    }
+    if (state.unsavedCount == 0) {
+      return true;
+    }
+
+    final Completer<bool> waiter = Completer<bool>();
+    _saveWaiter = waiter;
+    _saveTimer = Timer(
+      _saveTimeout,
+      () => _finishSave(
+        false,
+        error: 'Saving is taking too long. Try again.',
+      ),
+    );
+    state = state.copyWith(saving: true, clearError: true, clearNotice: true);
+    _socket.sendControl(<String, Object?>{'type': 'save'});
+    return waiter.future;
+  }
+
+  void _finishSave(bool saved, {String? notice, String? error}) {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    final Completer<bool>? waiter = _saveWaiter;
+    _saveWaiter = null;
+    if (waiter != null && !waiter.isCompleted) {
+      waiter.complete(saved);
+    }
+    if (_disposed) {
+      return;
+    }
+    state = state.copyWith(saving: false, notice: notice, errorMessage: error);
+  }
+
+  void _onSaved(Map<String, Object?> event) {
+    final Object? saved = event['saved'];
+    final int remaining = state.unsavedCount - (saved is int ? saved : 0);
+    state = state.copyWith(unsavedCount: remaining < 0 ? 0 : remaining);
+    _finishSave(true, notice: 'Saved to your conversations.');
   }
 
   // ------------------------------------------------------------------
@@ -260,6 +324,8 @@ class InterpreterController extends StateNotifier<InterpreterState> {
         _onInterpretation(event);
       case 'mode_changed':
         _onModeChanged(event);
+      case 'interpretation_saved':
+        _onSaved(event);
       case 'voice_error':
         _onVoiceError(event);
       case 'error':
@@ -294,6 +360,8 @@ class InterpreterController extends StateNotifier<InterpreterState> {
 
     state = state.copyWith(
       lines: kept,
+      unsavedCount: state.unsavedCount + 1,
+      clearNotice: true,
       heard: '',
       liveTranslation: '',
       // The server names the partner the moment the first foreign sentence
@@ -343,6 +411,21 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     if (event['retrying'] == true) {
       return;
     }
+    switch (event['reason']) {
+      case 'NOTHING_TO_SAVE':
+        state = state.copyWith(unsavedCount: 0);
+        _finishSave(true, notice: 'Nothing new to save.');
+        return;
+      case 'SAVE_FAILED':
+        _finishSave(
+          false,
+          error: 'I could not save the conversation. Try again.',
+        );
+        return;
+      case 'NOT_INTERPRETING':
+        _finishSave(false, error: 'Saving only works while interpreting.');
+        return;
+    }
     if (event['reason'] == 'INVALID_CONFIG') {
       // The server kept the settings it had. The session is fine.
       state = state.copyWith(
@@ -389,6 +472,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     if (_disposed || !state.isActive) {
       return;
     }
+    _finishSave(false);
     unawaited(_stopCapture());
     state = state.copyWith(
       phase: VoicePhase.error,
@@ -464,6 +548,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     if (_disposed) {
       return;
     }
+    _finishSave(false);
     unawaited(_stopCapture());
     state = state.copyWith(phase: VoicePhase.error, errorMessage: message);
   }
@@ -492,6 +577,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
   @override
   void dispose() {
     _disposed = true;
+    _finishSave(false);
     unawaited(_frames?.cancel());
     unawaited(_audio?.cancel());
     unawaited(_microphone.dispose());

@@ -24,6 +24,24 @@ class InterpreterScreen extends ConsumerWidget {
     final InterpreterController controller =
         ref.read(interpreterControllerProvider.notifier);
 
+    return PopScope(
+      // Leaving ends the session and drops the words with it, so a
+      // conversation nobody has saved is asked about first.
+      canPop: !(state.isActive && state.unsavedCount > 0),
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (!didPop) {
+          unawaited(_confirmLeave(context, state, controller));
+        }
+      },
+      child: _buildScaffold(context, state, controller),
+    );
+  }
+
+  Widget _buildScaffold(
+    BuildContext context,
+    InterpreterState state,
+    InterpreterController controller,
+  ) {
     return Scaffold(
       appBar: AppBar(title: const Text('Interpreter')),
       body: Padding(
@@ -44,6 +62,14 @@ class InterpreterScreen extends ConsumerWidget {
                 text: state.errorMessage!,
                 tone: Theme.of(context).colorScheme.error,
                 onDismiss: controller.clearError,
+              ),
+            if (state.notice != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  state.notice!,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
               ),
             const SizedBox(height: 8),
             Expanded(child: _Conversation(state: state)),
@@ -356,9 +382,100 @@ class _Controls extends StatelessWidget {
         label: const Text('Start interpreting'),
       );
     }
-    return FilledButton(
-      onPressed: () => unawaited(controller.stop()),
-      child: const Text('Stop'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        OutlinedButton.icon(
+          // Only worth offering once there is something the server has not
+          // been asked to keep.
+          onPressed: state.unsavedCount > 0 && !state.saving
+              ? () => unawaited(controller.save())
+              : null,
+          icon: const Icon(Icons.save_outlined),
+          label: Text(state.saving ? 'Saving...' : 'Save conversation'),
+        ),
+        const SizedBox(height: 8),
+        FilledButton(
+          onPressed: () => unawaited(_askAndStop(context, state, controller)),
+          child: const Text('Stop'),
+        ),
+      ],
+    );
+  }
+}
+
+enum _LeaveChoice { save, discard, keepGoing }
+
+/// End the session, asking first when there is an unsaved conversation.
+///
+/// Returns whether the session ended. A save that fails leaves it running with
+/// the reason on screen, so nothing is lost by trying.
+Future<bool> _askAndStop(
+  BuildContext context,
+  InterpreterState state,
+  InterpreterController controller,
+) async {
+  if (state.unsavedCount == 0) {
+    await controller.stop();
+    return true;
+  }
+
+  final _LeaveChoice? choice = await showDialog<_LeaveChoice>(
+    context: context,
+    builder: (BuildContext context) => const _SaveBeforeLeavingDialog(),
+  );
+  switch (choice) {
+    case _LeaveChoice.save:
+      if (!await controller.save()) {
+        return false;
+      }
+      await controller.stop();
+      return true;
+    case _LeaveChoice.discard:
+      await controller.stop();
+      return true;
+    case _LeaveChoice.keepGoing:
+    case null:
+      return false;
+  }
+}
+
+/// The back button: same question, then actually leave.
+Future<void> _confirmLeave(
+  BuildContext context,
+  InterpreterState state,
+  InterpreterController controller,
+) async {
+  final bool ended = await _askAndStop(context, state, controller);
+  if (ended && context.mounted) {
+    Navigator.of(context).pop();
+  }
+}
+
+class _SaveBeforeLeavingDialog extends StatelessWidget {
+  const _SaveBeforeLeavingDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Save this conversation?'),
+      content: const Text(
+        'Nothing said here is kept unless you save it.',
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_LeaveChoice.keepGoing),
+          child: const Text('Keep interpreting'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(_LeaveChoice.discard),
+          child: const Text("Don't save"),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_LeaveChoice.save),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

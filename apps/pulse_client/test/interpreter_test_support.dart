@@ -132,6 +132,7 @@ class InterpreterHarness {
     String selfLanguage = 'hu',
     String? partnerLanguage,
     bool readAloud = true,
+    Duration saveTimeout = const Duration(seconds: 15),
   })  : microphone = FakeMicrophone(granted: granted),
         player = FakePlayer(),
         socket = FakeSocket() {
@@ -144,6 +145,7 @@ class InterpreterHarness {
       selfLanguage: selfLanguage,
       partnerLanguage: partnerLanguage,
       readAloud: readAloud,
+      saveTimeout: saveTimeout,
     );
   }
 

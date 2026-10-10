@@ -31,8 +31,8 @@ class InterpretedLine {
 /// What the interpreter screen shows.
 ///
 /// Held in memory only. Nothing here is written anywhere: a conversation
-/// between two people is not something Pulse keeps unless the person asks
-/// (M13.2).
+/// between two people is not something Pulse keeps unless the person asks, and
+/// asking is the Save button (M13.2).
 @immutable
 class InterpreterState {
   const InterpreterState({
@@ -45,6 +45,9 @@ class InterpreterState {
     this.liveTranslation = '',
     this.lines = const <InterpretedLine>[],
     this.errorMessage,
+    this.unsavedCount = 0,
+    this.saving = false,
+    this.notice,
   });
 
   final VoicePhase phase;
@@ -72,6 +75,17 @@ class InterpreterState {
   /// User-safe. Never a provider message, a URL or a stack trace.
   final String? errorMessage;
 
+  /// How many translations of this session the server has not been asked to
+  /// keep yet. Counted separately from [lines], which scrolls away.
+  final int unsavedCount;
+
+  /// Whether a save request is waiting for the server's answer.
+  final bool saving;
+
+  /// A calm confirmation ("Saved to your conversations."), as opposed to
+  /// [errorMessage].
+  final String? notice;
+
   /// Whether a session is live in any form.
   bool get isActive => switch (phase) {
         VoicePhase.connecting => true,
@@ -98,8 +112,12 @@ class InterpreterState {
     String? liveTranslation,
     List<InterpretedLine>? lines,
     String? errorMessage,
+    int? unsavedCount,
+    bool? saving,
+    String? notice,
     bool clearPartner = false,
     bool clearError = false,
+    bool clearNotice = false,
   }) =>
       InterpreterState(
         phase: phase ?? this.phase,
@@ -112,5 +130,8 @@ class InterpreterState {
         liveTranslation: liveTranslation ?? this.liveTranslation,
         lines: lines ?? this.lines,
         errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+        unsavedCount: unsavedCount ?? this.unsavedCount,
+        saving: saving ?? this.saving,
+        notice: clearNotice ? null : notice ?? this.notice,
       );
 }

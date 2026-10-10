@@ -403,6 +403,195 @@ void main() {
     });
   });
 
+  group('saving', () {
+    int saveRequests(InterpreterHarness harness) => harness.socket.controls
+        .where((Map<String, Object?> c) => c['type'] == 'save')
+        .length;
+
+    Future<void> saved(InterpreterHarness harness, {int count = 1}) =>
+        harness.serverEmits('interpretation_saved', <String, Object?>{
+          'conversation_id': 'conversation-1',
+          'saved': count,
+          'omitted': 0,
+        });
+
+    test('translations are counted until they are saved', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+
+      await harness.serverSends(interpretationFrame());
+      await harness.serverSends(interpretationFrame());
+
+      expect(harness.state.unsavedCount, 2);
+    });
+
+    test('save asks the server, and resolves when it confirms', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await settle();
+
+      expect(harness.socket.controls.last, <String, Object?>{'type': 'save'});
+      expect(harness.state.saving, isTrue);
+
+      await saved(harness);
+
+      expect(await result, isTrue);
+      expect(harness.state.saving, isFalse);
+      expect(harness.state.unsavedCount, 0);
+      expect(harness.state.notice, 'Saved to your conversations.');
+    });
+
+    test('with nothing unsaved it asks nothing of the server', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+
+      final bool result = await harness.controller.save();
+
+      expect(result, isTrue);
+      expect(saveRequests(harness), 0);
+    });
+
+    test('a second request while one is waiting shares its answer', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> first = harness.controller.save();
+      final Future<bool> second = harness.controller.save();
+      await saved(harness);
+
+      expect(await first, isTrue);
+      expect(await second, isTrue);
+      expect(saveRequests(harness), 1);
+    });
+
+    test('sentences that arrive during the save stay unsaved', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await harness.serverSends(interpretationFrame());
+      await saved(harness);
+
+      expect(await result, isTrue);
+      expect(harness.state.unsavedCount, 1);
+    });
+
+    test('a failed save keeps the count and the session', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await harness.serverEmits('voice_error', <String, Object?>{
+        'reason': 'SAVE_FAILED',
+        'retrying': false,
+      });
+
+      expect(await result, isFalse);
+      expect(harness.state.unsavedCount, 1);
+      expect(harness.state.saving, isFalse);
+      expect(
+        harness.state.errorMessage,
+        'I could not save the conversation. Try again.',
+      );
+      expect(harness.state.phase, VoicePhase.listening);
+      expect(harness.state.isActive, isTrue);
+    });
+
+    test('a server with nothing new clears the count', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await harness.serverEmits('voice_error', <String, Object?>{
+        'reason': 'NOTHING_TO_SAVE',
+        'retrying': false,
+      });
+
+      expect(await result, isTrue);
+      expect(harness.state.unsavedCount, 0);
+      expect(harness.state.notice, 'Nothing new to save.');
+      expect(harness.state.phase, VoicePhase.listening);
+    });
+
+    test('an answer that never comes ends the wait', () async {
+      final InterpreterHarness harness = InterpreterHarness(
+        partnerLanguage: 'de',
+        saveTimeout: const Duration(milliseconds: 20),
+      );
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(await result, isFalse);
+      expect(harness.state.saving, isFalse);
+      expect(harness.state.unsavedCount, 1);
+      expect(harness.state.errorMessage, contains('taking too long'));
+    });
+
+    test('stopping while a save is waiting resolves it as not saved', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+
+      final Future<bool> result = harness.controller.save();
+      await harness.controller.stop();
+
+      expect(await result, isFalse);
+      expect(harness.state.saving, isFalse);
+    });
+
+    test('a new sentence clears the confirmation', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+      final Future<bool> result = harness.controller.save();
+      await saved(harness);
+      expect(await result, isTrue);
+
+      await harness.serverSends(interpretationFrame());
+
+      expect(harness.state.notice, isNull);
+      expect(harness.state.unsavedCount, 1);
+    });
+
+    test('the next session starts with nothing unsaved', () async {
+      final InterpreterHarness harness =
+          InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+      await harness.serverSends(interpretationFrame());
+      await harness.controller.stop();
+
+      await harness.begin();
+
+      expect(harness.state.unsavedCount, 0);
+    });
+
+    test('saving is refused while no session is open', () async {
+      final InterpreterHarness harness = InterpreterHarness();
+
+      expect(await harness.controller.save(), isFalse);
+      expect(saveRequests(harness), 0);
+    });
+  });
+
   group('languages', () {
     test('the same fifteen as the server', () {
       expect(interpreterLanguages, hasLength(15));
