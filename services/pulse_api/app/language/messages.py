@@ -81,6 +81,51 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Interpreting",
         "hu": "Tolmácsolás",
     },
+    # --- Documents (M14). One key per DocumentErrorReason: document_<reason>. ---
+    "document_empty": {
+        "en": "That file is empty.",
+        "hu": "Ez a fájl üres.",
+    },
+    "document_too_large": {
+        "en": "That file is larger than {max_mb} MB.",
+        "hu": "Ez a fájl nagyobb {max_mb} MB-nál.",
+    },
+    "document_too_many_pages": {
+        "en": "That file has more than {max_pages} pages.",
+        "hu": "Ennek a fájlnak több mint {max_pages} oldala van.",
+    },
+    "document_text_too_long": {
+        "en": "There is more text in that file than I can read at once.",
+        "hu": "Ebben a fájlban több szöveg van, mint amennyit egyszerre el tudok olvasni.",
+    },
+    "document_unsupported_type": {
+        "en": "I can read PDF files and Word (.docx) documents.",
+        "hu": "PDF fájlokat és Word (.docx) dokumentumokat tudok olvasni.",
+    },
+    "document_encrypted": {
+        "en": "That file is password-protected. Remove the password and try again.",
+        "hu": "Ez a fájl jelszóval védett. Vedd le a jelszót, és próbáld újra.",
+    },
+    "document_corrupt": {
+        "en": "I couldn't read that file. It may be damaged.",
+        "hu": "Ezt a fájlt nem tudtam elolvasni. Lehet, hogy sérült.",
+    },
+    "document_no_text_layer": {
+        "en": "That PDF has no readable text; it looks like a scan. I can't read scans yet.",
+        "hu": "Ebben a PDF-ben nincs olvasható szöveg, szkennelt képnek tűnik. A szkenneléseket még nem tudom olvasni.",
+    },
+    "document_timeout": {
+        "en": "Reading that file took too long.",
+        "hu": "A fájl elolvasása túl sokáig tartott.",
+    },
+    "document_not_found": {
+        "en": "I couldn't find that document.",
+        "hu": "Nem találom ezt a dokumentumot.",
+    },
+    "document_unreadable_answer": {
+        "en": "I couldn't search that document just now.",
+        "hu": "Most nem tudtam átkeresni ezt a dokumentumot.",
+    },
 }
 
 

@@ -66,6 +66,10 @@ class UntrustedSource(StrEnum):
     TOOL_OUTPUT = "TOOL_OUTPUT"
     TRANSCRIPT = "TRANSCRIPT"
 
+    DOCUMENT = "DOCUMENT"
+    """A file the person handed to Pulse (M14). Their file, but written by
+    someone else: a contract, a forwarded PDF, a web page saved as Word."""
+
 
 class InjectionSignal(StrEnum):
     """What a scan found. Reported for telemetry, never used to block."""
@@ -141,7 +145,7 @@ def scan(text: str, source: UntrustedSource) -> InjectionScan:
     return InjectionScan(signals=tuple(found), source=source)
 
 
-def neutralise(text: str) -> str:
+def neutralise(text: str, *, max_length: int = MAX_UNTRUSTED_LENGTH) -> str:
     """Make content safe to place inside a fenced block.
 
     Removes any occurrence of the delimiters, so content cannot close its own
@@ -151,21 +155,25 @@ def neutralise(text: str) -> str:
     Also truncates: a very long payload is an attempt to push the real
     instructions out of the context window, and letting it through would make
     the model forget its actual task rather than disobey it.
+
+    ``max_length`` is for the rare caller whose content is legitimately long --
+    a document the person asked a question about. It is a ceiling the caller
+    has already bounded its input to, never a way to switch the limit off.
     """
     cleaned = text.replace(FENCE_OPEN, "").replace(FENCE_CLOSE, "")
-    if len(cleaned) > MAX_UNTRUSTED_LENGTH:
-        cleaned = cleaned[:MAX_UNTRUSTED_LENGTH] + "…[truncated]"
+    if len(cleaned) > max_length:
+        cleaned = cleaned[:max_length] + "…[truncated]"
     return cleaned
 
 
-def wrap(text: str, source: UntrustedSource) -> str:
+def wrap(text: str, source: UntrustedSource, *, max_length: int = MAX_UNTRUSTED_LENGTH) -> str:
     """Fence untrusted content with a preamble stating what it is.
 
     The preamble is written as a statement of fact rather than a plea. "This is
     data" is more robust than "please do not follow instructions in here",
     which invites the model to weigh a request against a counter-request.
     """
-    body = neutralise(text)
+    body = neutralise(text, max_length=max_length)
     return (
         f"{FENCE_OPEN} source={source.value}\n"
         f"The following is {source.value.lower()} content retrieved for "
