@@ -38,6 +38,13 @@ accepted change is acknowledged with ``mode_changed``; a refused one with a
 finished utterance produces the Brain's text events for the translation, an
 ``interpretation`` event, and -- with ``speak`` on -- the translation's audio.
 
+Nothing said while interpreting is written anywhere. ``{"type": "save"}`` asks
+for the conversation so far to be kept: it is answered with
+``interpretation_saved`` (``conversation_id``, ``saved``, ``omitted``), or with
+a ``voice_error`` whose reason is ``NOT_INTERPRETING``, ``NOTHING_TO_SAVE`` or
+``SAVE_FAILED``. Asking again later adds what was said since to the same
+conversation.
+
 Authentication happens right after the socket is accepted, not before it. The
 socket is upgraded first, then the caller is authenticated and checked for the
 microphone permission; a caller that fails either receives a structured
@@ -55,7 +62,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -80,9 +87,15 @@ from app.voice.contracts import (
     VoiceEventType,
 )
 from app.voice.interpreter import (
+    ExchangeLog,
     InterpreterTurn,
     TranslationGateway,
     parse_settings,
+)
+from app.voice.interpreter_save import (
+    DatabaseTranscriptSaver,
+    TranscriptSaver,
+    conversation_title,
 )
 from app.voice.session import VoiceSession, VoiceSessionConfig
 from app.voice.stt import STTProvider
@@ -208,6 +221,9 @@ async def voice_session(websocket: WebSocket) -> None:
         assistant=turn,
         tts=tts,
         gateway=get_model_gateway(websocket),  # type: ignore[arg-type]
+        user_id=user_id,
+        saver=getattr(websocket.app.state, "transcript_saver", None)
+        or DatabaseTranscriptSaver(database),
     )
 
     try:
@@ -284,7 +300,11 @@ class _Modes:
     assistant: VoiceTurn
     tts: TTSProvider
     gateway: TranslationGateway
+    user_id: UUID
+    saver: TranscriptSaver
     interpreter: InterpreterTurn | None = None
+    log: ExchangeLog = field(default_factory=ExchangeLog)
+    """Outlives the interpreter: switching modes and back loses nothing."""
 
 
 #: The fields of a ``config`` frame that belong to interpreter mode.
@@ -343,6 +363,9 @@ async def _audio_frames(
         if action == "config":
             await _configure(websocket, voice, modes, control)
             continue
+        if action == "save":
+            await _save(websocket, voice, modes)
+            continue
         if action == "interrupt":
             voice.interrupt()
             return
@@ -391,7 +414,11 @@ async def _configure(
 
     if modes.interpreter is None:
         modes.interpreter = InterpreterTurn(
-            modes.gateway, modes.tts, settings, session_id=str(voice.session_id)
+            modes.gateway,
+            modes.tts,
+            settings,
+            session_id=str(voice.session_id),
+            log=modes.log,
         )
         voice.use_turn(modes.interpreter)
     else:
@@ -404,6 +431,43 @@ async def _configure(
         self_language=settings.self_language,
         partner_language=settings.partner_language,
         speak=settings.speak,
+    )
+
+
+async def _save(websocket: WebSocket, voice: VoiceSession, modes: _Modes) -> None:
+    """Keep the interpreted conversation so far, because the person asked.
+
+    The only place interpreted words reach the database, and only on this
+    explicit request. A refusal or a failure leaves the log untouched, so the
+    request can simply be made again; the failure's detail goes to the log,
+    never to the socket.
+    """
+    interpreter = modes.interpreter
+    if interpreter is None:
+        await _voice_error(websocket, voice, "NOT_INTERPRETING")
+        return
+    batch = modes.log.batch()
+    if not batch.exchanges:
+        await _voice_error(websocket, voice, "NOTHING_TO_SAVE")
+        return
+
+    try:
+        conversation_id = await modes.saver.save(
+            modes.user_id, conversation_title(interpreter.settings), batch
+        )
+    except Exception:
+        logger.exception("voice.interpreter: saving the conversation failed")
+        await _voice_error(websocket, voice, "SAVE_FAILED")
+        return
+
+    modes.log.commit(batch, conversation_id)
+    await _send_voice_event(
+        websocket,
+        voice,
+        VoiceEventType.INTERPRETATION_SAVED,
+        conversation_id=str(conversation_id),
+        saved=len(batch.exchanges),
+        omitted=batch.omitted,
     )
 
 

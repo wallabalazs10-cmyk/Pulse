@@ -77,6 +77,10 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
             "Válaszd ki a partnered nyelvét, vagy hadd szólaljon meg ő először."
         ),
     },
+    "interpreter_title": {
+        "en": "Interpreting",
+        "hu": "Tolmácsolás",
+    },
 }
 
 

@@ -184,6 +184,9 @@ class VoiceEventType(StrEnum):
     INTERPRETATION = "interpretation"
     """One utterance and its translation, with the direction it went in."""
 
+    INTERPRETATION_SAVED = "interpretation_saved"
+    """The person asked for the conversation to be kept, and it was (M13.2)."""
+
 
 @dataclass(frozen=True, slots=True)
 class VoiceEvent:
