@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Final
 
 
 class Modality(StrEnum):
@@ -106,6 +106,28 @@ class ModelCapabilities:
         return modality in self.modalities
 
 
+#: Image formats a vision-capable model is sent as they are.
+IMAGE_MEDIA_TYPES: Final = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
+
+
+@dataclass(frozen=True, slots=True)
+class ImagePart:
+    """One picture attached to a message (M14.2).
+
+    The bytes stay out of ``repr``: a picture can be a photographed document,
+    and nothing that prints a message should print it.
+    """
+
+    media_type: str
+    data: bytes = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if self.media_type not in IMAGE_MEDIA_TYPES:
+            raise ValueError(f"Unsupported image type: {self.media_type}")
+        if not self.data:
+            raise ValueError("An image needs at least one byte.")
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     """One conversation turn, in Pulse's own shape.
@@ -115,6 +137,10 @@ class Message:
 
     role: str
     content: str
+    images: tuple[ImagePart, ...] = ()
+    """Pictures sent with ``content``. A request that carries any must also
+    require :attr:`Modality.VISION`, so a model that cannot see is reported
+    rather than handed an image it would ignore."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,10 +254,12 @@ class GatewayStatus:
 
 
 __all__ = [
+    "IMAGE_MEDIA_TYPES",
     "ChunkType",
     "FinishReason",
     "GatewayStatus",
     "HealthState",
+    "ImagePart",
     "Message",
     "Modality",
     "ModelCapabilities",

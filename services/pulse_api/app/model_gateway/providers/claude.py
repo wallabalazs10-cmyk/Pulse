@@ -15,6 +15,7 @@ logged, never placed in an error message, and never reaches a prompt.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -26,6 +27,7 @@ from app.common.config import Settings
 from app.model_gateway.contracts import (
     ChunkType,
     FinishReason,
+    Message,
     Modality,
     ModelCapabilities,
     ModelChunk,
@@ -255,9 +257,7 @@ class ClaudeAdapter:
         payload: dict[str, Any] = {
             "model": self._model_id,
             "max_tokens": request.max_tokens,
-            "messages": [
-                {"role": message.role, "content": message.content} for message in request.messages
-            ],
+            "messages": [_message_payload(message) for message in request.messages],
         }
         if request.system:
             payload["system"] = request.system
@@ -420,9 +420,31 @@ class ClaudeAdapter:
         )
 
 
-def _ping_message() -> Any:
-    from app.model_gateway.contracts import Message
+def _message_payload(message: Message) -> dict[str, Any]:
+    """One message in the provider's shape.
 
+    Text only stays a plain string, exactly as before. A message with pictures
+    becomes a list of blocks: the pictures first, then the text that refers to
+    them, which is the order the provider recommends.
+    """
+    if not message.images:
+        return {"role": message.role, "content": message.content}
+    blocks: list[dict[str, Any]] = [
+        {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.media_type,
+                "data": base64.b64encode(image.data).decode("ascii"),
+            },
+        }
+        for image in message.images
+    ]
+    blocks.append({"type": "text", "text": message.content})
+    return {"role": message.role, "content": blocks}
+
+
+def _ping_message() -> Message:
     return Message(role="user", content="ping")
 
 

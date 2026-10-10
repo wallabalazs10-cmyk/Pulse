@@ -48,8 +48,8 @@ from app.documents.answer import (
 )
 from app.documents.contracts import DEFAULT_LIMITS, ExtractedDocument
 from app.documents.errors import DocumentError
-from app.documents.extract import extract_document
 from app.documents.messages import error_message
+from app.documents.reader import read_document
 from app.documents.store import (
     DocumentService,
     DocumentSummary,
@@ -160,15 +160,18 @@ def _header_text(value: str | None, *, max_chars: int, what: str) -> str | None:
         raise _invalid(f"The {what} header could not be read.") from None
 
 
-async def _read_upload(request: Request, language: str) -> ExtractedDocument:
-    """The request body, size-checked as it arrives, then read as a document."""
+async def _read_upload(request: Request, language: str, gateway: ModelGateway) -> ExtractedDocument:
+    """The request body, size-checked as it arrives, then read as a document.
+
+    A picture is read by the model (``gateway``); PDF and Word files are parsed.
+    """
     try:
         data = await read_limited_body(
             request.stream(),
             declared_length=request.headers.get("content-length"),
             limit=DEFAULT_LIMITS.max_bytes,
         )
-        return await extract_document(data)
+        return await read_document(gateway, data)
     except DocumentError as error:
         raise _rejected(error, language) from None
 
@@ -221,7 +224,7 @@ async def ask_about_upload(
         raise _invalid(str(error)) from None
     name = _header_text(x_pulse_filename, max_chars=_MAX_FILENAME_CHARS, what="filename")
 
-    document = await _read_upload(request, language)
+    document = await _read_upload(request, language, gateway)
     return _stream(gateway, question, document.text, clean_title(name) if name else None)
 
 
@@ -240,6 +243,7 @@ async def remember_document(
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     database: Annotated[Database, Depends(get_database)],
     embeddings: Annotated[EmbeddingGateway, Depends(get_embedding_gateway)],
+    gateway: Annotated[ModelGateway, Depends(get_model_gateway)],
     x_pulse_filename: Annotated[str | None, Header()] = None,
     x_pulse_language: Annotated[str | None, Header()] = None,
     accept_language: Annotated[str | None, Header()] = None,
@@ -254,7 +258,7 @@ async def remember_document(
     except MemoryPermissionError as exc:
         raise _forbidden(exc) from None
 
-    document = await _read_upload(request, language)
+    document = await _read_upload(request, language, gateway)
     try:
         async with database.authenticated_session(user_id) as session:
             remembered = await DocumentService(session).remember(title=name, text=document.text)

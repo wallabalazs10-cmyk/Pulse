@@ -9,6 +9,7 @@ shape, and the adapter must never leak a credential into an error or a log.
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -18,6 +19,7 @@ from app.common.config import Settings
 from app.model_gateway.contracts import (
     ChunkType,
     FinishReason,
+    ImagePart,
     Message,
     ModelRequest,
     UnavailableReason,
@@ -111,6 +113,49 @@ async def test_the_request_is_translated_into_the_provider_format() -> None:
     assert captured["body"]["max_tokens"] == 64
     assert captured["body"]["messages"] == [{"role": "user", "content": "hello"}]
     assert captured["headers"]["anthropic-version"] == API_VERSION
+
+
+async def test_a_message_with_a_picture_is_sent_as_blocks_picture_first() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(req.content)
+        return httpx.Response(200, json=COMPLETION)
+
+    picture = b"\x89PNG\r\n\x1a\nbytes"
+    with_picture = ModelRequest(
+        messages=(
+            Message(
+                role="user", content="what is written?", images=(ImagePart("image/png", picture),)
+            ),
+        ),
+        max_tokens=64,
+    )
+    await adapter_with(handler).generate(with_picture)
+
+    content = captured["body"]["messages"][0]["content"]
+    assert content[0] == {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": base64.b64encode(picture).decode("ascii"),
+        },
+    }
+    assert content[1] == {"type": "text", "text": "what is written?"}
+    assert len(content) == 2
+
+
+async def test_a_message_without_a_picture_stays_a_plain_string() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(req.content)
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler).generate(request())
+
+    assert captured["body"]["messages"][0]["content"] == "hello"
 
 
 async def test_the_credential_travels_in_the_header_only() -> None:

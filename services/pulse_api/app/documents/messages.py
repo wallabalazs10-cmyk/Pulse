@@ -22,6 +22,7 @@ def error_message(
         f"document_{reason.value.lower()}",
         language,
         max_mb=str(limits.max_bytes // (1024 * 1024)),
+        max_image_mb=str(limits.max_image_bytes // (1024 * 1024)),
         max_pages=str(limits.max_pages),
     )
 

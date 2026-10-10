@@ -79,10 +79,12 @@ def request_language(preferred: str | None, accept_language: str | None) -> str:
 
 def http_status(reason: DocumentErrorReason) -> int:
     """The HTTP status for a refused file."""
-    if reason is DocumentErrorReason.TOO_LARGE:
+    if reason in (DocumentErrorReason.TOO_LARGE, DocumentErrorReason.IMAGE_TOO_LARGE):
         return 413
     if reason is DocumentErrorReason.UNSUPPORTED_TYPE:
         return 415
+    if reason is DocumentErrorReason.READER_UNAVAILABLE:
+        return 503
     return 422
 
 

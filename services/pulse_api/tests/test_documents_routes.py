@@ -24,7 +24,13 @@ from app.embedding_gateway.contracts import EmbeddingUnavailability, EmbeddingUn
 from app.embedding_gateway.errors import EmbeddingUnavailableError
 from app.main import create_app
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
-from app.model_gateway.contracts import ModelRequest
+from app.model_gateway.contracts import (
+    FinishReason,
+    ModelRequest,
+    ModelResponse,
+    UnavailableReason,
+)
+from app.model_gateway.errors import ModelUnavailableError
 from app.security.injection import FENCE_CLOSE, FENCE_OPEN
 from app.security.rate_limit import limiter
 from fastapi import FastAPI
@@ -52,6 +58,18 @@ class FakeGateway:
 
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
+        self.reads: list[ModelRequest] = []
+        """Requests to read a picture (``generate``), apart from answers."""
+        self.transcription = "The deadline is Friday."
+        self.read_error: Exception | None = None
+
+    async def generate(self, request: ModelRequest) -> ModelResponse:
+        self.reads.append(request)
+        if self.read_error is not None:
+            raise self.read_error
+        return ModelResponse(
+            text=self.transcription, model_id="fake", finish_reason=FinishReason.COMPLETE
+        )
 
     async def stream_events(
         self, request: ModelRequest, trace_id: str, *, response_mode: str = "TEXT"
@@ -178,6 +196,89 @@ def test_every_document_route_requires_authentication(method: str, path: str) ->
             response = getattr(raw, method)(path, content=b"x", json=None)
 
     assert response.status_code in (401, 503)
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+
+
+# ---------------------------------------------------------------------------
+# Pictures (M14.2)
+# ---------------------------------------------------------------------------
+def test_a_picture_is_read_and_then_asked_about_like_any_document(setup: Setup) -> None:
+    response = setup.client.post("/v1/documents/ask", content=PNG, headers=ask_headers())
+
+    assert response.status_code == 200
+    assert "Friday." in response.text
+    assert len(setup.gateway.reads) == 1
+    assert setup.gateway.reads[0].messages[0].images[0].data == PNG
+    sent = setup.gateway.requests[0].messages[0].content
+    assert sent.index("The deadline is Friday.") < sent.index(FENCE_CLOSE)
+    assert sent.index(FENCE_CLOSE) < sent.index("Question: What is the deadline?")
+    assert setup.service.remembered == []
+
+
+def test_a_word_file_is_never_sent_to_the_picture_reader(setup: Setup) -> None:
+    setup.client.post("/v1/documents/ask", content=docx(), headers=ask_headers())
+
+    assert setup.gateway.reads == []
+
+
+def test_a_remembered_picture_is_stored_as_its_text(setup: Setup) -> None:
+    setup.gateway.transcription = "Receipt 7"
+
+    response = setup.client.post(
+        "/v1/documents", content=PNG, headers={"X-Pulse-Filename": quote("receipt.png")}
+    )
+
+    assert response.status_code == 201
+    assert setup.service.remembered == [("receipt.png", "Receipt 7")]
+    assert setup.indexed == [USER]
+
+
+def test_a_picture_without_text_is_refused_with_a_sentence(setup: Setup) -> None:
+    setup.gateway.transcription = "NO_TEXT"
+
+    response = setup.client.post(
+        "/v1/documents/ask", content=PNG, headers=ask_headers(**{"X-Pulse-Language": "hu"})
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["reason"] == "IMAGE_NO_TEXT"
+    assert "Nem találtam szöveget" in detail["message"]
+    assert setup.gateway.requests == []
+
+
+def test_a_picture_that_is_too_big_is_refused_before_the_reader(setup: Setup) -> None:
+    big = PNG + b"0" * DEFAULT_LIMITS.max_image_bytes
+
+    response = setup.client.post("/v1/documents/ask", content=big, headers=ask_headers())
+
+    assert response.status_code == 413
+    assert response.json()["detail"]["reason"] == "IMAGE_TOO_LARGE"
+    assert setup.gateway.reads == []
+
+
+def test_an_unreachable_reader_is_a_503_with_a_sentence(setup: Setup) -> None:
+    setup.gateway.read_error = ModelUnavailableError.of(
+        UnavailableReason.PROVIDER_ERROR, "down", retryable=True
+    )
+
+    response = setup.client.post("/v1/documents/ask", content=PNG, headers=ask_headers())
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["reason"] == "READER_UNAVAILABLE"
+    assert detail["message"]
+
+
+def test_a_picture_is_not_read_when_memory_is_off(setup: Setup) -> None:
+    setup.service.permitted = False
+
+    response = setup.client.post("/v1/documents", content=PNG)
+
+    assert response.status_code == 403
+    assert setup.gateway.reads == []
 
 
 # ---------------------------------------------------------------------------

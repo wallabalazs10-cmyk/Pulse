@@ -23,10 +23,21 @@ class DocumentErrorReason(StrEnum):
 
     NO_TEXT_LAYER = "NO_TEXT_LAYER"
     """A readable PDF that holds no text: almost certainly a scan. Reading it
-    needs OCR, which is a later step -- and an empty result here would look
-    like a document that says nothing."""
+    needs OCR of its pages, which is a later step -- and an empty result here
+    would look like a document that says nothing."""
 
     TIMEOUT = "TIMEOUT"
+
+    IMAGE_TOO_LARGE = "IMAGE_TOO_LARGE"
+    """A picture over the size the reader accepts (M14.2). Smaller than the
+    general upload limit, because the model takes a picture whole."""
+
+    IMAGE_NO_TEXT = "IMAGE_NO_TEXT"
+    """A picture the reader found no text in: a photo of a view, not a page."""
+
+    READER_UNAVAILABLE = "READER_UNAVAILABLE"
+    """The model that reads pictures could not be reached or refused the
+    picture. Not the person's fault, and worth another try."""
 
 
 class DocumentError(Exception):

@@ -134,6 +134,8 @@ def test_the_limits_in_a_message_come_from_the_limits() -> None:
     hungarian = error_message(DocumentErrorReason.TOO_MANY_PAGES, "hu")
 
     assert "10 MB" in english
+    assert "3 MB" in error_message(DocumentErrorReason.IMAGE_TOO_LARGE, "en")
+    assert "{" not in error_message(DocumentErrorReason.IMAGE_TOO_LARGE, "hu")
     assert str(DEFAULT_LIMITS.max_pages) in hungarian
     assert "{" not in english + hungarian
 

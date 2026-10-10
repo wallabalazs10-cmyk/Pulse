@@ -127,7 +127,9 @@ def test_accept_language_is_the_fallback_and_english_the_last() -> None:
 
 def test_each_refusal_has_a_sensible_status() -> None:
     assert http_status(DocumentErrorReason.TOO_LARGE) == 413
+    assert http_status(DocumentErrorReason.IMAGE_TOO_LARGE) == 413
     assert http_status(DocumentErrorReason.UNSUPPORTED_TYPE) == 415
+    assert http_status(DocumentErrorReason.READER_UNAVAILABLE) == 503
     for reason in (
         DocumentErrorReason.EMPTY,
         DocumentErrorReason.TOO_MANY_PAGES,
@@ -136,6 +138,7 @@ def test_each_refusal_has_a_sensible_status() -> None:
         DocumentErrorReason.CORRUPT,
         DocumentErrorReason.NO_TEXT_LAYER,
         DocumentErrorReason.TIMEOUT,
+        DocumentErrorReason.IMAGE_NO_TEXT,
     ):
         assert http_status(reason) == 422
 

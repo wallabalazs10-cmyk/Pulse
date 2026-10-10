@@ -99,8 +99,8 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "hu": "Ebben a fájlban több szöveg van, mint amennyit egyszerre el tudok olvasni.",
     },
     "document_unsupported_type": {
-        "en": "I can read PDF files and Word (.docx) documents.",
-        "hu": "PDF fájlokat és Word (.docx) dokumentumokat tudok olvasni.",
+        "en": "I can read PDF files, Word (.docx) documents and pictures (PNG, JPEG, GIF, WEBP).",
+        "hu": "PDF fájlokat, Word (.docx) dokumentumokat és képeket (PNG, JPEG, GIF, WEBP) tudok olvasni.",
     },
     "document_encrypted": {
         "en": "That file is password-protected. Remove the password and try again.",
@@ -117,6 +117,18 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
     "document_timeout": {
         "en": "Reading that file took too long.",
         "hu": "A fájl elolvasása túl sokáig tartott.",
+    },
+    "document_image_too_large": {
+        "en": "That picture is larger than {max_image_mb} MB. Send a smaller one.",
+        "hu": "Ez a kép nagyobb {max_image_mb} MB-nál. Küldj egy kisebbet.",
+    },
+    "document_image_no_text": {
+        "en": "I couldn't find any text in that picture.",
+        "hu": "Nem találtam szöveget ezen a képen.",
+    },
+    "document_reader_unavailable": {
+        "en": "I couldn't read that picture just now. Please try again in a moment.",
+        "hu": "Most nem tudtam elolvasni ezt a képet. Próbáld újra egy kicsit később.",
     },
     "document_not_found": {
         "en": "I couldn't find that document.",

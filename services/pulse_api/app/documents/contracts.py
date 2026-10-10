@@ -11,7 +11,7 @@ class DocumentKind(StrEnum):
     PDF = "PDF"
     DOCX = "DOCX"
     IMAGE = "IMAGE"
-    """Read by the OCR step (M14.2), not by text extraction."""
+    """Read by the picture reader (M14.2), not by text extraction."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +42,13 @@ class DocumentLimits:
     """Per entry, for entries over 1 MiB. Real XML compresses 10-50x."""
 
     timeout_seconds: float = 20.0
+
+    max_image_bytes: int = 3 * 1024 * 1024
+    """A picture, whole. The model's own limit is about 5 MB and may count the
+    base64 form, which is a third larger; 3 MB stays clear of it."""
+
+    ocr_timeout_seconds: float = 60.0
+    """Reading a picture is a model call, not a parse, so it gets longer."""
 
 
 DEFAULT_LIMITS: Final = DocumentLimits()
