@@ -282,6 +282,13 @@ class _Composer extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       child: Row(
         children: <Widget>[
+          // Documents (M14.3): ask about a PDF, a Word file or a picture.
+          IconButton(
+            tooltip: 'Documents',
+            onPressed: () =>
+                Navigator.of(context).pushNamed(AppRoutes.documents),
+            icon: const Icon(Icons.attach_file),
+          ),
           Expanded(
             child: TextField(
               controller: controller,

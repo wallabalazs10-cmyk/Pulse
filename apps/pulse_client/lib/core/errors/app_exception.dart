@@ -36,6 +36,17 @@ class CapabilityUnavailableException extends AppException {
   const CapabilityUnavailableException(super.message);
 }
 
+/// The server read a file and refused it, with a sentence for the person.
+///
+/// [message] is already worded in the person's language by the server, so it is
+/// shown as it is. [reason] is the machine-readable cause (`TOO_LARGE`,
+/// `IMAGE_NO_TEXT`, ...), for code that needs to tell the causes apart.
+class DocumentRejectedException extends AppException {
+  const DocumentRejectedException(super.message, {required this.reason});
+
+  final String reason;
+}
+
 /// Build-time configuration is missing or invalid.
 ///
 /// Carries the offending variable *names* only. Client configuration holds no

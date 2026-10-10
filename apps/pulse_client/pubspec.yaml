@@ -52,6 +52,11 @@ dependencies:
   # imports it. No second UUID implementation is permitted.
   uuid: ^4.6.0
 
+  # File chooser for document import (M14.3). One capability, behind the
+  # DocumentPicker interface in lib/core/files/ so the controller depends on no
+  # plugin. The system chooser needs no storage permission.
+  file_picker: ^8.1.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

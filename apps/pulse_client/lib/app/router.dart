@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../features/conversation/conversation_screen.dart';
+import '../features/documents/documents_screen.dart';
 import '../features/home_orb/health_check_screen.dart';
 import '../features/interpreter/interpreter_screen.dart';
 import '../features/memory/memory_center_screen.dart';
@@ -20,6 +21,7 @@ abstract final class AppRoutes {
   static const String permissions = '/permissions';
   static const String voice = '/voice';
   static const String interpreter = '/interpreter';
+  static const String documents = '/documents';
 
   static Map<String, WidgetBuilder> routes() => <String, WidgetBuilder>{
         home: (BuildContext context) => const ConversationScreen(),
@@ -29,6 +31,7 @@ abstract final class AppRoutes {
         memories: (BuildContext context) => const MemoryCenterScreen(),
         permissions: (BuildContext context) => const PermissionCenterScreen(),
         interpreter: (BuildContext context) => const InterpreterScreen(),
+        documents: (BuildContext context) => const DocumentsScreen(),
         voice: (BuildContext context) => VoiceScreen(
               autoStart: ModalRoute.of(context)?.settings.arguments ==
                   VoiceScreen.assistArgument,
