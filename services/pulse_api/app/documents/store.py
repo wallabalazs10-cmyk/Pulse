@@ -26,6 +26,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from app.common.database import AuthenticatedSession, Database
+from app.documents.answer import EXCERPT_LIMIT
 from app.documents.chunking import CHUNK_CHARS, chunk_text
 from app.documents.errors import DocumentError, DocumentErrorReason
 from app.embedding_gateway.gateway import EmbeddingGateway
@@ -38,6 +39,7 @@ from app.memory.repository import (
     MemoryRepository,
     MemorySource,
 )
+from app.memory.retrieval import MemoryFilters, MemoryRetrieval
 from app.permissions.capabilities import Capability
 from app.permissions.service import PermissionCenter
 
@@ -48,6 +50,11 @@ DOCUMENT_IMPORTANCE: Final = 10
 #: Most pieces one document may become. The extraction cap keeps real documents
 #: far below this; it is the store's own ceiling, not a target.
 MAX_CHUNKS: Final = 400
+
+#: A remembered document of at most this many pieces is read whole when asked
+#: about -- exact, and independent of whether the pieces have been embedded yet.
+#: Longer ones are searched and only the best pieces are read.
+WHOLE_DOCUMENT_PIECES: Final = 12
 
 #: The most documents one listing reads rows for (a few hundred pieces each).
 _LISTING_ROW_LIMIT: Final = 20_000
@@ -183,6 +190,16 @@ def summarise(rows: list[dict[str, Any]]) -> list[DocumentSummary]:
     )
 
 
+def order_pieces(rows: list[tuple[str, str]]) -> list[str]:
+    """Texts of ``(title, summary)`` pieces in document order. Pure.
+
+    Order comes from the part number in the title; pieces without one go last,
+    in the order they came.
+    """
+    ordered = sorted(rows, key=lambda row: _parse_title(row[0])[1])
+    return [summary for _, summary in ordered]
+
+
 def _parse_title(title: str) -> tuple[str, int]:
     match = _PART_SUFFIX.match(title)
     if match is None:
@@ -249,6 +266,48 @@ class DocumentService:
         )
         return summarise([dict(row) for row in rows])
 
+    async def ensure_allowed(self) -> None:
+        """Refuse now if long-term memory is off, before any work is done."""
+        await self._require_memory_permission()
+
+    async def excerpts_for(
+        self, document_id: UUID, question: str, embeddings: EmbeddingGateway
+    ) -> list[str]:
+        """The pieces of a remembered document worth reading for ``question``.
+
+        A short document comes back whole, in order. A long one is searched
+        (semantically, within this document only) and the best pieces come back
+        in document order. Empty means a long document none of whose pieces has
+        a vector yet -- not that it says nothing. Raises ``MemoryNotFoundError``
+        when the person has no such document, and
+        ``EmbeddingUnavailableError`` when a needed search could not be made.
+        """
+        await self._require_memory_permission()
+        rows = await self._session.fetch(
+            "select title, summary from memories "
+            "where user_id = $1 and source_type = $2 and deleted_at is null "
+            "and tags @> $3::text[]",
+            self._session.user_id,
+            MemorySource.IMPORTED.value,
+            [document_tag(document_id)],
+        )
+        if not rows:
+            raise MemoryNotFoundError("Document not found.")
+        if len(rows) <= WHOLE_DOCUMENT_PIECES:
+            return order_pieces(
+                [(str(dict(row)["title"] or ""), str(dict(row)["summary"] or "")) for row in rows]
+            )
+        result = await MemoryRetrieval(self._session, embeddings).search(
+            question,
+            filters=MemoryFilters(
+                source_type=MemorySource.IMPORTED, tags=(document_tag(document_id),)
+            ),
+            limit=EXCERPT_LIMIT,
+        )
+        return order_pieces(
+            [(memory.title or "", memory.summary or "") for memory in result.memories]
+        )
+
     async def delete_document(self, document_id: UUID) -> int:
         """Forget a document: every piece loses its content. Returns how many.
 
@@ -304,6 +363,7 @@ __all__ = [
     "DOCUMENT_IMPORTANCE",
     "DOCUMENT_TAG_PREFIX",
     "MAX_CHUNKS",
+    "WHOLE_DOCUMENT_PIECES",
     "ChunkRecord",
     "DocumentService",
     "DocumentSummary",
@@ -313,6 +373,7 @@ __all__ = [
     "document_id_from_tags",
     "document_tag",
     "index_document",
+    "order_pieces",
     "plan_chunks",
     "summarise",
 ]

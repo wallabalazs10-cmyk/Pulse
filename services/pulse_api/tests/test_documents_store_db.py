@@ -19,7 +19,8 @@ import pytest
 from app.auth.devices import ProfileRegistry
 from app.common.config import Settings
 from app.common.database import Database
-from app.documents.store import DocumentService, document_tag
+from app.documents.answer import EXCERPT_LIMIT
+from app.documents.store import WHOLE_DOCUMENT_PIECES, DocumentService, document_tag
 from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.repository import MemoryCategory, MemorySource
 from app.memory.retrieval import MemoryFilters, MemoryRetrieval
@@ -208,3 +209,59 @@ async def test_delete_all_memories_takes_documents_too(database: Database) -> No
 
     assert summary.deleted == remembered.chunks
     assert listed == []
+
+
+async def test_a_short_document_is_read_whole_and_in_order(database: Database) -> None:
+    user_id = await _user(database)
+    async with database.authenticated_session(user_id) as session:
+        service = DocumentService(session)
+        remembered = await service.remember(title="Short.pdf", text=TEXT)
+        await service.remember(title="Other.pdf", text="unrelated " * 40)
+
+        excerpts = await service.excerpts_for(remembered.document_id, "anything", gateway())
+
+    assert remembered.chunks <= WHOLE_DOCUMENT_PIECES
+    assert " ".join(excerpts).split() == TEXT.split()
+
+
+async def test_a_long_document_is_searched_within_itself_only(database: Database) -> None:
+    long_text = "\n\n".join(f"Section {n}. " + "lorem ipsum dolor " * 60 for n in range(80))
+    user_id = await _user(database)
+    async with database.authenticated_session(user_id) as session:
+        service = DocumentService(session)
+        mine = await service.remember(title="Long.pdf", text=long_text)
+        await service.remember(title="Other.pdf", text="unrelated " * 400)
+        for row in await session.fetch("select id, summary from memories"):
+            values = dict(row)
+            literal = (
+                "[" + ",".join(f"{v:.7g}" for v in unit_vector(_seed(values["summary"]))) + "]"
+            )
+            await session.execute(
+                "update memories set embedding = $1::vector where id = $2", literal, values["id"]
+            )
+
+        excerpts = await service.excerpts_for(mine.document_id, "Section 7", gateway())
+
+    assert mine.chunks > WHOLE_DOCUMENT_PIECES
+    assert 0 < len(excerpts) <= EXCERPT_LIMIT
+    assert all("lorem ipsum" in piece for piece in excerpts)
+    assert all("unrelated" not in piece for piece in excerpts)
+
+
+async def test_a_long_document_with_no_vectors_yet_returns_nothing_not_everything(
+    database: Database,
+) -> None:
+    long_text = "\n\n".join(f"Section {n}. " + "lorem ipsum dolor " * 60 for n in range(80))
+    user_id = await _user(database)
+    async with database.authenticated_session(user_id) as session:
+        service = DocumentService(session)
+        mine = await service.remember(title="Long.pdf", text=long_text)
+
+        assert await service.excerpts_for(mine.document_id, "Section 7", gateway()) == []
+
+
+async def test_asking_about_an_unknown_document_is_not_found(database: Database) -> None:
+    user_id = await _user(database)
+    async with database.authenticated_session(user_id) as session:
+        with pytest.raises(MemoryNotFoundError):
+            await DocumentService(session).excerpts_for(uuid4(), "q", gateway())

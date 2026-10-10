@@ -37,6 +37,7 @@ from app.api.middleware import RequestContextMiddleware
 from app.api.routes import (
     auth,
     conversations,
+    documents,
     health,
     language,
     memories,
@@ -268,6 +269,7 @@ def create_app() -> FastAPI:
     app.include_router(language.router)
     app.include_router(tools.router)
     app.include_router(voice.router)
+    app.include_router(documents.router)
 
     return app
 

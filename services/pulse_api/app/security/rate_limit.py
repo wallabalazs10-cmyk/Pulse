@@ -170,6 +170,9 @@ def categorise(path: str) -> str:
         return "conversation"
     if path.endswith("/search") or path.endswith("/index") or "/tools" in path:
         return "expensive"
+    if path.startswith("/v1/documents") and (path == "/v1/documents" or path.endswith("/ask")):
+        # Reading a file, embedding it, and the model answering about it.
+        return "expensive"
     return "default"
 
 
