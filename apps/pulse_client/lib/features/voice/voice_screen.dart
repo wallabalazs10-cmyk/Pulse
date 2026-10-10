@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/router.dart';
 import '../../platform/android/device_action_card.dart';
 import '../../platform/android/device_actions.dart';
 import '../orb/orb_state.dart';
@@ -52,7 +53,17 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
         ref.read(voiceControllerProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Voice')),
+      appBar: AppBar(
+        title: const Text('Voice'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Interpreter',
+            icon: const Icon(Icons.translate),
+            onPressed: () =>
+                Navigator.of(context).pushNamed(AppRoutes.interpreter),
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
