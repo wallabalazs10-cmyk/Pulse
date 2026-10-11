@@ -298,4 +298,7 @@ def test_every_request_path_uses_the_authenticated_headers() -> None:
     source = client.read_text(encoding="utf-8")
 
     # Four transports: post, streamed post, get, and the generic sender.
-    assert source.count("await _headers()") == 4
+    # Plus the three document requests that build their own request object
+    # (ask about a file, remember a document, ask about a document); the
+    # other document calls go through the get/generic paths above.
+    assert source.count("await _headers()") == 7
