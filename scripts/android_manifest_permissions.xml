@@ -9,6 +9,10 @@
 
      One element per line, each carrying an android:name attribute. Lines
      without one -- comments, blanks -- are ignored. -->
+<!-- Network access. `flutter create` declares INTERNET only in the debug
+     and profile manifests, not the main one, so a release build without this
+     line cannot reach any server (Failed host lookup, errno = 7). -->
+<uses-permission android:name="android.permission.INTERNET" />
 <uses-permission android:name="android.permission.RECORD_AUDIO" />
 <!-- M12.3: "call Mom" resolves the name in the contact book. Asked at runtime,
      the first time a name needs resolving; never for a spoken number. -->
