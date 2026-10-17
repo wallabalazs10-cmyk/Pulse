@@ -126,8 +126,51 @@ apply_android_assistant() {
 echo "==> Applying Android permissions"
 apply_android_permissions
 
-# Package visibility (M12.2): the <queries> block goes before <application>,
-# once, when the manifest has none. Comments of the fragment are dropped.
+# Package visibility (M12.2): the <queries> block goes before <application>
+# when the manifest has none. Comments of the fragment are dropped.
+#
+# When the manifest already has a <queries> block -- current Flutter templates
+# declare PROCESS_TEXT in one -- the fragment is merged into it instead: each
+# <intent> is added before </queries> unless the block already names that
+# intent's first action. Skipping the fragment whenever a block exists would
+# silently drop the intents Pulse needs, and on Android 11+ that hides every
+# other app. Idempotent: a second run adds nothing.
+merge_android_queries() {
+  local manifest="$1" fragment="$2" line key block current=""
+
+  # One <intent> element per record, closed by a line holding only "@@".
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$line" = "@@" ]; then
+      # sed quits after the first action; no pipe is closed early, which under
+      # `set -o pipefail` would turn a match into a failure.
+      key="$(sed -n '/<action android:name=/{s/.*<action android:name="\([^"]*\)".*/\1/p;q;}' <<<"$current")"
+      block="$(awk '/<queries>/ { f = 1 } f { print } /<\/queries>/ { f = 0 }' "$manifest")"
+      if [ -n "$key" ] && grep -q "android:name=\"$key\"" <<<"$block"; then
+        echo "    already present in <queries>: $key"
+      else
+        # ENVIRON, not awk -v: a multi-line -v value is an error in BSD awk.
+        ENTRY="$current" awk '
+          /<\/queries>/ && !inserted { printf "%s", ENVIRON["ENTRY"]; inserted = 1 }
+          { print }
+        ' "$manifest" > "$manifest.tmp"
+        mv "$manifest.tmp" "$manifest"
+        echo "    added to <queries>: ${key:-intent}"
+      fi
+      current=""
+    else
+      current="$current$line"$'\n'
+    fi
+  done < <(
+    awk '
+      incomment { if ($0 ~ /-->/) incomment = 0; next }
+      /<!--/ { if ($0 !~ /-->/) incomment = 1; next }
+      /<intent>/ { initem = 1 }
+      initem { buf = buf $0 "\n" }
+      /<\/intent>/ && initem { printf "%s@@\n", buf; buf = ""; initem = 0 }
+    ' "$fragment"
+  )
+}
+
 apply_android_queries() {
   local manifest="android/app/src/main/AndroidManifest.xml"
   local fragment="$ROOT/scripts/android_manifest_queries.xml"
@@ -141,8 +184,8 @@ apply_android_queries() {
     return 1
   fi
   if grep -q '<queries>' "$manifest"; then
-    echo "    already present: <queries>"
-    return 0
+    merge_android_queries "$manifest" "$fragment"
+    return $?
   fi
   awk -v fragment="$fragment" '
     /<application/ && !inserted {

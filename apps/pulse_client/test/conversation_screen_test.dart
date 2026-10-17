@@ -78,7 +78,7 @@ void main() {
     await tester.pumpWidget(_app(_failThenSucceed()));
 
     await tester.enterText(find.byType(TextField), 'hi');
-    await tester.tap(find.byType(IconButton).last);
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.arrow_upward));
     await _settle(tester);
 
     // The failure is visible, and so is the way out of it.
@@ -104,7 +104,7 @@ void main() {
     await tester.pumpWidget(_app(_failThenSucceed()));
 
     await tester.enterText(find.byType(TextField), 'hi');
-    await tester.tap(find.byType(IconButton).last);
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.arrow_upward));
     await _settle(tester);
     expect(find.byKey(const Key('banner-retry')), findsOneWidget);
 

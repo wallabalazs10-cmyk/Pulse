@@ -50,6 +50,31 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
     final ConversationState state = ref.watch(conversationControllerProvider);
 
     return Scaffold(
+      // The only way into the Permission Center and the memory list: both
+      // screens exist as routes, and nothing else on screen leads to them.
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        actions: <Widget>[
+          PopupMenuButton<String>(
+            tooltip: 'Menu',
+            onSelected: (String route) =>
+                Navigator.of(context).pushNamed(route),
+            itemBuilder: (BuildContext context) =>
+                const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: AppRoutes.permissions,
+                child: Text('Permissions'),
+              ),
+              PopupMenuItem<String>(
+                value: AppRoutes.memories,
+                child: Text('Memories'),
+              ),
+            ],
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: <Widget>[
