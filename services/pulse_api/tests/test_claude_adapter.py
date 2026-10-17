@@ -115,6 +115,26 @@ async def test_the_request_is_translated_into_the_provider_format() -> None:
     assert captured["headers"]["anthropic-version"] == API_VERSION
 
 
+async def test_temperature_is_never_sent_to_the_provider() -> None:
+    # The Messages API rejects `temperature` for current models (400), so a
+    # request that asks for one must still go out without it.
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(req.content)
+        return httpx.Response(200, json=COMPLETION)
+
+    warm = ModelRequest(
+        messages=(Message(role="user", content="hello"),),
+        system="be brief",
+        max_tokens=64,
+        temperature=0.2,
+    )
+    await adapter_with(handler).generate(warm)
+
+    assert "temperature" not in captured["body"]
+
+
 async def test_a_message_with_a_picture_is_sent_as_blocks_picture_first() -> None:
     captured: dict[str, Any] = {}
 

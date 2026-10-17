@@ -261,8 +261,11 @@ class ClaudeAdapter:
         }
         if request.system:
             payload["system"] = request.system
-        if request.temperature is not None:
-            payload["temperature"] = request.temperature
+        # ``request.temperature`` is deliberately not forwarded. The Messages API
+        # now rejects the parameter for current models with a 400
+        # ("`temperature` is deprecated for this model"), which surfaced as every
+        # document question and every image read failing. Sampling is left to the
+        # model; the field stays on ModelRequest so callers need no change.
         if request.stop_sequences:
             payload["stop_sequences"] = list(request.stop_sequences)
         if stream:
