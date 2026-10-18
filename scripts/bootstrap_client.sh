@@ -210,6 +210,44 @@ apply_android_assistant
 echo "==> Applying Android package visibility"
 apply_android_queries
 
+# Deep link for the e-mail confirmation link (sign-up). The intent-filter and
+# the Flutter deep-link switch go inside MainActivity's <activity>, once.
+apply_android_deeplink() {
+  local manifest="android/app/src/main/AndroidManifest.xml"
+  local fragment="$ROOT/scripts/android_manifest_deeplink.xml"
+
+  if [ ! -f "$manifest" ]; then
+    echo "Expected $manifest after flutter create; not found." >&2
+    return 1
+  fi
+  if [ ! -f "$fragment" ]; then
+    echo "Missing $fragment." >&2
+    return 1
+  fi
+  if grep -q 'android:scheme="pulseapp"' "$manifest"; then
+    echo "    already declared: auth deep link"
+    return 0
+  fi
+  awk -v fragment="$fragment" '
+    /<\/activity>/ && !inserted {
+      while ((getline line < fragment) > 0) {
+        if (incomment) { if (line ~ /-->/) incomment = 0; continue }
+        if (line ~ /<!--/) { if (line !~ /-->/) incomment = 1; continue }
+        if (line ~ /^[[:space:]]*$/) continue
+        print line
+      }
+      close(fragment)
+      inserted = 1
+    }
+    { print }
+  ' "$manifest" > "$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+  echo "    added: auth deep link"
+}
+
+echo "==> Applying Android auth deep link"
+apply_android_deeplink
+
 # Insecure HTTP is disabled by default on Android, which blocks a
 # development build from reaching the local API and the voice socket.
 # Kept in its own script so it can be re-applied to an existing android/

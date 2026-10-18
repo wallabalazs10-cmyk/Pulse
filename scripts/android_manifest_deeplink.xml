@@ -1,0 +1,22 @@
+<!-- Deep link for the e-mail confirmation link, inserted into MainActivity's
+     <activity> element by scripts/bootstrap_client.sh.
+
+     Same contract as android_manifest_permissions.xml: the android/ folder is
+     generated and not committed, so this file is the reviewable source of truth.
+     Inserted once, before the first </activity>, when the manifest has no
+     pulseapp scheme yet.
+
+     The scheme and host must match authRedirectUrl in
+     apps/pulse_client/lib/core/auth/auth_redirect.dart, and the same address
+     must be on the Supabase project's Redirect URLs list.
+
+     flutter_deeplinking_enabled=false keeps Flutter from also treating the
+     link as a route name: supabase_flutter reads it on its own, and a second
+     reader lands on an unknown-route screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pulseapp" android:host="auth-callback" />
+            </intent-filter>
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />

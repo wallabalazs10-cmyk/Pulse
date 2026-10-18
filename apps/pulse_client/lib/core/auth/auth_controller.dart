@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../network/providers.dart';
 import '../network/pulse_api_client.dart';
+import 'auth_redirect.dart';
 
 /// Where the user is in the sign-in flow.
 enum AuthPhase { unknown, signedOut, signingIn, signedIn, failed }
@@ -49,10 +52,40 @@ class AuthState {
 class AuthController extends StateNotifier<AuthState> {
   AuthController(this._auth, this._client) : super(const AuthState()) {
     _restore();
+    // The confirmation link signs the person in from outside this controller
+    // (Supabase exchanges the link's code for a session), so the controller
+    // listens instead of waiting to be asked.
+    _events = _auth.onAuthStateChange.listen(
+      (data) => unawaited(handleAuthEvent(data.event, data.session)),
+    );
   }
 
   final GoTrueClient _auth;
   final PulseApiClient _client;
+  StreamSubscription<Object?>? _events;
+
+  @override
+  void dispose() {
+    unawaited(_events?.cancel());
+    super.dispose();
+  }
+
+  /// Reacts to a session that appeared without [signIn] or [signUp] asking for
+  /// it, i.e. the person tapped the confirmation link in their e-mail.
+  ///
+  /// Ignored while a sign-in of our own is running (it finishes its own steps)
+  /// and once the person is already signed in, so a token refresh or a repeat
+  /// event never registers the device twice.
+  Future<void> handleAuthEvent(AuthChangeEvent event, Session? session) async {
+    if (event != AuthChangeEvent.signedIn || session == null) {
+      return;
+    }
+    if (state.phase == AuthPhase.signingIn || state.phase == AuthPhase.signedIn) {
+      return;
+    }
+    state = state.copyWith(phase: AuthPhase.signingIn, clearError: true);
+    await _establishSession(session.user.id);
+  }
 
   void _restore() {
     final Session? session = _auth.currentSession;
@@ -97,12 +130,14 @@ class AuthController extends StateNotifier<AuthState> {
       final AuthResponse response = await _auth.signUp(
         email: email.trim(),
         password: password,
+        emailRedirectTo: authRedirectUrl,
       );
       if (response.session == null) {
         // Email confirmation is pending. Not a failure, but not signed in.
         state = state.copyWith(
           phase: AuthPhase.signedOut,
-          errorMessage: 'Check your email to confirm your account.',
+          errorMessage: 'Check your email and tap the confirmation link. '
+              'It brings you back here.',
         );
         return;
       }
