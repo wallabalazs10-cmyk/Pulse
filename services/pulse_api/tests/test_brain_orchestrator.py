@@ -129,6 +129,28 @@ async def test_a_missing_permission_explains_rather_than_fails() -> None:
     assert result.final_state is BrainState.COMPLETE
     assert result.user_message is not None
     assert "LONG_TERM_MEMORY" in result.user_message
+    assert "Permissions" in result.user_message  # says where to grant it
+    # The completion event carries the same names, so the client can offer to
+    # open the Permission Center.
+    assert result.events[-1].payload["missing_permissions"] == ["LONG_TERM_MEMORY"]
+
+
+async def test_a_missing_permission_in_the_stream_is_named_on_completion() -> None:
+    permissions = FakePermissions(granted=set())
+    brain = BrainOrchestrator(
+        permissions,  # type: ignore[arg-type]
+        BrainPorts(
+            intent_extractor=StubExtractor(Intent(request_types=(RequestType.MEMORY_RETRIEVAL,)))
+        ),
+    )
+
+    events = [event async for event in brain.stream("what did I want to buy?", context())]
+
+    assert events[-1].type is EventType.RESPONSE_COMPLETED
+    assert events[-1].payload["missing_permissions"] == ["LONG_TERM_MEMORY"]
+    assert "LONG_TERM_MEMORY" in "".join(
+        str(e.payload.get("text", "")) for e in events if e.type is EventType.TEXT_DELTA
+    )
 
 
 async def test_a_denied_capability_is_never_gathered() -> None:

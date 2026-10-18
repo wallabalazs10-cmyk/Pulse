@@ -706,10 +706,19 @@ enum ConversationEventType {
 
 /// One decoded server-sent event.
 class ConversationEvent {
-  const ConversationEvent(this.type, this.text, {this.action});
+  const ConversationEvent(
+    this.type,
+    this.text, {
+    this.action,
+    this.missingPermissions = const <String>[],
+  });
 
   final ConversationEventType type;
   final String text;
+
+  /// Only for [ConversationEventType.completed]: the Pulse capabilities the
+  /// request needed and did not have. Empty for every ordinary completion.
+  final List<String> missingPermissions;
 
   /// Only for [ConversationEventType.deviceAction].
   final DeviceActionRequest? action;
@@ -732,7 +741,17 @@ class ConversationEvent {
             ? ConversationEvent(ConversationEventType.textDelta, text)
             : null;
       case 'response_completed':
-        return const ConversationEvent(ConversationEventType.completed, '');
+        final Object? missing = decoded['missing_permissions'];
+        return ConversationEvent(
+          ConversationEventType.completed,
+          '',
+          missingPermissions: missing is List<Object?>
+              ? <String>[
+                  for (final Object? name in missing)
+                    if (name is String) name,
+                ]
+              : const <String>[],
+        );
       case 'device_action':
         final DeviceActionRequest? request =
             DeviceActionRequest.fromPayload(decoded);

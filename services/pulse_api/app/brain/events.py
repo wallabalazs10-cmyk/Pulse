@@ -11,6 +11,7 @@ Event names follow MVP Technical Master Specification §21.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -110,8 +111,22 @@ def device_action(
     return BrainEvent(EventType.DEVICE_ACTION, trace_id, payload)
 
 
-def response_completed(trace_id: str, *, state: str) -> BrainEvent:
-    return BrainEvent(EventType.RESPONSE_COMPLETED, trace_id, {"final_state": state})
+def response_completed(
+    trace_id: str, *, state: str, missing_permissions: Iterable[str] = ()
+) -> BrainEvent:
+    """The reply is complete.
+
+    ``missing_permissions`` names the Pulse capabilities the request needed and
+    did not have. It is carried only when there are any, so every other
+    completion keeps its payload, and a client that does not know the field
+    ignores it. The explanation itself still travels as ordinary reply text;
+    this is what lets the client offer the way to grant it.
+    """
+    payload: dict[str, Any] = {"final_state": state}
+    missing = sorted(missing_permissions)
+    if missing:
+        payload["missing_permissions"] = missing
+    return BrainEvent(EventType.RESPONSE_COMPLETED, trace_id, payload)
 
 
 def error(trace_id: str, code: ErrorCode, message: str, **extra: Any) -> BrainEvent:

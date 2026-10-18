@@ -189,7 +189,13 @@ class BrainOrchestrator:
                 machine.transition(BrainState.RESPONSE_GENERATION)
                 trace.record(machine.state, "PERMISSION_EXPLANATION")
                 machine.transition(BrainState.COMPLETE)
-                events.append(response_completed(context.trace_id, state=machine.state.value))
+                events.append(
+                    response_completed(
+                        context.trace_id,
+                        state=machine.state.value,
+                        missing_permissions=[capability.value for capability in missing],
+                    )
+                )
                 return BrainResult(
                     final_state=machine.state,
                     intent=intent,
@@ -321,7 +327,11 @@ class BrainOrchestrator:
                 yield response_started(context.trace_id, response_mode=intent.response_mode.value)
                 yield text_delta(context.trace_id, _permission_message(missing))
                 machine.transition(BrainState.COMPLETE)
-                yield response_completed(context.trace_id, state=machine.state.value)
+                yield response_completed(
+                    context.trace_id,
+                    state=machine.state.value,
+                    missing_permissions=[capability.value for capability in missing],
+                )
                 return
 
             self._select_capabilities(intent, machine, trace)
@@ -862,7 +872,10 @@ def _text_of(events: list[BrainEvent]) -> str:
 
 def _permission_message(missing: frozenset[Capability]) -> str:
     names = ", ".join(sorted(capability.value for capability in missing))
-    return f"I need permission for {names} before I can do that."
+    return (
+        f"I need permission for {names} before I can do that. "
+        "You can turn it on under Permissions (the menu at the top right)."
+    )
 
 
 __all__ = ["BrainOrchestrator", "BrainPorts", "BrainResult", "PermissionRequired"]

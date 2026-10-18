@@ -60,13 +60,7 @@ class PermissionItem {
   }
 
   /// Title-cased capability name for display.
-  String get displayName => capability
-      .split('_')
-      .map(
-        (String word) =>
-            word.isEmpty ? word : word[0] + word.substring(1).toLowerCase(),
-      )
-      .join(' ');
+  String get displayName => capabilityDisplayName(capability);
 
   static PermissionState _state(String? raw) => switch (raw) {
         'SESSION' => PermissionState.session,
@@ -92,3 +86,13 @@ class PermissionItem {
             : DateTime.parse(json['granted_at'] as String),
       );
 }
+
+/// A capability's wire name, title-cased for a person: `LONG_TERM_MEMORY`
+/// reads "Long Term Memory".
+String capabilityDisplayName(String capability) => capability
+    .split('_')
+    .map(
+      (String word) =>
+          word.isEmpty ? word : word[0] + word.substring(1).toLowerCase(),
+    )
+    .join(' ');

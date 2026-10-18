@@ -68,6 +68,17 @@ def test_every_event_carries_the_trace_id(event: BrainEvent) -> None:
     assert event.trace_id == TRACE
 
 
+def test_a_completion_names_the_missing_permissions_only_when_there_are_any() -> None:
+    plain = response_completed(TRACE, state="COMPLETE")
+    refused = response_completed(
+        TRACE, state="COMPLETE", missing_permissions=["MICROPHONE", "CONTACTS"]
+    )
+
+    assert "missing_permissions" not in plain.payload
+    assert refused.payload["missing_permissions"] == ["CONTACTS", "MICROPHONE"]
+    assert refused.payload["final_state"] == "COMPLETE"
+
+
 def test_only_completion_and_error_are_terminal() -> None:
     assert response_completed(TRACE, state="COMPLETE").is_terminal() is True
     assert error(TRACE, ErrorCode.TIMEOUT, "x").is_terminal() is True

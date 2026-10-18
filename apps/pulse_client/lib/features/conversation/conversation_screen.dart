@@ -89,6 +89,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 message: state.permissionMessage!,
                 // Warm, not alarming: this is a request, not a fault.
                 tone: _BannerTone.request,
+                actionKey: const Key('banner-permissions'),
+                actionLabel: 'Open Permissions',
+                onAction: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.permissions),
               ),
             if (state.pendingAction != null)
               DeviceActionCard(
@@ -240,12 +244,20 @@ class _Banner extends StatelessWidget {
     required this.tone,
     this.onRetry,
     this.onDismiss,
+    this.actionKey,
+    this.actionLabel,
+    this.onAction,
   });
 
   final String message;
   final _BannerTone tone;
   final VoidCallback? onRetry;
   final VoidCallback? onDismiss;
+
+  /// An optional second way out, e.g. opening the Permission Center.
+  final Key? actionKey;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -272,6 +284,12 @@ class _Banner extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
+            if (onAction != null && actionLabel != null)
+              TextButton(
+                key: actionKey,
+                onPressed: onAction,
+                child: Text(actionLabel!),
+              ),
             if (onRetry != null)
               TextButton(
                 key: const Key('banner-retry'),

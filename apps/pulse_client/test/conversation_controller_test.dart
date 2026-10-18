@@ -161,6 +161,46 @@ void main() {
     expect(controller.state.errorMessage, isNull);
   });
 
+  test('a reply that names missing permissions offers the way to grant them',
+      () async {
+    final ConversationController controller = ConversationController(
+      _client(
+        _sse(<String>[
+          _frame('text_delta', <String, Object?>{'text': 'I need permission.'}),
+          _frame('response_completed', <String, Object?>{
+            'missing_permissions': <String>['CONTACTS', 'LONG_TERM_MEMORY'],
+          }),
+        ]),
+      ),
+    );
+
+    await controller.send('call Anna');
+
+    // The reply stays on screen and the person can keep typing.
+    expect(controller.state.turns.last.text, 'I need permission.');
+    expect(controller.state.orbState, OrbState.idle);
+    expect(controller.state.canSend, isTrue);
+    expect(
+      controller.state.permissionMessage,
+      'Pulse needs your permission for Contacts, Long Term Memory.',
+    );
+  });
+
+  test('an ordinary completion shows no permission banner', () async {
+    final ConversationController controller = ConversationController(
+      _client(
+        _sse(<String>[
+          _frame('text_delta', <String, Object?>{'text': 'ok'}),
+          _frame('response_completed', <String, Object?>{}),
+        ]),
+      ),
+    );
+
+    await controller.send('hi');
+
+    expect(controller.state.permissionMessage, isNull);
+  });
+
   test('unknown event types are ignored rather than breaking the stream',
       () async {
     final ConversationController controller = ConversationController(

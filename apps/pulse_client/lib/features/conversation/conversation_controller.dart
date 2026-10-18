@@ -8,6 +8,7 @@ import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../permissions/permission_models.dart';
 import 'conversation_state.dart';
 
 /// Drives one conversation.
@@ -101,6 +102,7 @@ class ConversationController extends StateNotifier<ConversationState> {
       final StringBuffer reply = StringBuffer();
       bool completed = false;
       DeviceActionRequest? requested;
+      List<String> missingPermissions = const <String>[];
 
       await for (final ConversationEvent event in _client.streamTurn(
         conversationId: conversationId,
@@ -130,6 +132,7 @@ class ConversationController extends StateNotifier<ConversationState> {
             requested = event.action;
           case ConversationEventType.completed:
             completed = true;
+            missingPermissions = event.missingPermissions;
         }
       }
 
@@ -143,6 +146,12 @@ class ConversationController extends StateNotifier<ConversationState> {
       state = state.copyWith(
         phase: ConversationPhase.ready,
         turns: _settledReply(reply.toString()),
+        // The reply already explains; this is the banner that offers the way
+        // to grant it. The person can keep typing: it clears on the next send.
+        permissionMessage: missingPermissions.isEmpty
+            ? null
+            : 'Pulse needs your permission for '
+                '${missingPermissions.map(capabilityDisplayName).join(', ')}.',
       );
       if (requested != null) {
         _onDeviceAction(requested);
