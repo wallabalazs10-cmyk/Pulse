@@ -24,10 +24,12 @@ rm -f test/widget_test.dart
 # --------------------------------------------------------------------------
 # Android permissions
 #
-# `flutter create` writes a manifest with INTERNET and nothing else, and the
-# folder it writes it into is not committed -- so a permission added by hand
-# there survives exactly until the next bootstrap. The committed source of
-# truth is scripts/android_manifest_permissions.xml, and this step applies it.
+# `flutter create` declares INTERNET only in the debug and profile manifests
+# (it is what lets a debug build talk to the Flutter tool), so a release build
+# has no network access until the main manifest declares it. The folder the
+# manifest lives in is not committed -- a permission added by hand there
+# survives exactly until the next bootstrap. The committed source of truth is
+# scripts/android_manifest_permissions.xml, and this step applies it.
 #
 # Idempotent by construction: a permission already present in the manifest is
 # skipped, so running the bootstrap twice inserts it once. That matters because
@@ -247,6 +249,59 @@ apply_android_deeplink() {
 
 echo "==> Applying Android auth deep link"
 apply_android_deeplink
+
+# Gradle: a compileSdk floor for plugin modules. `flutter create` generates
+# android/build.gradle.kts and may write it again on a later bootstrap, so the
+# block is re-applied here rather than kept by hand. Inserted before the
+# `subprojects { project.evaluationDependsOn(":app") }` block (the override must
+# be registered first), once, and recognised by the marker on its first line.
+apply_android_gradle() {
+  local gradle="android/build.gradle.kts"
+  local fragment="$ROOT/scripts/android_gradle_compile_sdk.kts"
+
+  if [ ! -f "$gradle" ]; then
+    echo "Expected $gradle after flutter create; not found." >&2
+    return 1
+  fi
+  if [ ! -f "$fragment" ]; then
+    echo "Missing $fragment." >&2
+    return 1
+  fi
+  if grep -q '// pulse: raise every Android library module' "$gradle"; then
+    echo "    already present: compileSdk floor"
+    return 0
+  fi
+  if ! grep -q 'evaluationDependsOn' "$gradle"; then
+    echo "No evaluationDependsOn block in $gradle; cannot place the compileSdk floor." >&2
+    return 1
+  fi
+  # A line holding "subprojects {" is kept back until the next line shows
+  # whether it opens the evaluationDependsOn block; only then is the fragment
+  # printed ahead of it.
+  awk -v fragment="$fragment" '
+    held != "" {
+      if ($0 ~ /evaluationDependsOn/ && !inserted) {
+        while ((getline line < fragment) > 0) print line
+        close(fragment)
+        inserted = 1
+      }
+      print held
+      held = ""
+    }
+    /^subprojects[[:space:]]*\{[[:space:]]*$/ { held = $0; next }
+    { print }
+    END { if (held != "") print held }
+  ' "$gradle" > "$gradle.tmp"
+  if ! grep -q '// pulse: raise every Android library module' "$gradle.tmp"; then
+    echo "Could not place the compileSdk floor in $gradle." >&2
+    return 1
+  fi
+  mv "$gradle.tmp" "$gradle"
+  echo "    added: compileSdk floor"
+}
+
+echo "==> Applying Android Gradle compileSdk floor"
+apply_android_gradle
 
 # Insecure HTTP is disabled by default on Android, which blocks a
 # development build from reaching the local API and the voice socket.
