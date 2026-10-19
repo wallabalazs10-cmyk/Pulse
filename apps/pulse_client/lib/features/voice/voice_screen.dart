@@ -32,6 +32,15 @@ class VoiceScreen extends ConsumerStatefulWidget {
 }
 
 class _VoiceScreenState extends ConsumerState<VoiceScreen> {
+  /// Leave the voice screen for the conversation screen, which has the text
+  /// field and everything that goes with typing (the permission banner, the
+  /// confirmation card, retry). The voice session is released on the way out:
+  /// the controller is `autoDispose`, so closing this route closes the
+  /// microphone, the player and the socket.
+  void _typeInstead(BuildContext context) {
+    Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +65,12 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
       appBar: AppBar(
         title: const Text('Voice'),
         actions: <Widget>[
+          IconButton(
+            key: const Key('voice-type-instead-action'),
+            tooltip: 'Type instead',
+            icon: const Icon(Icons.keyboard),
+            onPressed: () => _typeInstead(context),
+          ),
           IconButton(
             tooltip: 'Interpreter',
             icon: const Icon(Icons.translate),
@@ -106,6 +121,13 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
             ),
             const SizedBox(height: 16),
             _Controls(state: state, controller: controller),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              key: const Key('voice-type-instead'),
+              onPressed: () => _typeInstead(context),
+              icon: const Icon(Icons.keyboard),
+              label: const Text('Type instead'),
+            ),
           ],
         ),
       ),
