@@ -9,6 +9,7 @@ import '../../core/files/document_picker.dart';
 import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
 import 'document_models.dart';
+import 'image_downscale.dart';
 
 /// What the remembered-documents list is showing.
 enum DocumentsPhase {
@@ -298,10 +299,19 @@ class DocumentsController extends StateNotifier<DocumentsState> {
       );
     }
     if (isImageName(file.name) && file.size > maxImageBytes) {
-      throw DocumentRejectedException(
-        localRefusal('IMAGE_TOO_LARGE', language),
-        reason: 'IMAGE_TOO_LARGE',
+      // A phone photo is routinely over the limit: shrink it instead of
+      // sending the person away. Refused only when it cannot be made to fit.
+      final Uint8List? smaller = await downscaleImage(
+        await file.readBytes(),
+        maxBytes: maxImageBytes,
       );
+      if (smaller == null) {
+        throw DocumentRejectedException(
+          localRefusal('IMAGE_TOO_LARGE', language),
+          reason: 'IMAGE_TOO_LARGE',
+        );
+      }
+      return smaller;
     }
     return file.readBytes();
   }

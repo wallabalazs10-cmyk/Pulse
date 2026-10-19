@@ -57,6 +57,11 @@ dependencies:
   # plugin. The system chooser needs no storage permission.
   file_picker: ^8.1.0
 
+  # Shrinks a picture the server would refuse (a phone photo is routinely over
+  # the 3 MB limit). Pure Dart on purpose: no native plugin, so nothing new in
+  # the Android build, and the work runs on its own isolate.
+  image: ^4.2.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -11,6 +11,8 @@ import 'package:pulse_client/core/network/pulse_api_client.dart';
 import 'package:pulse_client/features/documents/document_controller.dart';
 import 'package:pulse_client/features/documents/document_models.dart';
 
+import 'image_test_support.dart';
+
 const AppConfig _config = AppConfig(
   environment: AppEnvironment.development,
   apiBaseUrl: 'http://127.0.0.1:8000',
@@ -177,6 +179,28 @@ void main() {
       'That picture is larger than 3 MB. Send a smaller one.',
     );
     expect(server.calls, isEmpty);
+  });
+
+  test('a large phone photo is shrunk and sent instead of refused', () async {
+    final _Server server = _Server(<String, (int, String)>{
+      'POST /v1/documents/ask': (200, _friday),
+    });
+    final DocumentsController controller = _controller(server);
+    final Uint8List photo = noisyJpeg();
+
+    await controller.askOnce(
+      PickedDocument(
+        name: 'Photo.jpg',
+        // Declared just over the picture limit, as the picker would report it.
+        size: maxImageBytes + 1,
+        readBytes: () async => photo,
+      ),
+      'What does it say?',
+    );
+
+    expect(controller.state.errorMessage, isNull);
+    expect(controller.state.answer, 'Friday.');
+    expect(server.calls, <String>['POST /v1/documents/ask']);
   });
 
   test('an empty file is refused before anything is sent', () async {
