@@ -12,6 +12,7 @@ are what is under test:
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import AsyncIterator
 
@@ -394,6 +395,51 @@ async def test_a_broken_stream_emits_error_and_never_completion() -> None:
     assert EventType.RESPONSE_COMPLETED not in [event.type for event in events]
     assert events[-1].type is EventType.ERROR
     assert events[-1].payload["code"] == ErrorCode.TIMEOUT.value
+
+
+class _Records(logging.Handler):
+    """Collects what the service logger writes, whatever else is configured."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+async def _logged_unavailable(adapter: FakeAdapter) -> list[logging.LogRecord]:
+    logger = logging.getLogger("pulse-api")
+    handler = _Records()
+    logger.addHandler(handler)
+    try:
+        _ = [event async for event in gateway_for(adapter).stream_events(request(), TRACE)]
+    finally:
+        logger.removeHandler(handler)
+    return [r for r in handler.records if r.getMessage() == "model.unavailable"]
+
+
+async def test_a_failed_stream_is_logged_with_provider_and_reason() -> None:
+    """The streaming path must not be the one failure the log cannot see."""
+    adapter = FakeAdapter(
+        fail_with=ModelUnavailableError.of(UnavailableReason.TIMEOUT, "timed out", retryable=True)
+    )
+
+    records = await _logged_unavailable(adapter)
+
+    assert len(records) == 1
+    assert records[0].provider == "fake"  # type: ignore[attr-defined]
+    assert records[0].reason == UnavailableReason.TIMEOUT.value  # type: ignore[attr-defined]
+    assert records[0].retryable is True  # type: ignore[attr-defined]
+
+
+async def test_an_adapter_exception_mid_stream_is_logged_as_a_provider_error() -> None:
+    records = await _logged_unavailable(FakeAdapter(fail_with=RuntimeError("boom")))
+
+    assert len(records) == 1
+    assert records[0].reason == UnavailableReason.PROVIDER_ERROR.value  # type: ignore[attr-defined]
+    # The adapter's own message never reaches the log line.
+    assert "boom" not in records[0].getMessage()
 
 
 async def test_error_events_carry_a_safe_message() -> None:

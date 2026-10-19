@@ -226,11 +226,30 @@ class ModelGateway:
             async for chunk in adapter.stream(request):
                 produced = True
                 yield chunk
-        except ModelUnavailableError:
+        except ModelUnavailableError as error:
             self._breaker.record_failure()
+            # The same line generate() writes: a stream that fails must not be
+            # the one failure the log cannot see. The client still gets the
+            # safe message; this is for whoever reads the log.
+            log_event(
+                logger,
+                "model.unavailable",
+                level=logging.WARNING,
+                provider=adapter.provider_id,
+                reason=error.unavailability.reason.value,
+                retryable=error.unavailability.retryable,
+            )
             raise
         except Exception as exc:
             self._breaker.record_failure()
+            log_event(
+                logger,
+                "model.unavailable",
+                level=logging.WARNING,
+                provider=adapter.provider_id,
+                reason=UnavailableReason.PROVIDER_ERROR.value,
+                retryable=True,
+            )
             raise ModelUnavailableError.of(
                 UnavailableReason.PROVIDER_ERROR,
                 f"Adapter raised {type(exc).__name__} mid-stream.",
