@@ -24,6 +24,7 @@ def error_message(
         max_mb=str(limits.max_bytes // (1024 * 1024)),
         max_image_mb=str(limits.max_image_bytes // (1024 * 1024)),
         max_pages=str(limits.max_pages),
+        max_ocr_pages=str(limits.max_ocr_pages),
     )
 
 

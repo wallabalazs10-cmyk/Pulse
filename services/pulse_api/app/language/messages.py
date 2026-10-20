@@ -111,8 +111,12 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "hu": "Ezt a fájlt nem tudtam elolvasni. Lehet, hogy sérült.",
     },
     "document_no_text_layer": {
-        "en": "That PDF has no readable text; it looks like a scan. I can't read scans yet.",
-        "hu": "Ebben a PDF-ben nincs olvasható szöveg, szkennelt képnek tűnik. A szkenneléseket még nem tudom olvasni.",
+        "en": "I couldn't find any readable text in that PDF, even after reading its pages.",
+        "hu": "Nem találtam olvasható szöveget ebben a PDF-ben, az oldalak elolvasása után sem.",
+    },
+    "document_scan_too_long": {
+        "en": "That scan has more than {max_ocr_pages} pages I would have to read as pictures. Send up to {max_ocr_pages} pages at a time.",
+        "hu": "Ebben a szkennelt fájlban több mint {max_ocr_pages} oldalt kellene képként elolvasnom. Egyszerre legfeljebb {max_ocr_pages} oldalt küldj.",
     },
     "document_timeout": {
         "en": "Reading that file took too long.",

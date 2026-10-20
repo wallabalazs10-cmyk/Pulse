@@ -50,6 +50,18 @@ class DocumentLimits:
     ocr_timeout_seconds: float = 60.0
     """Reading a picture is a model call, not a parse, so it gets longer."""
 
+    max_ocr_pages: int = 10
+    """Scanned PDF pages Pulse will read in one upload (M14.4). Every page is a
+    model call, and the app waits about 90 seconds for the answer, so this is
+    far lower than ``max_pages``. Over it the file is refused, not read halfway."""
+
+    ocr_concurrency: int = 3
+    """Pages read at the same time."""
+
+    ocr_total_timeout_seconds: float = 75.0
+    """Rendering and reading every scanned page together. Kept under the app's
+    own upload timeout, so the person gets an answer rather than silence."""
+
 
 DEFAULT_LIMITS: Final = DocumentLimits()
 

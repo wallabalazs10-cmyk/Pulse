@@ -25,6 +25,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET  # noqa: S405, RUF100 - DTDs are refused before parsing
 import zipfile
+from dataclasses import dataclass
 
 from app.documents.contracts import (
     DEFAULT_LIMITS,
@@ -110,10 +111,67 @@ def extract_document_sync(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class PdfPage:
+    """One PDF page as the text layer sees it (M14.4)."""
+
+    text: str
+    """Its extracted text, normalised; empty when the page has none."""
+
+    has_image: bool
+    """Whether the page draws a picture. A page with no text *and* a picture is
+    a scan; a page with neither is just blank, and is not worth a model call."""
+
+    @property
+    def needs_reading(self) -> bool:
+        return not self.text and self.has_image
+
+
+async def extract_pdf_pages(
+    data: bytes, limits: DocumentLimits = DEFAULT_LIMITS
+) -> tuple[PdfPage, ...]:
+    """A PDF page by page, off the event loop, within ``limits.timeout_seconds``.
+
+    The same checks as :func:`extract_document`: size, type, encryption, page
+    count and text size. It does not decide that a document with no text is an
+    error -- the caller may still be able to read its pages as pictures.
+    """
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(extract_pdf_pages_sync, data, limits),
+            timeout=limits.timeout_seconds,
+        )
+    except TimeoutError as exc:
+        raise DocumentError(DocumentErrorReason.TIMEOUT, "extraction timed out") from exc
+
+
+def extract_pdf_pages_sync(
+    data: bytes, limits: DocumentLimits = DEFAULT_LIMITS
+) -> tuple[PdfPage, ...]:
+    if not data:
+        raise DocumentError(DocumentErrorReason.EMPTY)
+    if len(data) > limits.max_bytes:
+        raise DocumentError(DocumentErrorReason.TOO_LARGE, f"{len(data)} bytes")
+    detected = detect(data)
+    if detected is None:
+        raise DocumentError(DocumentErrorReason.UNSUPPORTED_TYPE)
+    if detected.kind is not DocumentKind.PDF:
+        raise DocumentError(DocumentErrorReason.UNSUPPORTED_TYPE, "not a PDF")
+    return _pdf_pages(data, limits)
+
+
 # ---------------------------------------------------------------------------
 # PDF
 # ---------------------------------------------------------------------------
 def _extract_pdf(data: bytes, limits: DocumentLimits) -> ExtractedDocument:
+    pages = _pdf_pages(data, limits)
+    cleaned = normalise_text("\n\n".join(page.text for page in pages))
+    if not cleaned:
+        raise DocumentError(DocumentErrorReason.NO_TEXT_LAYER)
+    return ExtractedDocument(DocumentKind.PDF, cleaned, len(pages))
+
+
+def _pdf_pages(data: bytes, limits: DocumentLimits) -> tuple[PdfPage, ...]:
     from pypdf import PdfReader  # imported on use: a missing package must not stop the app booting
 
     try:
@@ -141,7 +199,7 @@ def _extract_pdf(data: bytes, limits: DocumentLimits) -> ExtractedDocument:
     except Exception as exc:
         raise DocumentError(DocumentErrorReason.CORRUPT, type(exc).__name__) from exc
 
-    parts: list[str] = []
+    result: list[PdfPage] = []
     total = 0
     for page in pages:
         try:
@@ -151,12 +209,31 @@ def _extract_pdf(data: bytes, limits: DocumentLimits) -> ExtractedDocument:
         total += len(text)
         if total > limits.max_text_chars:
             raise DocumentError(DocumentErrorReason.TEXT_TOO_LONG)
-        parts.append(text)
+        result.append(PdfPage(normalise_text(text), _page_has_image(page)))
+    return tuple(result)
 
-    cleaned = normalise_text("\n\n".join(parts))
-    if not cleaned:
-        raise DocumentError(DocumentErrorReason.NO_TEXT_LAYER)
-    return ExtractedDocument(DocumentKind.PDF, cleaned, count)
+
+def _page_has_image(page: object) -> bool:
+    """Whether the page's resources hold an image.
+
+    Looked up directly in the page's resources rather than by decoding anything:
+    this runs on untrusted files, and decoding is the expensive, risky part. A
+    picture inside a form XObject is not found; that page is read as blank. When
+    the lookup itself fails the answer is yes -- an unreadable page is better
+    sent to the reader than silently dropped.
+    """
+    try:
+        resources = page.get("/Resources")  # type: ignore[attr-defined]
+        resources = resources.get_object() if resources is not None else None
+        xobjects = resources.get("/XObject") if resources is not None else None
+        xobjects = xobjects.get_object() if xobjects is not None else None
+        if not xobjects:
+            return False
+        return any(
+            xobjects[name].get_object().get("/Subtype") == "/Image" for name in xobjects
+        )
+    except Exception:
+        return True
 
 
 # ---------------------------------------------------------------------------
@@ -249,8 +326,11 @@ def normalise_text(text: str) -> str:
 
 
 __all__ = [
+    "PdfPage",
     "detect",
     "extract_document",
     "extract_document_sync",
+    "extract_pdf_pages",
+    "extract_pdf_pages_sync",
     "normalise_text",
 ]

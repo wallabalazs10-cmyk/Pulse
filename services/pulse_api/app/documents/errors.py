@@ -26,6 +26,10 @@ class DocumentErrorReason(StrEnum):
     needs OCR of its pages, which is a later step -- and an empty result here
     would look like a document that says nothing."""
 
+    SCAN_TOO_LONG = "SCAN_TOO_LONG"
+    """More scanned pages than one upload may have read (M14.4). Refused whole:
+    reading the first few pages would present part of the document as all of it."""
+
     TIMEOUT = "TIMEOUT"
 
     IMAGE_TOO_LARGE = "IMAGE_TOO_LARGE"
