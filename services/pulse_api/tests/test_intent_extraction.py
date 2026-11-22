@@ -22,9 +22,11 @@ from uuid import uuid4
 
 import pytest
 from app.brain.intent import Confidence, Entity, ExecutionContext, Intent, RequestType
+from app.conversation import extraction as extraction_module
 from app.conversation.extraction import (
     EXTRACTION_PROMPT,
     INTENT_SCHEMA,
+    MAX_EXTRACTION_ATTEMPTS,
     MEMORY_CATEGORY_KIND,
     MEMORY_SUMMARY_KIND,
     MEMORY_TITLE_KIND,
@@ -286,10 +288,60 @@ async def test_an_unknown_category_is_dropped_not_invented() -> None:
     assert intent.entities == (Entity(MEMORY_TITLE_KIND, "szeretem a teát"),)
 
 
+def _walk(node: object) -> list[dict]:
+    """Every schema object below ``node``, ``node`` included."""
+    found: list[dict] = []
+    if isinstance(node, dict):
+        found.append(node)
+        for value in node.values():
+            found.extend(_walk(value))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_walk(value))
+    return found
+
+
+#: Keywords the provider's strict mode does not accept.
+STRICT_UNSUPPORTED = frozenset(
+    {"minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "pattern", "format"}
+)
+
+
+def test_the_schema_is_one_strict_mode_accepts() -> None:
+    nodes = _walk(INTENT_SCHEMA)
+
+    assert not [key for node in nodes for key in node if key in STRICT_UNSUPPORTED]
+    # Nothing nullable, no union types: a field is either given or left out.
+    assert all(not isinstance(node.get("type"), list) for node in nodes)
+    assert not [node for node in nodes if "enum" in node and None in node["enum"]]
+    # Every object is closed.
+    objects = [node for node in nodes if node.get("type") == "object"]
+    assert objects
+    assert all(node.get("additionalProperties") is False for node in objects)
+
+
+def test_the_schema_requires_only_the_classification() -> None:
+    assert INTENT_SCHEMA["required"] == ["request_types", "confidence"]
+    optional = [
+        (name, field)
+        for node in _walk(INTENT_SCHEMA)
+        if node.get("type") == "object"
+        for name, field in node.get("properties", {}).items()
+        if name not in node.get("required", [])
+    ]
+    # Strict mode allows at most 24 optional parameters in all.
+    assert 0 < len(optional) <= 24
+
+
+def test_the_prompt_asks_for_fields_to_be_left_out_not_nulled() -> None:
+    assert "null" not in EXTRACTION_PROMPT.lower()
+    assert "leave out" in EXTRACTION_PROMPT.lower()
+
+
 async def test_the_schema_offers_only_the_existing_categories() -> None:
     offered = INTENT_SCHEMA["properties"]["memory"]["properties"]["category"]["enum"]
 
-    assert set(offered) == {c.value for c in MemoryCategory} | {None}
+    assert set(offered) == {c.value for c in MemoryCategory}
 
 
 @pytest.mark.parametrize("title", [None, "", "   ", 42, ["szeretem a teát"]])
@@ -449,3 +501,142 @@ async def test_the_goal_matches_the_brain_default() -> None:
 
     assert intent.goal == default_intent(text).goal
     assert len(intent.goal) == 200
+
+
+# ---------------------------------------------------------------------------
+# A model answer with the wrong shape: unwrap what is plainly there, ask once
+# more otherwise, never guess
+# ---------------------------------------------------------------------------
+class SequenceGateway:
+    """Returns the scripted answers one after another (an Exception is raised)."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    async def structured_output(
+        self, request: ModelRequest, schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        self.calls += 1
+        answer = self.answers[min(self.calls, len(self.answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return cast(dict[str, Any], answer)
+
+
+GOOD_MESSAGE_ANSWER: dict[str, Any] = {
+    "request_types": ["COMMUNICATION"],
+    "confidence": "HIGH",
+    "communication": {
+        "kind": "send_message",
+        "contact": "anyukám",
+        "number": None,
+        "text": "vasárnap otthon leszek",
+    },
+}
+
+
+async def _ask(gateway: SequenceGateway) -> Intent:
+    extractor = ModelIntentExtractor(gateway)  # type: ignore[arg-type]
+    return await extractor.extract("Üzenj az anyukámnak, hogy vasárnap otthon leszek", context())
+
+
+async def test_a_clean_answer_costs_exactly_one_call() -> None:
+    gateway = SequenceGateway(GOOD_MESSAGE_ANSWER)
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.COMMUNICATION,)
+    assert gateway.calls == 1
+
+
+async def test_an_answer_wrapped_one_level_down_is_unwrapped_without_a_second_call() -> None:
+    gateway = SequenceGateway({"action": GOOD_MESSAGE_ANSWER})
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.COMMUNICATION,)
+    assert Entity("device.contact", "anyukám") in intent.entities
+    assert gateway.calls == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"action": "request_types"},
+        {},
+        {"request_types": []},
+        {"request_types": ["VISION_ANALYSIS"]},
+        "not an object",
+        None,
+    ],
+)
+async def test_an_unusable_answer_is_asked_again_once(bad: Any) -> None:
+    gateway = SequenceGateway(bad, GOOD_MESSAGE_ANSWER)
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.COMMUNICATION,)
+    assert gateway.calls == 2
+
+
+async def test_two_unusable_answers_leave_the_default_and_stop_asking() -> None:
+    gateway = SequenceGateway({"action": "request_types"})
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert intent.entities == ()
+    assert gateway.calls == MAX_EXTRACTION_ATTEMPTS == 2
+
+
+async def test_two_wrapped_candidates_are_not_chosen_between() -> None:
+    both = {"action": GOOD_MESSAGE_ANSWER, "other": GOOD_MESSAGE_ANSWER}
+    gateway = SequenceGateway(both)
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert gateway.calls == 2
+
+
+async def test_an_unavailable_model_is_not_asked_again() -> None:
+    error = ModelUnavailableError.of(UnavailableReason.TIMEOUT, "slow", retryable=True)
+    gateway = SequenceGateway(error, GOOD_MESSAGE_ANSWER)
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert gateway.calls == 1
+
+
+async def test_a_failure_on_the_second_ask_still_leaves_the_default() -> None:
+    error = ModelUnavailableError.of(UnavailableReason.TIMEOUT, "slow", retryable=True)
+    gateway = SequenceGateway({"action": "request_types"}, error)
+
+    intent = await _ask(gateway)
+
+    assert intent.request_types == (RequestType.CONVERSATION,)
+    assert gateway.calls == 2
+
+
+async def test_malformed_and_recovered_answers_are_counted_without_their_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def record(_logger: object, name: str, **fields: Any) -> None:
+        events.append((name, fields))
+
+    monkeypatch.setattr(extraction_module, "log_event", record)
+
+    await _ask(SequenceGateway({"action": "request_types"}, GOOD_MESSAGE_ANSWER))
+
+    assert [name for name, _ in events] == [
+        "intent.extraction_malformed",
+        "intent.extraction_recovered",
+    ]
+    assert events[0][1].get("count") == 1
+    assert events[1][1].get("count") == 2
+    for _, fields in events:
+        assert set(fields) <= {"count", "level"}

@@ -66,7 +66,8 @@ def test_summary_is_offered_to_the_extractor() -> None:
     assert RequestType.SUMMARY in PERMITTED_REQUEST_TYPES
     assert "SUMMARY" in INTENT_SCHEMA["properties"]["request_types"]["items"]["enum"]
     window = INTENT_SCHEMA["properties"]["summary"]["properties"]["window_days"]
-    assert window["maximum"] == MAX_SUMMARY_WINDOW_DAYS
+    assert window["type"] == "integer"
+    assert str(MAX_SUMMARY_WINDOW_DAYS) in window["description"]
 
 
 @pytest.mark.parametrize(

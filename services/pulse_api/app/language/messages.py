@@ -55,6 +55,30 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Opening {app}.",
         "hu": "Megnyitom: {app}.",
     },
+    "starting_interpreter": {
+        "en": "Opening the interpreter.",
+        "hu": "Megnyitom a tolmácsot.",
+    },
+    "setting_timer": {
+        "en": "Setting a timer for {duration}.",
+        "hu": "Beállítom az időzítőt: {duration}.",
+    },
+    "setting_alarm": {
+        "en": "Setting an alarm for {time}.",
+        "hu": "Beállítom az ébresztőt: {time}.",
+    },
+    "duration_hours": {
+        "en": "{n} h",
+        "hu": "{n} óra",
+    },
+    "duration_minutes": {
+        "en": "{n} min",
+        "hu": "{n} perc",
+    },
+    "duration_seconds": {
+        "en": "{n} s",
+        "hu": "{n} mp",
+    },
     "confirm_call": {
         "en": "Call {target}?",
         "hu": "Felhívjam: {target}?",

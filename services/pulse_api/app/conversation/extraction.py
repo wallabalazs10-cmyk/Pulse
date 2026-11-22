@@ -34,10 +34,18 @@ from app.brain.intent import (
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
+    DEVICE_HOUR_KIND,
+    DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
+    DEVICE_PARTNER_LANGUAGE_KIND,
+    DEVICE_SECONDS_KIND,
+    DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
+    SET_ALARM_ACTION,
+    SET_TIMER_ACTION,
+    START_INTERPRETER_ACTION,
     Confidence,
     Entity,
     ExecutionContext,
@@ -49,6 +57,7 @@ from app.model_gateway.contracts import Message, ModelRequest
 from app.model_gateway.errors import ModelUnavailableError
 from app.model_gateway.gateway import ModelGateway
 from app.telemetry.logging import log_event
+from app.voice.languages import is_supported, normalise
 
 logger = logging.getLogger("pulse-api")
 
@@ -82,12 +91,26 @@ PERMITTED_REQUEST_TYPES: Final[frozenset[RequestType]] = frozenset(
 
 #: Longest contact name, phone number and message text accepted (M12.3).
 MAX_CONTACT_LENGTH: Final = 80
+
+#: Words that stand in for a person without naming one. A call or message
+#: "to him" has no contact, so the turn asks who rather than acting.
+PRONOUN_CONTACTS: Final[frozenset[str]] = frozenset(
+    {
+        "he", "him", "she", "her", "they", "them", "it", "someone", "somebody",
+        "ő", "őt", "ők", "őket", "neki", "nekik", "valaki", "valakit", "valakinek",
+    }
+)
 MAX_NUMBER_LENGTH: Final = 32
 MAX_MESSAGE_TEXT_LENGTH: Final = 1000
 
 #: Longest app name accepted from the model (the entity kind and the action
 #: name live in ``app.brain.intent``, where the orchestrator reads them).
 MAX_APP_NAME_LENGTH: Final = 80
+
+#: Bounds for a timer or alarm. A timer is at most a day, which is also the most
+#: the Android clock accepts; a label is a few words.
+MAX_TIMER_SECONDS: Final = 24 * 60 * 60
+MAX_CLOCK_LABEL_LENGTH: Final = 80
 
 #: Entity kind carrying how far back a SUMMARY looks, in whole days (M11).
 SUMMARY_WINDOW_KIND: Final = "summary.window_days"
@@ -104,6 +127,9 @@ MAX_MEMORY_TITLE_LENGTH: Final = 200
 
 #: Longest summary the memory tool accepts.
 MAX_MEMORY_SUMMARY_LENGTH: Final = 4000
+
+#: Longest language tag read from the model ("zh-Hans-CN" fits with room).
+MAX_LANGUAGE_TAG_LENGTH: Final = 16
 
 #: Entity kinds that carry ``memory.save`` arguments. The ``memory.`` namespace
 #: is what the orchestrator maps onto the tool's arguments.
@@ -130,7 +156,32 @@ EXTRACTION_PROMPT: Final = (
     "ACTION -- asking Pulse to open or launch an app on the phone, in any "
     "language: 'Nyisd meg a Spotify-t.' / 'Open WhatsApp.' / 'Starte "
     "YouTube.' Fill action.app with the app's name as the person said it "
-    "('Spotify', not 'a Spotify-t').\n"
+    "('Spotify', not 'a Spotify-t'). People mix languages in one sentence "
+    "('Open a Spotify-t'): judge the request by its verb, not by the language "
+    "of the names in it. Switching on the torch or flashlight counts as "
+    "opening its app.\n"
+    "ACTION also covers setting a timer or an alarm: 'Állíts be egy "
+    "tízperces időzítőt.' / 'Set a timer for ten minutes.' / 'Ébressz fel "
+    "holnap hatkor.' / 'Wake me at 6:30.' Fill clock.kind with 'set_timer' "
+    "or 'set_alarm'. For a timer fill clock.seconds with its length in whole "
+    "seconds. For an alarm fill clock.hour (0-23) and clock.minute (0-59) as a "
+    "24-hour time ('reggel hétre' = 7:00, 'fél nyolc' = 7:30, 'este nyolc' = "
+    "20:00). Fill clock.label only when the person named one. Never guess a "
+    "length or a time that was not said; leave clock out and ask instead "
+    "(CLARIFICATION).\n"
+    "ACTION also covers starting the interpreter, the translation mode: "
+    "'Indítsd el a tolmácsot magyarról angolra.' / 'Start the interpreter "
+    "from English to Hungarian.' / 'Kapcsold be a tolmács módot.' / 'Segíts "
+    "fordítani, mindjárt angolul beszélek valakivel.' Fill interpreter, and "
+    "leave it empty when no language was said. interpreter.self_language is "
+    "the language the person speaks and interpreter.partner_language the "
+    "language of the other person, each as a two-letter code ('hu', 'en', "
+    "'de'): 'magyarról angolra' is hu then en. Give a code only for a "
+    "language that was named. Only turning the interpreter on, or asking for "
+    "help interpreting a live conversation, counts. Saying or translating one "
+    "sentence is not starting it, and is answered directly ('Mondd el "
+    "angolul, hogy hol van a pályaudvar.' / 'How do you say thank you in "
+    "Spanish?' are CONVERSATION).\n"
     "COMMUNICATION -- asking Pulse to call someone or to send them a text "
     "message, in any language: 'Hívd fel anyát.' / 'Call Anna.' / 'Írj "
     "Petinek, hogy késem.' / 'Text Mark that I am on my way.' Fill "
@@ -138,28 +189,46 @@ EXTRACTION_PROMPT: Final = (
     "with the person as named ('anya', 'Anna'), communication.number only "
     "when a phone number was said, and communication.text with the message "
     "in the person's own words, without the request phrase. Never invent a "
-    "number or a message.\n"
-    "Other requests to do things on the phone are CLARIFICATION for now.\n"
+    "number or a message. Spoken Hungarian uses imperatives and case endings: "
+    "hív, tárcsáz, telefonál, üzen, ír and küld are all commands to call or "
+    "message, and a name may carry an ending ('Zolinak', 'Annát', 'apámnak'). "
+    "Give the contact in its base form ('Zoli', 'Anna', 'apám'). A pronoun "
+    "is not a contact: if nobody is named, only 'him', 'her', 'őt' or the "
+    "like, the request is CLARIFICATION (ask who), never a call.\n"
+    "Reminders, calendar entries and other requests to do things on the "
+    "phone are CLARIFICATION for now.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
     "discussed with it or what they told it, over some recent period. For "
     "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
     "from last week.' / 'Foglald össze, amit a projektről mondtam.' Fill "
     "summary.window_days with how far back they mean, in whole days (today = "
-    "1, 'this week' or 'last week' = 7); leave it null when unsaid.\n"
+    "1, 'this week' or 'last week' = 7); leave it out when unsaid.\n"
     "CLARIFICATION -- too ambiguous to act on without asking back.\n\n"
     "When MEMORY_UPDATE applies, fill memory.title with the thing to remember "
     "in the person's own words and language, without the request phrase "
     "('szeretem a teát', not 'jegyezd meg, hogy szeretem a teát'). Never "
     "invent or embellish; if the person did not say what to remember, leave "
-    "title null. summary is optional and only for detail the person gave. "
+    "title out. summary is optional and only for detail the person gave. "
     "category is optional; pick one only when it clearly fits.\n\n"
     "Several may apply. Judge the language the person used; do not translate. "
-    "Set confidence HIGH only when the classification is obvious."
+    "Set confidence HIGH only when the classification is obvious.\n\n"
+    "Keep the reply short: request_types and confidence always, and memory, "
+    "action, clock, communication or summary only when its category applies. "
+    "Leave out every field the person did not give; never fill one with a "
+    "placeholder."
 )
 
 #: The structure the provider must return.
+#:
+#: Written for the provider's strict mode: every object is closed, nothing is
+#: nullable, and there are no length or range keywords (they are not accepted
+#: there). A field the person did not give is simply left out, which also keeps
+#: the answer short -- and its latency with it. The limits live in the field
+#: descriptions for the model and in the ``_..._from`` helpers below for the
+#: code, which checks every value again whatever the model was told.
 INTENT_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
+    "additionalProperties": False,
     "properties": {
         "request_types": {
             "type": "array",
@@ -175,72 +244,117 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
             "description": "How sure the classification is.",
         },
         "memory": {
-            "type": ["object", "null"],
+            "type": "object",
+            "additionalProperties": False,
             "description": "Only for MEMORY_UPDATE: what the person asked to remember.",
             "properties": {
                 "title": {
-                    "type": ["string", "null"],
-                    "minLength": 1,
-                    "maxLength": MAX_MEMORY_TITLE_LENGTH,
-                    "description": "The thing to remember, in the person's own words.",
+                    "type": "string",
+                    "description": (
+                        "The thing to remember, in the person's own words "
+                        f"(at most {MAX_MEMORY_TITLE_LENGTH} characters)."
+                    ),
                 },
                 "summary": {
-                    "type": ["string", "null"],
-                    "maxLength": MAX_MEMORY_SUMMARY_LENGTH,
+                    "type": "string",
                     "description": "Optional detail the person gave. Never invented.",
                 },
                 "category": {
-                    "type": ["string", "null"],
-                    "enum": [*sorted(category.value for category in MemoryCategory), None],
+                    "type": "string",
+                    "enum": sorted(category.value for category in MemoryCategory),
                 },
             },
         },
         "action": {
-            "type": ["object", "null"],
+            "type": "object",
+            "additionalProperties": False,
             "description": "Only for ACTION: the app the person asked to open.",
             "properties": {
                 "app": {
-                    "type": ["string", "null"],
-                    "minLength": 1,
-                    "maxLength": MAX_APP_NAME_LENGTH,
+                    "type": "string",
                     "description": "The app's name, as the person said it.",
                 },
             },
         },
+        "clock": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": "Only for ACTION: a timer or an alarm to set.",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": [SET_TIMER_ACTION, SET_ALARM_ACTION],
+                },
+                "seconds": {
+                    "type": "integer",
+                    "description": (
+                        f"For a timer: its length in whole seconds (1 to {MAX_TIMER_SECONDS})."
+                    ),
+                },
+                "hour": {
+                    "type": "integer",
+                    "description": "For an alarm: the hour, 24-hour clock (0 to 23).",
+                },
+                "minute": {
+                    "type": "integer",
+                    "description": "For an alarm: the minute (0 to 59).",
+                },
+                "label": {
+                    "type": "string",
+                    "description": "A name the person gave it. Never invented.",
+                },
+            },
+        },
+        "interpreter": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": (
+                "Only for ACTION: start the interpreter. Empty when no language was named."
+            ),
+            "properties": {
+                "self_language": {
+                    "type": "string",
+                    "description": "The language the person speaks, two letters ('hu').",
+                },
+                "partner_language": {
+                    "type": "string",
+                    "description": "The other person's language, two letters ('en').",
+                },
+            },
+        },
         "communication": {
-            "type": ["object", "null"],
+            "type": "object",
+            "additionalProperties": False,
             "description": "Only for COMMUNICATION: whom to call or text, and what.",
             "properties": {
                 "kind": {
-                    "type": ["string", "null"],
-                    "enum": [CALL_ACTION, SEND_MESSAGE_ACTION, None],
+                    "type": "string",
+                    "enum": [CALL_ACTION, SEND_MESSAGE_ACTION],
                 },
                 "contact": {
-                    "type": ["string", "null"],
-                    "maxLength": MAX_CONTACT_LENGTH,
-                    "description": "The person, as named. Null when a number was said instead.",
+                    "type": "string",
+                    "description": "The person, as named. Leave out when a number was said.",
                 },
                 "number": {
-                    "type": ["string", "null"],
-                    "maxLength": MAX_NUMBER_LENGTH,
+                    "type": "string",
                     "description": "A phone number the person said. Never invented.",
                 },
                 "text": {
-                    "type": ["string", "null"],
-                    "maxLength": MAX_MESSAGE_TEXT_LENGTH,
+                    "type": "string",
                     "description": "For send_message: the message, in the person's words.",
                 },
             },
         },
         "summary": {
-            "type": ["object", "null"],
+            "type": "object",
+            "additionalProperties": False,
             "description": "Only for SUMMARY: the period the person asked about.",
             "properties": {
                 "window_days": {
-                    "type": ["integer", "null"],
-                    "minimum": 1,
-                    "maximum": MAX_SUMMARY_WINDOW_DAYS,
-                    "description": "How many days back, counting today as 1.",
+                    "type": "integer",
+                    "description": (
+                        f"How many days back, counting today as 1 (1 to {MAX_SUMMARY_WINDOW_DAYS})."
+                    ),
                 },
             },
         },
@@ -252,6 +366,11 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
 #: few; the budget exists for a memory title and summary in the person's own
 #: words, and a larger one would only buy latency.
 MAX_EXTRACTION_TOKENS: Final = 512
+
+#: How many times the model is asked about one sentence. The second ask only
+#: happens when the first answer had no usable structure (see
+#: :func:`_classification_from`); a clean answer costs exactly one call.
+MAX_EXTRACTION_ATTEMPTS: Final = 2
 
 
 def default_intent(text: str) -> Intent:
@@ -293,22 +412,55 @@ class ModelIntentExtractor:
             requires_structured_output=True,
         )
 
-        try:
-            document = await self._gateway.structured_output(request, INTENT_SCHEMA)
-        except ModelUnavailableError as error:
-            log_event(
-                logger,
-                "intent.extraction_unavailable",
-                level=logging.WARNING,
-                reason=error.unavailability.reason.value,
-            )
-            return fallback
-        except Exception:
-            # An adapter or parsing bug must not cost the person their answer.
-            logger.exception("Intent extraction failed; falling back.")
-            return fallback
+        for attempt in range(1, MAX_EXTRACTION_ATTEMPTS + 1):
+            try:
+                document = await self._gateway.structured_output(request, INTENT_SCHEMA)
+            except ModelUnavailableError as error:
+                log_event(
+                    logger,
+                    "intent.extraction_unavailable",
+                    level=logging.WARNING,
+                    reason=error.unavailability.reason.value,
+                )
+                return fallback
+            except Exception:
+                # An adapter or parsing bug must not cost the person their answer.
+                logger.exception("Intent extraction failed; falling back.")
+                return fallback
 
-        return _intent_from(document, fallback)
+            classification = _classification_from(document)
+            if classification is not None:
+                if attempt > 1:
+                    log_event(logger, "intent.extraction_recovered", count=attempt)
+                return _intent_from(classification, fallback)
+            # The model answered, but not in the shape asked for. Which attempt
+            # it was is the only thing logged; the answer itself never is.
+            log_event(
+                logger, "intent.extraction_malformed", level=logging.WARNING, count=attempt
+            )
+
+        return fallback
+
+
+def _classification_from(document: object) -> dict[str, Any] | None:
+    """The classification inside a model answer, or ``None`` when it has none.
+
+    A usable answer names at least one permitted request type at the top
+    level. The model sometimes wraps an otherwise complete answer one level
+    down (under ``action``, say); exactly one such wrapped object is accepted.
+    Anything else -- nothing usable, or two candidates to choose between -- is
+    not guessed at: the caller asks again, then gives up.
+    """
+    if not isinstance(document, dict):
+        return None
+    if _request_types_from(document.get("request_types")):
+        return document
+    wrapped = [
+        value
+        for value in document.values()
+        if isinstance(value, dict) and _request_types_from(value.get("request_types"))
+    ]
+    return wrapped[0] if len(wrapped) == 1 else None
 
 
 def _intent_from(document: object, fallback: Intent) -> Intent:
@@ -331,8 +483,18 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             # was -- and as conversation when it was nothing else.
             request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
     if RequestType.ACTION in request_types:
+        clock = _clock_entities_from(document.get("clock"))
+        interpreter = _interpreter_entities_from(document.get("interpreter"))
         app = _app_entity_from(document.get("action"))
-        if app is None:
+        if clock:
+            # A timer or alarm is more specific than an app name the model may
+            # also have filled in; the clock wins, and the two never both ride.
+            entities = (*entities, *clock)
+        elif interpreter:
+            # "Start the interpreter" may also arrive as an app called
+            # "interpreter"; the interpreter is the more specific reading.
+            entities = (*entities, *interpreter)
+        elif app is None:
             # An action with no app named: nothing the device could do, so
             # the request is answered as whatever else it was.
             request_types = tuple(t for t in request_types if t is not RequestType.ACTION)
@@ -340,7 +502,12 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             entities = (*entities, app)
     if RequestType.COMMUNICATION in request_types:
         communication = _communication_entities_from(document.get("communication"))
-        if not communication:
+        if _names_only_a_pronoun(document.get("communication")):
+            # "Call him": a real request with nobody named. Ask who instead of
+            # answering as conversation or guessing -- and never reach a
+            # "contact" that is only a pronoun.
+            request_types = (RequestType.CLARIFICATION,)
+        elif not communication:
             # Nobody to reach, or a message with no text: nothing the device
             # could confirm, so the request is answered as whatever else it was.
             request_types = tuple(t for t in request_types if t is not RequestType.COMMUNICATION)
@@ -370,6 +537,85 @@ def _app_entity_from(raw: object) -> Entity | None:
     if not app or len(app) > MAX_APP_NAME_LENGTH:
         return None
     return Entity(kind=DEVICE_APP_KIND, value=app)
+
+
+def _clock_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Timer / alarm entities, or nothing when the request is not actionable.
+
+    A timer needs a length in whole seconds, an alarm an hour; anything out of
+    range is dropped whole rather than clamped, because a timer for the wrong
+    length is worse than a question. An alarm with an hour and no minute is
+    "at six": minute zero. Booleans are refused explicitly -- they are ``int``
+    to Python and not a time.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    kind = raw.get("kind")
+    label = _bounded_text(raw.get("label"), MAX_CLOCK_LABEL_LENGTH)
+
+    if kind == SET_TIMER_ACTION:
+        seconds = _whole_number(raw.get("seconds"), 1, MAX_TIMER_SECONDS)
+        if seconds is None:
+            return ()
+        entities = [
+            Entity(kind=DEVICE_ACTION_KIND, value=SET_TIMER_ACTION),
+            Entity(kind=DEVICE_SECONDS_KIND, value=str(seconds)),
+        ]
+    elif kind == SET_ALARM_ACTION:
+        hour = _whole_number(raw.get("hour"), 0, 23)
+        if hour is None:
+            return ()
+        minute = 0 if raw.get("minute") is None else _whole_number(raw.get("minute"), 0, 59)
+        if minute is None:
+            return ()
+        entities = [
+            Entity(kind=DEVICE_ACTION_KIND, value=SET_ALARM_ACTION),
+            Entity(kind=DEVICE_HOUR_KIND, value=str(hour)),
+            Entity(kind=DEVICE_MINUTE_KIND, value=str(minute)),
+        ]
+    else:
+        return ()
+
+    if label is not None:
+        entities.append(Entity(kind=DEVICE_TEXT_KIND, value=label))
+    return tuple(entities)
+
+
+def _interpreter_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Entities for starting the interpreter, or nothing when it was not asked for.
+
+    An object, even an empty one, is the request: the person need not name a
+    language, and the screen then asks or detects. A language is kept only when
+    it is one Pulse can interpret, and the two are never the same -- a person
+    cannot be translated to themselves -- in which case the other person's is
+    dropped, because a wrong direction is worse than an open one.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    own = _language_code(raw.get("self_language"))
+    other = _language_code(raw.get("partner_language"))
+    if own is not None and own == other:
+        other = None
+    entities = [Entity(kind=DEVICE_ACTION_KIND, value=START_INTERPRETER_ACTION)]
+    if own is not None:
+        entities.append(Entity(kind=DEVICE_SELF_LANGUAGE_KIND, value=own))
+    if other is not None:
+        entities.append(Entity(kind=DEVICE_PARTNER_LANGUAGE_KIND, value=other))
+    return tuple(entities)
+
+
+def _language_code(value: object) -> str | None:
+    """A supported language's primary code, or ``None`` for anything else."""
+    if not isinstance(value, str):
+        return None
+    code = normalise(value[:MAX_LANGUAGE_TAG_LENGTH])
+    return code if code is not None and is_supported(code) else None
+
+
+def _whole_number(value: object, low: int, high: int) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if low <= value <= high else None
 
 
 def _communication_entities_from(raw: object) -> tuple[Entity, ...]:
@@ -402,6 +648,17 @@ def _communication_entities_from(raw: object) -> tuple[Entity, ...]:
     if kind == SEND_MESSAGE_ACTION and text is not None:
         entities.append(Entity(kind=DEVICE_TEXT_KIND, value=text))
     return tuple(entities)
+
+
+def _names_only_a_pronoun(raw: object) -> bool:
+    """True for a call or message aimed at a pronoun, with no number given."""
+    if not isinstance(raw, dict) or raw.get("kind") not in (CALL_ACTION, SEND_MESSAGE_ACTION):
+        return False
+    contact = _bounded_text(raw.get("contact"), MAX_CONTACT_LENGTH)
+    number = _bounded_text(raw.get("number"), MAX_NUMBER_LENGTH)
+    if contact is None or (number is not None and _looks_like_number(number)):
+        return False
+    return contact.casefold().strip(" .,!?") in PRONOUN_CONTACTS
 
 
 def _looks_like_number(value: str) -> bool:

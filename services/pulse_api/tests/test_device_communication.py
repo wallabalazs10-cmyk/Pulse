@@ -34,6 +34,7 @@ from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.routing import BrainCapability
 from app.brain.states import BrainState
 from app.conversation.extraction import (
+    EXTRACTION_PROMPT,
     INTENT_SCHEMA,
     PERMITTED_REQUEST_TYPES,
     _intent_from,
@@ -109,6 +110,42 @@ def test_an_unactionable_request_is_dropped(communication: object) -> None:
 
     assert intent.request_types == (RequestType.CONVERSATION,)
     assert intent.entities == ()
+
+
+@pytest.mark.parametrize("pronoun", ["him", "Her", "THEM", "őt", "Neki", "someone", " him. "])
+def test_a_call_or_message_aimed_at_a_pronoun_asks_who(pronoun: str) -> None:
+    """"Call him" names nobody: the turn asks back, it never calls."""
+    for kind, extra in (("call", {}), ("send_message", {"text": "késem"})):
+        document = _document(kind=kind, contact=pronoun, **extra)
+        document["request_types"] = ["COMMUNICATION", "CONVERSATION"]
+        intent = _intent_from(document, default_intent("call him"))
+
+        assert intent.request_types == (RequestType.CLARIFICATION,)
+        assert intent.entities == ()
+
+
+def test_a_pronoun_with_a_real_number_is_still_a_call() -> None:
+    intent = _intent_from(
+        _document(kind="call", contact="him", number="+36 30 123 4567"),
+        default_intent("x"),
+    )
+
+    assert intent.request_types == (RequestType.COMMUNICATION,)
+    assert Entity(DEVICE_NUMBER_KIND, "+36 30 123 4567") in intent.entities
+
+
+@pytest.mark.parametrize("name", ["Peti", "Hímes Zoltán", "Itt Ica", "anyukám"])
+def test_a_real_name_is_not_mistaken_for_a_pronoun(name: str) -> None:
+    intent = _intent_from(_document(kind="call", contact=name), default_intent("x"))
+
+    assert intent.request_types == (RequestType.COMMUNICATION,)
+    assert Entity(DEVICE_CONTACT_KIND, name) in intent.entities
+
+
+def test_the_prompt_teaches_endings_imperatives_pronouns_and_mixed_language() -> None:
+    for rule in ("base form", "imperatives and case endings", "A pronoun is not a contact"):
+        assert rule in EXTRACTION_PROMPT
+    assert "mix languages" in EXTRACTION_PROMPT
 
 
 def test_communication_routes_to_the_device_as_high_risk_with_contacts() -> None:

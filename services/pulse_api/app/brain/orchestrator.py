@@ -58,10 +58,18 @@ from app.brain.intent import (
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
+    DEVICE_HOUR_KIND,
+    DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
+    DEVICE_PARTNER_LANGUAGE_KIND,
+    DEVICE_SECONDS_KIND,
+    DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
+    SET_ALARM_ACTION,
+    SET_TIMER_ACTION,
+    START_INTERPRETER_ACTION,
     Confidence,
     ExecutionContext,
     Intent,
@@ -89,6 +97,7 @@ from app.brain.trace import DecisionTrace
 from app.language.messages import message
 from app.permissions.capabilities import Capability, DecisionReason
 from app.permissions.service import PermissionCenter
+from app.voice.languages import is_supported, normalise
 
 #: The one tool behind each write capability. A write capability with no entry
 #: here has no tool yet (``tools`` -- ACTION and AUTOMATION), and a request that
@@ -787,6 +796,17 @@ class DeviceRequest:
     def reply(self, language: str | None) -> str:
         if self.action == OPEN_APP_ACTION:
             return message("opening_app", language, app=self.arguments["app"])
+        if self.action == START_INTERPRETER_ACTION:
+            return message("starting_interpreter", language)
+        if self.action == SET_TIMER_ACTION:
+            return message(
+                "setting_timer",
+                language,
+                duration=_spoken_duration(int(self.arguments["seconds"]), language),
+            )
+        if self.action == SET_ALARM_ACTION:
+            clock = f"{int(self.arguments['hour']):02d}:{int(self.arguments['minute']):02d}"
+            return message("setting_alarm", language, time=clock)
         target = self.arguments.get("contact") or self.arguments.get("number", "")
         if self.action == SEND_MESSAGE_ACTION:
             return message(
@@ -812,6 +832,10 @@ def _device_request(intent: Intent) -> DeviceRequest | None:
     if app:
         return DeviceRequest(OPEN_APP_ACTION, {"app": app}, requires_confirmation=False)
     action = values.get(DEVICE_ACTION_KIND)
+    if action in (SET_TIMER_ACTION, SET_ALARM_ACTION):
+        return _clock_request(action, values)
+    if action == START_INTERPRETER_ACTION:
+        return _interpreter_request(values)
     if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
         return None
     arguments = {
@@ -828,6 +852,67 @@ def _device_request(intent: Intent) -> DeviceRequest | None:
     if action == SEND_MESSAGE_ACTION and "text" not in arguments:
         return None
     return DeviceRequest(action, arguments, requires_confirmation=True)
+
+
+def _interpreter_request(values: dict[str, str]) -> DeviceRequest:
+    """Opening the interpreter, with the languages the person named.
+
+    A language is passed on only when Pulse can interpret it, and only one that
+    differs from the other: the phone is handed exactly what this builds.
+    Needs no confirmation -- it opens Pulse's own screen, which asks for the
+    microphone itself and reaches no one.
+    """
+    own = normalise(values.get(DEVICE_SELF_LANGUAGE_KIND))
+    other = normalise(values.get(DEVICE_PARTNER_LANGUAGE_KIND))
+    arguments: dict[str, str] = {}
+    if own is not None and is_supported(own):
+        arguments["self_language"] = own
+    if other is not None and is_supported(other) and other != own:
+        arguments["partner_language"] = other
+    return DeviceRequest(START_INTERPRETER_ACTION, arguments, requires_confirmation=False)
+
+
+def _clock_request(action: str, values: dict[str, str]) -> DeviceRequest | None:
+    """A timer or alarm for the phone's clock, or ``None`` when it is incomplete.
+
+    The extractor already refuses out-of-range values; the digits are checked
+    again here because the phone is handed exactly what this builds. Needs no
+    confirmation: it changes only the person's own clock, in plain sight, and
+    is undone there.
+    """
+    if action == SET_TIMER_ACTION:
+        seconds = values.get(DEVICE_SECONDS_KIND, "")
+        if not seconds.isdecimal() or int(seconds) < 1:
+            return None
+        arguments = {"seconds": str(int(seconds))}
+    else:
+        hour = values.get(DEVICE_HOUR_KIND, "")
+        minute = values.get(DEVICE_MINUTE_KIND, "")
+        if not (hour.isdecimal() and minute.isdecimal()):
+            return None
+        if int(hour) > 23 or int(minute) > 59:
+            return None
+        arguments = {"hour": str(int(hour)), "minute": str(int(minute))}
+    label = values.get(DEVICE_TEXT_KIND)
+    if label:
+        arguments["label"] = label
+    return DeviceRequest(action, arguments, requires_confirmation=False)
+
+
+def _spoken_duration(seconds: int, language: str | None) -> str:
+    """``seconds`` as hours, minutes and seconds in the person's language."""
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    parts = [
+        message(key, language, n=str(amount))
+        for key, amount in (
+            ("duration_hours", hours),
+            ("duration_minutes", minutes),
+            ("duration_seconds", secs),
+        )
+        if amount
+    ]
+    return " ".join(parts)
 
 
 def _tool_arguments(tool_id: str, intent: Intent) -> dict[str, Any]:

@@ -30,7 +30,6 @@ from app.brain.routing import BrainCapability
 from app.brain.states import BrainState
 from app.conversation.extraction import (
     INTENT_SCHEMA,
-    MAX_APP_NAME_LENGTH,
     PERMITTED_REQUEST_TYPES,
     _intent_from,
     default_intent,
@@ -45,9 +44,7 @@ from app.permissions.capabilities import Capability, PermissionDecision, Permiss
 def test_action_is_offered_and_needs_an_app() -> None:
     assert RequestType.ACTION in PERMITTED_REQUEST_TYPES
     assert "ACTION" in INTENT_SCHEMA["properties"]["request_types"]["items"]["enum"]
-    assert INTENT_SCHEMA["properties"]["action"]["properties"]["app"]["maxLength"] == (
-        MAX_APP_NAME_LENGTH
-    )
+    assert INTENT_SCHEMA["properties"]["action"]["properties"]["app"]["type"] == "string"
 
 
 def test_a_named_app_becomes_a_device_entity() -> None:

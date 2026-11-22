@@ -107,6 +107,27 @@ OPEN_APP_ACTION: Final = "open_app"
 CALL_ACTION: Final = "call"
 SEND_MESSAGE_ACTION: Final = "send_message"
 
+#: Clock actions: a timer or an alarm set in the phone's own clock app. They
+#: touch only the person's own device and are undone in the clock app, so, like
+#: opening an app, the request itself is the consent.
+SET_TIMER_ACTION: Final = "set_timer"
+SET_ALARM_ACTION: Final = "set_alarm"
+
+#: Starting the interpreter (M13.3): the phone opens its own interpreter
+#: screen and begins listening. It reaches no one and changes nothing outside
+#: Pulse, so, like opening an app, the request itself is the consent. The
+#: languages, when the person named them, travel as two-letter codes.
+START_INTERPRETER_ACTION: Final = "start_interpreter"
+DEVICE_SELF_LANGUAGE_KIND: Final = "device.self_language"
+DEVICE_PARTNER_LANGUAGE_KIND: Final = "device.partner_language"
+
+#: Entity kinds of a clock request: a timer's length in whole seconds, an
+#: alarm's hour (0-23) and minute (0-59). The label, when the person gave one,
+#: travels as ``device.text``.
+DEVICE_SECONDS_KIND: Final = "device.seconds"
+DEVICE_HOUR_KIND: Final = "device.hour"
+DEVICE_MINUTE_KIND: Final = "device.minute"
+
 #: Entity kinds of a COMMUNICATION request: the kind of action, who it is
 #: for (a contact's name, as said), a number when the person said one, and
 #: the text of a message. All under the ``device.`` namespace.
