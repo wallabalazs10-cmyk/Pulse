@@ -8,6 +8,7 @@ import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../interpreter/interpreter_launch.dart';
 import '../permissions/permission_models.dart';
 import 'conversation_state.dart';
 
@@ -182,6 +183,25 @@ class ConversationController extends StateNotifier<ConversationState> {
     }
     if (request.kind == DeviceActionKind.openApp) {
       unawaited(_openApp(request.app ?? ''));
+    } else if (request.kind == DeviceActionKind.setTimer ||
+        request.kind == DeviceActionKind.setAlarm) {
+      unawaited(_runClock(request));
+    } else if (request.kind == DeviceActionKind.startInterpreter) {
+      // The screen opens it: a controller has no way to navigate, and the
+      // launch is state the screen reacts to once.
+      state = state.copyWith(
+        interpreterLaunch: InterpreterLaunch(
+          selfLanguage: request.selfLanguage,
+          partnerLanguage: request.partnerLanguage,
+        ),
+      );
+    }
+  }
+
+  /// The screen has taken the interpreter launch; forget it.
+  void clearInterpreterLaunch() {
+    if (state.interpreterLaunch != null) {
+      state = state.copyWith(clearInterpreterLaunch: true);
     }
   }
 
@@ -230,6 +250,21 @@ class ConversationController extends StateNotifier<ConversationState> {
       _deviceActions == null
           ? "I can't open apps on this device."
           : 'I could not find an app called "$name" on this phone.',
+    );
+  }
+
+  /// Sets a timer or an alarm in the phone's clock app. The reply already said
+  /// what was being set; only a failure adds a line of its own.
+  Future<void> _runClock(DeviceActionRequest request) async {
+    final DeviceActions? actions = _deviceActions;
+    final bool done = actions != null && await actions.runClock(request);
+    if (done || !mounted) {
+      return;
+    }
+    _say(
+      actions == null
+          ? "I can't use the clock on this device."
+          : 'I could not set that in the phone\'s clock app.',
     );
   }
 

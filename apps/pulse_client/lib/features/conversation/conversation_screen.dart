@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
 import '../../platform/android/device_action_card.dart';
 import '../../platform/android/device_actions.dart';
+import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 import '../orb/orb_view.dart';
 import 'conversation_controller.dart';
@@ -48,6 +51,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
   @override
   Widget build(BuildContext context) {
     final ConversationState state = ref.watch(conversationControllerProvider);
+
+    // "Start the interpreter" (M13.3): open it on top of this screen, with the
+    // languages the person named. Back returns here.
+    ref.listen<InterpreterLaunch?>(
+      conversationControllerProvider
+          .select((ConversationState s) => s.interpreterLaunch),
+      (InterpreterLaunch? previous, InterpreterLaunch? launch) {
+        if (launch == null) {
+          return;
+        }
+        ref
+            .read(conversationControllerProvider.notifier)
+            .clearInterpreterLaunch();
+        unawaited(
+          Navigator.of(context).pushNamed(
+            AppRoutes.interpreter,
+            arguments: launch,
+          ),
+        );
+      },
+    );
 
     return Scaffold(
       // The only way into the Permission Center and the memory list: both

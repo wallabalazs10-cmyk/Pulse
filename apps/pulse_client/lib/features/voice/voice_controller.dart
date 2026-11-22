@@ -15,6 +15,7 @@ import '../../core/auth/auth_token_provider.dart';
 import '../../core/network/providers.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../interpreter/interpreter_launch.dart';
 import 'voice_state.dart';
 
 /// Drives one voice session.
@@ -173,6 +174,32 @@ class VoiceController extends StateNotifier<VoiceState> {
     }
   }
 
+  /// The person asked for the interpreter (M13.3).
+  ///
+  /// This session is closed first, so the microphone, the player and the
+  /// socket are free before the interpreter opens its own; two sessions never
+  /// hold the microphone at once. The screen then opens the interpreter from
+  /// [VoiceState.interpreterLaunch].
+  Future<void> _handOverToInterpreter(DeviceActionRequest request) async {
+    await stop();
+    if (_disposed) {
+      return;
+    }
+    state = state.copyWith(
+      interpreterLaunch: InterpreterLaunch(
+        selfLanguage: request.selfLanguage,
+        partnerLanguage: request.partnerLanguage,
+      ),
+    );
+  }
+
+  /// The screen has taken the interpreter launch; forget it.
+  void clearInterpreterLaunch() {
+    if (state.interpreterLaunch != null) {
+      state = state.copyWith(clearInterpreterLaunch: true);
+    }
+  }
+
   /// Dismiss an error without ending a usable session.
   void clearError() {
     if (state.phase == VoicePhase.error ||
@@ -230,6 +257,11 @@ class VoiceController extends StateNotifier<VoiceState> {
           );
         } else if (request.kind == DeviceActionKind.openApp) {
           unawaited(_openApp(request.app ?? ''));
+        } else if (request.kind == DeviceActionKind.setTimer ||
+            request.kind == DeviceActionKind.setAlarm) {
+          unawaited(_runClock(request));
+        } else if (request.kind == DeviceActionKind.startInterpreter) {
+          unawaited(_handOverToInterpreter(request));
         }
       case 'voice_error':
         _onVoiceError(event);
@@ -280,11 +312,13 @@ class VoiceController extends StateNotifier<VoiceState> {
       state = state.copyWith(phase: VoicePhase.speaking);
       try {
         await _player.play(audio);
-      } catch (_) {
+      } catch (error) {
         // The answer is already on screen as text, so a mute reply is a
-        // degraded turn rather than a failed one.
+        // degraded turn rather than a failed one. The kind of failure is
+        // named, never its message.
         state = state.copyWith(
-          errorMessage: 'I answered, but I could not play it aloud.',
+          errorMessage:
+              'I answered, but I could not play it aloud (${error.runtimeType}).',
         );
       }
     }
@@ -417,6 +451,21 @@ class VoiceController extends StateNotifier<VoiceState> {
       errorMessage: _deviceActions == null
           ? "I can't open apps on this device."
           : 'I could not find an app called "$name" on this phone.',
+    );
+  }
+
+  /// Sets a timer or an alarm in the phone's clock app; only a failure is
+  /// reported, since the spoken reply already said what was being set.
+  Future<void> _runClock(DeviceActionRequest request) async {
+    final DeviceActions? actions = _deviceActions;
+    final bool done = actions != null && await actions.runClock(request);
+    if (done || _disposed) {
+      return;
+    }
+    state = state.copyWith(
+      errorMessage: actions == null
+          ? "I can't use the clock on this device."
+          : 'I could not set that in the phone\'s clock app.',
     );
   }
 

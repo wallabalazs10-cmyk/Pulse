@@ -17,3 +17,6 @@
 <!-- M12.3: "call Mom" resolves the name in the contact book. Asked at runtime,
      the first time a name needs resolving; never for a spoken number. -->
 <uses-permission android:name="android.permission.READ_CONTACTS" />
+<!-- "Set a timer" / "wake me at six" hand the request to the phone's clock app.
+     A normal permission: granted at install, never asked of the person. -->
+<uses-permission android:name="com.android.alarm.permission.SET_ALARM" />

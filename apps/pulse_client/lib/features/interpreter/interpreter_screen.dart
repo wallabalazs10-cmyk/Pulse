@@ -7,6 +7,7 @@ import '../orb/orb_state.dart';
 import '../voice/voice_state.dart';
 import 'interpreter_controller.dart';
 import 'interpreter_languages.dart';
+import 'interpreter_launch.dart';
 import 'interpreter_state.dart';
 
 /// The interpreter screen (M13).
@@ -15,11 +16,41 @@ import 'interpreter_state.dart';
 /// know it, the other person's; then each sentence is translated into the
 /// other's language, shown, and -- with read-aloud on -- spoken. Like the voice
 /// screen it is deliberately plain: the job is legibility, not polish.
-class InterpreterScreen extends ConsumerWidget {
-  const InterpreterScreen({super.key});
+class InterpreterScreen extends ConsumerStatefulWidget {
+  const InterpreterScreen({this.launch, super.key});
+
+  /// Set when the person asked for the interpreter by voice or by text
+  /// (M13.3): the languages they named, and whether to start listening.
+  final InterpreterLaunch? launch;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InterpreterScreen> createState() => _InterpreterScreenState();
+}
+
+class _InterpreterScreenState extends ConsumerState<InterpreterScreen> {
+  @override
+  void initState() {
+    super.initState();
+    final InterpreterLaunch? launch = widget.launch;
+    if (launch != null) {
+      // After the first frame: the controller is read through the tree, and a
+      // provider must not be touched while the tree is still being built.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        final InterpreterController controller =
+            ref.read(interpreterControllerProvider.notifier)
+              ..useLanguagesOf(launch);
+        if (launch.autoStart) {
+          unawaited(controller.start());
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final InterpreterState state = ref.watch(interpreterControllerProvider);
     final InterpreterController controller =
         ref.read(interpreterControllerProvider.notifier);

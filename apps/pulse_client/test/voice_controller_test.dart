@@ -64,6 +64,9 @@ class FakeMicrophone implements MicrophoneCapture {
 
 class FakePlayer implements SpeechPlayer {
   final List<Uint8List> played = <Uint8List>[];
+  @override
+  PlaybackReport? get lastReport => null;
+
   int stopCalls = 0;
   int disposeCalls = 0;
   Object? failure;

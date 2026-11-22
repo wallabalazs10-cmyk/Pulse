@@ -241,4 +241,111 @@ void main() {
       controller.dispose();
     });
   });
+
+  group('clock actions', () {
+    test('a timer and an alarm decode from the stream', () {
+      final ConversationEvent? timer = ConversationEvent.decode(
+        'device_action',
+        '{"trace_id":"t","action":"set_timer","seconds":"600"}',
+      );
+      expect(timer?.type, ConversationEventType.deviceAction);
+      expect(timer?.action?.kind, DeviceActionKind.setTimer);
+      expect(timer?.action?.seconds, 600);
+      expect(timer?.action?.requiresConfirmation, isFalse);
+
+      final ConversationEvent? alarm = ConversationEvent.decode(
+        'device_action',
+        '{"action":"set_alarm","hour":"6","minute":"30","label":"edzes"}',
+      );
+      expect(alarm?.action?.kind, DeviceActionKind.setAlarm);
+      expect(alarm?.action?.hour, 6);
+      expect(alarm?.action?.minute, 30);
+      expect(alarm?.action?.label, 'edzes');
+    });
+
+    test('incomplete or out-of-range clock actions are ignored', () {
+      for (final String payload in <String>[
+        '{"action":"set_timer"}',
+        '{"action":"set_timer","seconds":"0"}',
+        '{"action":"set_timer","seconds":"86401"}',
+        '{"action":"set_timer","seconds":"ten"}',
+        '{"action":"set_alarm","hour":"6"}',
+        '{"action":"set_alarm","hour":"24","minute":"0"}',
+        '{"action":"set_alarm","hour":"6","minute":"60"}',
+      ]) {
+        expect(
+          ConversationEvent.decode('device_action', payload),
+          isNull,
+          reason: payload,
+        );
+      }
+    });
+
+    test('runClock hands a timer and an alarm to the clock channel', () async {
+      final List<MethodCall> asked = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        asked.add(call);
+        return true;
+      });
+      final DeviceActions actions =
+          DeviceActions(channel: channel, supported: true);
+
+      expect(
+        await actions.runClock(
+          const DeviceActionRequest(
+            kind: DeviceActionKind.setTimer,
+            seconds: 600,
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        await actions.runClock(
+          const DeviceActionRequest(
+            kind: DeviceActionKind.setAlarm,
+            hour: 6,
+            minute: 30,
+            label: 'edzes',
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(asked.map((MethodCall c) => c.method), <String>[
+        DeviceActions.setTimerMethod,
+        DeviceActions.setAlarmMethod,
+      ]);
+      expect(asked[0].arguments, <String, String>{'seconds': '600', 'label': ''});
+      expect(asked[1].arguments, <String, String>{
+        'hour': '6',
+        'minute': '30',
+        'label': 'edzes',
+      });
+    });
+
+    test('runClock says no when the clock cannot be reached', () async {
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        throw PlatformException(code: 'unavailable');
+      });
+      const DeviceActionRequest timer = DeviceActionRequest(
+        kind: DeviceActionKind.setTimer,
+        seconds: 60,
+      );
+
+      expect(
+        await DeviceActions(channel: channel, supported: true).runClock(timer),
+        isFalse,
+      );
+      expect(
+        await DeviceActions(channel: channel, supported: false).runClock(timer),
+        isFalse,
+      );
+      expect(
+        await DeviceActions(channel: channel, supported: true).runClock(
+          const DeviceActionRequest(kind: DeviceActionKind.openApp, app: 'x'),
+        ),
+        isFalse,
+      );
+    });
+  });
 }

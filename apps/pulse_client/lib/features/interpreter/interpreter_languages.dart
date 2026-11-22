@@ -32,6 +32,19 @@ const List<InterpreterLanguage> interpreterLanguages = <InterpreterLanguage>[
   InterpreterLanguage('ru', 'Русский'),
 ];
 
+/// Whether [code] is one of the languages the interpreter can translate.
+bool isInterpreterLanguage(String? code) {
+  if (code == null) {
+    return false;
+  }
+  for (final InterpreterLanguage language in interpreterLanguages) {
+    if (language.code == code) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// The name to show for [code], or the code itself when it is not listed.
 String interpreterLanguageName(String? code) {
   if (code == null) {

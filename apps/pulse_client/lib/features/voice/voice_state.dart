@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../platform/android/device_action_flow.dart';
+import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 
 /// What the voice session is doing.
@@ -31,12 +32,17 @@ class VoiceState {
     this.errorMessage,
     this.conversationId,
     this.pendingAction,
+    this.interpreterLaunch,
   });
 
   final VoicePhase phase;
 
   /// A call or message waiting for the person's confirmation (M12.3).
   final PendingDeviceAction? pendingAction;
+
+  /// The person asked to start the interpreter (M13.3). The screen opens it
+  /// and clears this; the voice session has already been closed by then.
+  final InterpreterLaunch? interpreterLaunch;
 
   /// Live feedback while the user speaks. Revisable, and shown as such.
   final String partialTranscript;
@@ -97,8 +103,10 @@ class VoiceState {
     String? errorMessage,
     String? conversationId,
     PendingDeviceAction? pendingAction,
+    InterpreterLaunch? interpreterLaunch,
     bool clearError = false,
     bool clearPendingAction = false,
+    bool clearInterpreterLaunch = false,
   }) =>
       VoiceState(
         phase: phase ?? this.phase,
@@ -109,5 +117,8 @@ class VoiceState {
         conversationId: conversationId ?? this.conversationId,
         pendingAction:
             clearPendingAction ? null : pendingAction ?? this.pendingAction,
+        interpreterLaunch: clearInterpreterLaunch
+            ? null
+            : interpreterLaunch ?? this.interpreterLaunch,
       );
 }

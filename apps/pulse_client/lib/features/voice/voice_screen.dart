@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/router.dart';
 import '../../platform/android/device_action_card.dart';
 import '../../platform/android/device_actions.dart';
+import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 import 'voice_controller.dart';
 import 'voice_state.dart';
@@ -60,6 +61,25 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
     final VoiceState state = ref.watch(voiceControllerProvider);
     final VoiceController controller =
         ref.read(voiceControllerProvider.notifier);
+
+    // "Start the interpreter" (M13.3): the voice session is already closed by
+    // the controller. The interpreter takes this screen's place, so nothing
+    // under it is left holding the microphone, and the launch is forgotten.
+    ref.listen<InterpreterLaunch?>(
+      voiceControllerProvider.select((VoiceState s) => s.interpreterLaunch),
+      (InterpreterLaunch? previous, InterpreterLaunch? launch) {
+        if (launch == null) {
+          return;
+        }
+        controller.clearInterpreterLaunch();
+        unawaited(
+          Navigator.of(context).pushReplacementNamed(
+            AppRoutes.interpreter,
+            arguments: launch,
+          ),
+        );
+      },
+    );
 
     return Scaffold(
       appBar: AppBar(

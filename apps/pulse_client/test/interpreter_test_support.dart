@@ -49,9 +49,21 @@ class FakeMicrophone implements MicrophoneCapture {
 
 class FakePlayer implements SpeechPlayer {
   final List<Uint8List> played = <Uint8List>[];
+  /// What [lastReport] answers after a play.
+  PlaybackReport? report;
+
+  @override
+  PlaybackReport? get lastReport => report;
+
+
+  /// When set, [play] throws it instead of playing.
+  Object? playFailure;
 
   @override
   Future<void> play(Uint8List pcm16) async {
+    if (playFailure != null) {
+      throw playFailure!;
+    }
     played.add(pcm16);
   }
 
@@ -72,8 +84,12 @@ class FakeSocket implements VoiceSocket {
   Object? connectFailure;
   int closeCalls = 0;
 
+  /// Every address connected to, in order.
+  final List<Uri> connectedUrls = <Uri>[];
+
   @override
   Future<void> connect({required Uri url, required String accessToken}) async {
+    connectedUrls.add(url);
     if (connectFailure != null) {
       throw connectFailure!;
     }

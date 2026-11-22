@@ -30,6 +30,17 @@
 //                        contact book (READ_CONTACTS), or
 //                        {status: "permission_required"} after asking for the
 //                        permission -- Dart tells the person to tap again.
+//
+// And two for the clock. Both hand the request to the phone's own clock app
+// (AlarmClock intents), which owns the timer or alarm from then on: the person
+// sees, changes and cancels it there. They need the normal permission
+// com.android.alarm.permission.SET_ALARM, which the bootstrap adds.
+//
+//   setTimer(seconds,    ACTION_SET_TIMER, 1..86400 seconds. true when the
+//            label)      clock app took it.
+//   setAlarm(hour,       ACTION_SET_ALARM at hour:minute (24-hour). true when
+//            minute,     the clock app took it.
+//            label)
 package com.example.pulse_client
 
 import android.Manifest
@@ -37,6 +48,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.ContactsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -87,6 +99,19 @@ class MainActivity : FlutterActivity() {
                         composeSms(call.argument<String>("number"), call.argument<String>("text"))
                     )
                     METHOD_LOOKUP_CONTACT -> result.success(lookupContact(call.argument<String>("name")))
+                    METHOD_SET_TIMER -> result.success(
+                        setTimer(
+                            call.argument<String>("seconds")?.toIntOrNull(),
+                            call.argument<String>("label")
+                        )
+                    )
+                    METHOD_SET_ALARM -> result.success(
+                        setAlarm(
+                            call.argument<String>("hour")?.toIntOrNull(),
+                            call.argument<String>("minute")?.toIntOrNull(),
+                            call.argument<String>("label")
+                        )
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -143,6 +168,30 @@ class MainActivity : FlutterActivity() {
         return startSafely(intent)
     }
 
+    /** Ask the clock app to run a timer of [seconds]; it owns it from then on. */
+    private fun setTimer(seconds: Int?, label: String?): Boolean {
+        val length = seconds ?: return false
+        if (length < 1 || length > MAX_TIMER_SECONDS) return false
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, length)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        label?.trim()?.takeIf { it.isNotEmpty() }?.let { intent.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+        return startSafely(intent)
+    }
+
+    /** Ask the clock app to set an alarm at [hour]:[minute] on the 24-hour clock. */
+    private fun setAlarm(hour: Int?, minute: Int?, label: String?): Boolean {
+        val h = hour ?: return false
+        val m = minute ?: return false
+        if (h !in 0..23 || m !in 0..59) return false
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, h)
+            .putExtra(AlarmClock.EXTRA_MINUTES, m)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        label?.trim()?.takeIf { it.isNotEmpty() }?.let { intent.putExtra(AlarmClock.EXTRA_MESSAGE, it) }
+        return startSafely(intent)
+    }
+
     private fun startSafely(intent: Intent): Boolean =
         try {
             startActivity(intent)
@@ -191,6 +240,9 @@ class MainActivity : FlutterActivity() {
         const val METHOD_DIAL = "dial"
         const val METHOD_COMPOSE_SMS = "composeSms"
         const val METHOD_LOOKUP_CONTACT = "lookupContact"
+        const val METHOD_SET_TIMER = "setTimer"
+        const val METHOD_SET_ALARM = "setAlarm"
+        const val MAX_TIMER_SECONDS = 86400
         const val REQUEST_READ_CONTACTS = 4101
         const val MAX_CONTACT_MATCHES = 8
     }

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../platform/android/device_action_flow.dart';
+import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 
 /// Who said a line.
@@ -64,6 +65,7 @@ class ConversationState {
     this.permissionMessage,
     this.conversationId,
     this.pendingAction,
+    this.interpreterLaunch,
   });
 
   final List<ConversationTurn> turns;
@@ -71,6 +73,10 @@ class ConversationState {
 
   /// A call or message waiting for the person's confirmation (M12.3).
   final PendingDeviceAction? pendingAction;
+
+  /// The person asked to start the interpreter (M13.3). The screen opens it
+  /// and clears this.
+  final InterpreterLaunch? interpreterLaunch;
 
   /// User-safe. Never a stack trace, never a provider message.
   final String? errorMessage;
@@ -105,9 +111,11 @@ class ConversationState {
     String? permissionMessage,
     String? conversationId,
     PendingDeviceAction? pendingAction,
+    InterpreterLaunch? interpreterLaunch,
     bool clearError = false,
     bool clearPermission = false,
     bool clearPendingAction = false,
+    bool clearInterpreterLaunch = false,
   }) =>
       ConversationState(
         turns: turns ?? this.turns,
@@ -118,5 +126,8 @@ class ConversationState {
         conversationId: conversationId ?? this.conversationId,
         pendingAction:
             clearPendingAction ? null : pendingAction ?? this.pendingAction,
+        interpreterLaunch: clearInterpreterLaunch
+            ? null
+            : interpreterLaunch ?? this.interpreterLaunch,
       );
 }

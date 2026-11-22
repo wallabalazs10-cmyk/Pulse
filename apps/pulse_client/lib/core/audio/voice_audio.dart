@@ -42,8 +42,59 @@ abstract interface class MicrophoneCapture {
   Future<void> dispose();
 }
 
+/// What happened when one reply was played, in numbers and state names only.
+///
+/// A diagnostic: it exists so that "the voice cut off" can be told apart from
+/// "the voice never played" and "the phone played it quietly" without a cable
+/// and a log. It never holds audio or text.
+class PlaybackReport {
+  const PlaybackReport({
+    required this.pcmBytes,
+    required this.expected,
+    required this.elapsed,
+    required this.reached,
+    required this.completed,
+    required this.states,
+  });
+
+  /// How much audio was handed to the player.
+  final int pcmBytes;
+
+  /// How long that audio lasts, from its size and format.
+  final Duration expected;
+
+  /// How long the player took from start to finish (or to giving up).
+  final Duration elapsed;
+
+  /// The furthest position the player reported.
+  final Duration reached;
+
+  /// Whether the player said it had finished.
+  final bool completed;
+
+  /// The player's states in order, each with the milliseconds since the start.
+  final List<String> states;
+
+  /// Finished sooner than the audio lasts, or never finished.
+  bool get looksCutShort =>
+      !completed || elapsed.inMilliseconds < expected.inMilliseconds * 0.8;
+
+  String _seconds(Duration value) =>
+      (value.inMilliseconds / 1000).toStringAsFixed(1);
+
+  String get summary => 'Playback: $pcmBytes bytes, '
+      'expected ${_seconds(expected)} s, took ${_seconds(elapsed)} s, '
+      'position ${_seconds(reached)} s, '
+      '${completed ? 'completed' : 'not completed'}'
+      '${looksCutShort ? ' (CUT SHORT)' : ''}, '
+      'states ${states.join(' > ')}';
+}
+
 /// Plays a synthesised reply.
 abstract interface class SpeechPlayer {
+  /// The report of the most recent [play], or null before the first one.
+  PlaybackReport? get lastReport;
+
   /// Play one complete reply, returning when it has finished.
   ///
   /// Takes the whole utterance because that is what the server sends: it

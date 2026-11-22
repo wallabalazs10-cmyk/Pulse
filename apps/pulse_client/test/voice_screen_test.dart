@@ -34,6 +34,9 @@ class _Microphone implements MicrophoneCapture {
 
 class _Player implements SpeechPlayer {
   @override
+  PlaybackReport? get lastReport => null;
+
+  @override
   Future<void> play(Uint8List pcm16) async {}
 
   @override

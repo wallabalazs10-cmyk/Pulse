@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../features/conversation/conversation_screen.dart';
 import '../features/documents/documents_screen.dart';
 import '../features/home_orb/health_check_screen.dart';
+import '../features/interpreter/interpreter_launch.dart';
 import '../features/interpreter/interpreter_screen.dart';
 import '../features/memory/memory_center_screen.dart';
 import '../features/permissions/permission_center_screen.dart';
@@ -30,7 +31,14 @@ abstract final class AppRoutes {
         health: (BuildContext context) => const HealthCheckScreen(),
         memories: (BuildContext context) => const MemoryCenterScreen(),
         permissions: (BuildContext context) => const PermissionCenterScreen(),
-        interpreter: (BuildContext context) => const InterpreterScreen(),
+        interpreter: (BuildContext context) {
+          // Opened by "start the interpreter" with the languages the person
+          // named (M13.3), or by the button on the voice screen with none.
+          final Object? arguments = ModalRoute.of(context)?.settings.arguments;
+          return InterpreterScreen(
+            launch: arguments is InterpreterLaunch ? arguments : null,
+          );
+        },
         documents: (BuildContext context) => const DocumentsScreen(),
         voice: (BuildContext context) => VoiceScreen(
               autoStart: ModalRoute.of(context)?.settings.arguments ==

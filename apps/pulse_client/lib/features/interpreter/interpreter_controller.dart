@@ -16,6 +16,7 @@ import '../../core/auth/auth_token_provider.dart';
 import '../../core/network/providers.dart';
 import '../voice/voice_state.dart';
 import 'interpreter_languages.dart';
+import 'interpreter_launch.dart';
 import 'interpreter_state.dart';
 
 /// Drives one interpreter session (M13).
@@ -83,6 +84,9 @@ class InterpreterController extends StateNotifier<InterpreterState> {
   final BytesBuilder _reply = BytesBuilder();
   bool _disposed = false;
 
+  /// The server said the last translation is spoken, so audio should follow.
+  bool _expectsAudio = false;
+
   /// Waiting for the server to say whether a save worked.
   Completer<bool>? _saveWaiter;
   Timer? _saveTimer;
@@ -132,7 +136,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     }
 
     try {
-      await _socket.connect(url: _url, accessToken: token);
+      await _socket.connect(url: _connectUrl(), accessToken: token);
     } catch (error) {
       // Generic on purpose: the raw error can carry the URL.
       _logConnectFailure(error);
@@ -159,6 +163,26 @@ class InterpreterController extends StateNotifier<InterpreterState> {
 
     state = state.copyWith(phase: VoicePhase.listening);
     await _openMicrophone();
+  }
+
+  /// The address to connect to, naming the two languages when both are known.
+  ///
+  /// The recogniser is told what to expect when it connects, and the `config`
+  /// frame below only arrives after that. Without a partner there is nothing
+  /// to name: a hint towards one language would push every sentence to it,
+  /// including the other person's.
+  Uri _connectUrl() {
+    final String? partner = state.partnerLanguage;
+    if (partner == null || partner.isEmpty || partner == state.selfLanguage) {
+      return _url;
+    }
+    return _url.replace(
+      queryParameters: <String, String>{
+        ..._url.queryParameters,
+        'self_language': state.selfLanguage,
+        'partner_language': partner,
+      },
+    );
   }
 
   /// Close the session cleanly. What is on screen stays until the next start.
@@ -274,6 +298,21 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     }
   }
 
+  /// Take the languages a spoken or typed "start the interpreter" named
+  /// (M13.3). Only the ones the interpreter can speak are applied, the
+  /// owner's first so that a partner equal to it is refused rather than
+  /// silently turning the direction around; anything else keeps its default.
+  void useLanguagesOf(InterpreterLaunch launch) {
+    final String? own = launch.selfLanguage;
+    if (isInterpreterLanguage(own)) {
+      setSelfLanguage(own!);
+    }
+    final String? other = launch.partnerLanguage;
+    if (isInterpreterLanguage(other)) {
+      setPartnerLanguage(other);
+    }
+  }
+
   /// Choose the phone owner's language. Only between sessions: it decides
   /// which way every sentence is translated, and changing it under a running
   /// conversation would silently turn the directions around.
@@ -340,6 +379,7 @@ class InterpreterController extends StateNotifier<InterpreterState> {
   }
 
   void _onInterpretation(Map<String, Object?> event) {
+    _expectsAudio = event['spoken'] == true;
     final Object? source = event['source_language'];
     final Object? partner = event['partner_language'];
     final InterpretedLine line = InterpretedLine(
@@ -451,13 +491,33 @@ class InterpreterController extends StateNotifier<InterpreterState> {
   /// Play whatever arrived, then reopen the microphone.
   Future<void> _speakThenListen() async {
     final Uint8List audio = _reply.takeBytes();
+    final bool expectedAudio = _expectsAudio;
+    _expectsAudio = false;
+    if (audio.isEmpty && expectedAudio) {
+      // Diagnostic: the translation was meant to be read aloud and nothing
+      // came with it.
+      state = state.copyWith(
+        notice: 'Playback: the server said the translation is spoken, '
+            'but no audio arrived.',
+      );
+    }
     if (audio.isNotEmpty) {
       state = state.copyWith(phase: VoicePhase.speaking);
       try {
         await _player.play(audio);
-      } catch (_) {
+        final PlaybackReport? report = _player.lastReport;
+        if (report != null) {
+          // Diagnostic: what the phone did with the audio, on screen, so a
+          // silent or cut-off reply can be read rather than guessed at.
+          state = state.copyWith(notice: report.summary);
+        }
+      } catch (error) {
+        // The kind of failure only, never its message: enough to tell a
+        // missing codec from a player that was already released.
+        debugPrint('interpreter: playback failed (${error.runtimeType})');
         state = state.copyWith(
-          errorMessage: 'I translated, but I could not play it aloud.',
+          errorMessage:
+              'I translated, but I could not play it aloud (${error.runtimeType}).',
         );
       }
     }

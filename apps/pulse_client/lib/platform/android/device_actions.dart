@@ -4,8 +4,15 @@ import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// What the Brain asked the phone to do (M12.2 / M12.3).
-enum DeviceActionKind { openApp, call, sendMessage }
+/// What the Brain asked the phone to do (M12.2 / M12.3, and the clock).
+enum DeviceActionKind {
+  openApp,
+  call,
+  sendMessage,
+  setTimer,
+  setAlarm,
+  startInterpreter,
+}
 
 /// One `device_action` event, decoded.
 ///
@@ -20,6 +27,12 @@ class DeviceActionRequest {
     this.contact,
     this.number,
     this.text,
+    this.seconds,
+    this.hour,
+    this.minute,
+    this.label,
+    this.selfLanguage,
+    this.partnerLanguage,
     this.requiresConfirmation = false,
   });
 
@@ -28,6 +41,20 @@ class DeviceActionRequest {
   final String? contact;
   final String? number;
   final String? text;
+
+  /// A timer's length, in whole seconds.
+  final int? seconds;
+
+  /// An alarm's time on a 24-hour clock.
+  final int? hour;
+  final int? minute;
+
+  /// A name the person gave the timer or alarm, if any.
+  final String? label;
+
+  /// For the interpreter: the language codes the person named, if any.
+  final String? selfLanguage;
+  final String? partnerLanguage;
   final bool requiresConfirmation;
 
   /// Who the call or message is for, as the person named it.
@@ -42,7 +69,57 @@ class DeviceActionRequest {
       return value is String && value.trim().isNotEmpty ? value.trim() : null;
     }
 
+    // The server sends every argument as a string; a number may also arrive
+    // as a real number from a future build, and both are accepted.
+    int? whole(String key) {
+      final Object? value = payload[key];
+      if (value is int) {
+        return value;
+      }
+      return value is String ? int.tryParse(value.trim()) : null;
+    }
+
+    // A language is a short lower-case code ('hu'); anything else is dropped
+    // here, and the interpreter checks the rest against what it can speak.
+    String? languageCode(String key) {
+      final String? value = field(key)?.toLowerCase();
+      return value != null && RegExp(r'^[a-z]{2,3}$').hasMatch(value)
+          ? value
+          : null;
+    }
+
     switch (action) {
+      case 'start_interpreter':
+        return DeviceActionRequest(
+          kind: DeviceActionKind.startInterpreter,
+          selfLanguage: languageCode('self_language'),
+          partnerLanguage: languageCode('partner_language'),
+        );
+      case 'set_timer':
+        final int? seconds = whole('seconds');
+        return seconds == null || seconds < 1 || seconds > 86400
+            ? null
+            : DeviceActionRequest(
+                kind: DeviceActionKind.setTimer,
+                seconds: seconds,
+                label: field('label'),
+              );
+      case 'set_alarm':
+        final int? hour = whole('hour');
+        final int? minute = whole('minute');
+        return hour == null ||
+                minute == null ||
+                hour < 0 ||
+                hour > 23 ||
+                minute < 0 ||
+                minute > 59
+            ? null
+            : DeviceActionRequest(
+                kind: DeviceActionKind.setAlarm,
+                hour: hour,
+                minute: minute,
+                label: field('label'),
+              );
       case 'open_app':
         final String? app = field('app');
         return app == null
@@ -122,6 +199,8 @@ class DeviceActions {
   static const String dialMethod = 'dial';
   static const String composeSmsMethod = 'composeSms';
   static const String lookupContactMethod = 'lookupContact';
+  static const String setTimerMethod = 'setTimer';
+  static const String setAlarmMethod = 'setAlarm';
 
   final MethodChannel _channel;
   final bool _supported;
@@ -159,6 +238,46 @@ class DeviceActions {
           <String, String>{'number': wanted, 'text': text},
         ) ??
         false;
+  }
+
+  /// Sets the timer or alarm [request] describes in the phone's clock app.
+  ///
+  /// True when the clock app took it. A request of any other kind, or a
+  /// platform with no clock channel, answers false rather than throwing.
+  Future<bool> runClock(DeviceActionRequest request) async {
+    if (!_supported) {
+      return false;
+    }
+    final String label = request.label ?? '';
+    switch (request.kind) {
+      case DeviceActionKind.setTimer:
+        final int? seconds = request.seconds;
+        if (seconds == null) {
+          return false;
+        }
+        return await _invoke<bool>(setTimerMethod, <String, String>{
+              'seconds': '$seconds',
+              'label': label,
+            }) ??
+            false;
+      case DeviceActionKind.setAlarm:
+        final int? hour = request.hour;
+        final int? minute = request.minute;
+        if (hour == null || minute == null) {
+          return false;
+        }
+        return await _invoke<bool>(setAlarmMethod, <String, String>{
+              'hour': '$hour',
+              'minute': '$minute',
+              'label': label,
+            }) ??
+            false;
+      case DeviceActionKind.openApp:
+      case DeviceActionKind.call:
+      case DeviceActionKind.sendMessage:
+      case DeviceActionKind.startInterpreter:
+        return false;
+    }
   }
 
   /// Phone numbers in the contact book for a spoken [name].

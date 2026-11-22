@@ -106,6 +106,15 @@ class DeviceActionFlow {
         return const DeviceActionResult.failed(
           'Opening an app needs no confirmation.',
         );
+      case DeviceActionKind.setTimer:
+      case DeviceActionKind.setAlarm:
+        return const DeviceActionResult.failed(
+          'A timer or an alarm needs no confirmation.',
+        );
+      case DeviceActionKind.startInterpreter:
+        return const DeviceActionResult.failed(
+          'Starting the interpreter needs no confirmation.',
+        );
     }
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pulse_client/core/audio/voice_audio.dart';
 import 'package:pulse_client/features/interpreter/interpreter_controller.dart';
 import 'package:pulse_client/features/interpreter/interpreter_languages.dart';
 import 'package:pulse_client/features/interpreter/interpreter_state.dart';
@@ -36,6 +37,34 @@ void main() {
       await harness.begin();
 
       expect(harness.socket.controls.first['partner_language'], isNull);
+    });
+
+    test('both languages are named in the address when the partner is known',
+        () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
+
+      await harness.begin();
+
+      final Uri url = harness.socket.connectedUrls.single;
+      expect(url.queryParameters['self_language'], 'hu');
+      expect(url.queryParameters['partner_language'], 'de');
+    });
+
+    test('an unknown partner puts no language in the address', () async {
+      final InterpreterHarness harness = InterpreterHarness();
+
+      await harness.begin();
+
+      final Uri url = harness.socket.connectedUrls.single;
+      expect(url.queryParameters, isEmpty);
+    });
+
+    test('the same language twice puts no language in the address', () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'hu');
+
+      await harness.begin();
+
+      expect(harness.socket.connectedUrls.single.queryParameters, isEmpty);
     });
 
     test('read-aloud off is sent as speak: false', () async {
@@ -172,6 +201,84 @@ void main() {
       expect(harness.player.played, hasLength(1));
       expect(harness.state.phase, VoicePhase.listening);
       expect(harness.microphone.startCalls, 2);
+    });
+
+    test('a playback failure names its kind and the session carries on',
+        () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
+      harness.player.playFailure = StateError('player released');
+      await harness.begin();
+
+      await harness.serverSends(stateFrame('PROCESSING'));
+      harness.socket.receive(Uint8List.fromList(<int>[1, 2, 3, 4]));
+      await harness.serverSends(stateFrame('SPEAKING'));
+      await harness.serverSends(stateFrame('LISTENING'));
+
+      expect(
+        harness.state.errorMessage,
+        'I translated, but I could not play it aloud (StateError).',
+      );
+      expect(harness.state.errorMessage, isNot(contains('player released')));
+      expect(harness.state.phase, VoicePhase.listening);
+      expect(harness.microphone.startCalls, 2);
+    });
+
+    test('the phone\'s playback report is shown, and a short one is flagged',
+        () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
+      harness.player.report = const PlaybackReport(
+        pcmBytes: 25600,
+        expected: Duration(milliseconds: 800),
+        elapsed: Duration(milliseconds: 120),
+        reached: Duration(milliseconds: 100),
+        completed: true,
+        states: <String>['playing@3', 'completed@120'],
+      );
+      await harness.begin();
+
+      await harness.serverSends(stateFrame('PROCESSING'));
+      await harness.serverSends(interpretationFrame());
+      harness.socket.receive(Uint8List.fromList(<int>[1, 2, 3, 4]));
+      await harness.serverSends(stateFrame('SPEAKING'));
+      await harness.serverSends(stateFrame('LISTENING'));
+
+      expect(harness.state.notice, contains('25600 bytes'));
+      expect(harness.state.notice, contains('CUT SHORT'));
+    });
+
+    test('a playback that lasted as long as the audio is not flagged',
+        () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
+      harness.player.report = const PlaybackReport(
+        pcmBytes: 25600,
+        expected: Duration(milliseconds: 800),
+        elapsed: Duration(milliseconds: 850),
+        reached: Duration(milliseconds: 800),
+        completed: true,
+        states: <String>['playing@3', 'completed@850'],
+      );
+      await harness.begin();
+
+      await harness.serverSends(stateFrame('PROCESSING'));
+      await harness.serverSends(interpretationFrame());
+      harness.socket.receive(Uint8List.fromList(<int>[1, 2, 3, 4]));
+      await harness.serverSends(stateFrame('SPEAKING'));
+      await harness.serverSends(stateFrame('LISTENING'));
+
+      expect(harness.state.notice, isNot(contains('CUT SHORT')));
+      expect(harness.state.notice, contains('completed'));
+    });
+
+    test('a spoken translation that comes without audio says so', () async {
+      final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
+      await harness.begin();
+
+      await harness.serverSends(stateFrame('PROCESSING'));
+      await harness.serverSends(interpretationFrame());
+      await harness.serverSends(stateFrame('LISTENING'));
+
+      expect(harness.state.notice, contains('no audio arrived'));
+      expect(harness.player.played, isEmpty);
     });
 
     test('with read-aloud off nothing is played and listening resumes',
