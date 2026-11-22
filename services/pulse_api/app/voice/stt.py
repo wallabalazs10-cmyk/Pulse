@@ -50,12 +50,18 @@ class STTProvider(Protocol):
         audio_format: AudioFormat,
         language: str | None = None,
         prior_text: str | None = None,
+        language_hints: Sequence[str] = (),
     ) -> AsyncIterator[Transcript]:
         """Consume audio and yield transcripts.
 
         ``language`` is a hint, not a constraint: the canonical provider
         detects language automatically and can follow a switch mid-conversation.
         Passing ``None`` means "detect it".
+
+        ``language_hints`` names the languages expected in this conversation,
+        the likeliest first: detection stays on, but it chooses among these
+        rather than among every language. A short sentence is otherwise easily
+        taken for an unrelated language. Empty means no expectation.
 
         ``prior_text`` carries context across a reconnect so a resumed session
         does not restart mid-sentence.
@@ -81,6 +87,7 @@ class MockSTTProvider:
         "_fail_with",
         "chunks_received",
         "last_language_hint",
+        "last_language_hints",
         "last_prior_text",
         "script",
         "sessions",
@@ -101,6 +108,7 @@ class MockSTTProvider:
         self.chunks_received = 0
         self.sessions = 0
         self.last_language_hint: str | None = None
+        self.last_language_hints: tuple[str, ...] = ()
         self.last_prior_text: str | None = None
 
     def capabilities(self) -> STTCapabilities:
@@ -124,9 +132,11 @@ class MockSTTProvider:
         audio_format: AudioFormat,
         language: str | None = None,
         prior_text: str | None = None,
+        language_hints: Sequence[str] = (),
     ) -> AsyncIterator[Transcript]:
         self.sessions += 1
         self.last_language_hint = language
+        self.last_language_hints = tuple(language_hints)
         self.last_prior_text = prior_text
 
         if self._fail_with is not None and self._fail_after is None:
@@ -193,6 +203,7 @@ class NullSTTProvider:
         audio_format: AudioFormat,
         language: str | None = None,
         prior_text: str | None = None,
+        language_hints: Sequence[str] = (),
     ) -> AsyncIterator[Transcript]:
         raise VoiceUnavailableError.of(
             VoiceUnavailableReason.NOT_CONFIGURED,

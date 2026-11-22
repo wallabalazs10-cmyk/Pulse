@@ -30,16 +30,20 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Final
 
 import websockets
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.exceptions import ConnectionClosed, ConnectionClosedOK, InvalidStatus
 
 from app.common.config import Settings
 from app.voice.contracts import TTSCapabilities, VoiceUnavailableReason
 from app.voice.errors import VoiceUnavailableError
 from app.voice.languages import TTS_MODEL, can_speak, supported_codes, tts_model_for
+
+logger = logging.getLogger("pulse-api")
 
 TTS_ENDPOINT_TEMPLATE: Final = "wss://api.elevenlabs.io/v1/text-to-speech/{voice_id}/stream-input"
 
@@ -47,10 +51,30 @@ TTS_ENDPOINT_TEMPLATE: Final = "wss://api.elevenlabs.io/v1/text-to-speech/{voice
 #: audio path rather than two.
 DEFAULT_OUTPUT_FORMAT: Final = "pcm_16000"
 
+#: What 16 kHz, 16-bit, mono audio weighs: converts bytes to a duration for the log.
+BYTES_PER_SECOND: Final = 16_000 * 2
+
 #: A lone space keeps the socket open. An empty string closes it -- that
 #: asymmetry is easy to trip over, so both are named.
 KEEPALIVE_TEXT: Final = " "
 CLOSE_TEXT: Final = ""
+
+
+@dataclass(slots=True)
+class _SynthesisStats:
+    """What one synthesis delivered and how it ended. Numbers only, never audio or text.
+
+    Exists so "the voice cut off" can be told apart: the provider sending short
+    audio, or the provider's audio being complete and lost later on.
+    """
+
+    chunks: int = 0
+    audio_bytes: int = 0
+    ended: str = "abandoned"
+    """``final`` (the provider said it was done), ``closed_ok`` / ``closed`` (it
+    closed the socket without saying so, normally or not), ``timeout``,
+    ``error_frame``, ``bad_audio`` or ``abandoned`` (the caller stopped reading)."""
+    close_code: int | None = None
 
 
 class ElevenLabsTTSProvider:
@@ -125,6 +149,7 @@ class ElevenLabsTTSProvider:
             return
 
         socket = await self._open(model_id=tts_model_for(language) or self._model_id)
+        stats = _SynthesisStats()
         try:
             await socket.send(
                 json.dumps(
@@ -139,27 +164,37 @@ class ElevenLabsTTSProvider:
             # Empty text flushes and closes the generation.
             await socket.send(json.dumps({"text": CLOSE_TEXT}))
 
-            async for audio in self._receive(socket):
+            async for audio in self._receive(socket, stats):
                 yield audio
         finally:
+            _log_synthesis(language, len(spoken), stats)
             # Reached on interruption too: closing the generator runs this, and
             # the socket goes with it rather than continuing to bill for audio
             # nobody will hear.
             with contextlib.suppress(Exception):
                 await socket.close()
 
-    async def _receive(self, socket: Any) -> AsyncIterator[bytes]:
+    async def _receive(
+        self, socket: Any, stats: _SynthesisStats | None = None
+    ) -> AsyncIterator[bytes]:
+        stats = stats or _SynthesisStats()
         while True:
             try:
                 raw = await asyncio.wait_for(socket.recv(), timeout=self._idle_timeout)
             except TimeoutError as exc:
+                stats.ended = "timeout"
                 raise VoiceUnavailableError.of(
                     VoiceUnavailableReason.TIMEOUT,
                     "Synthesiser went silent.",
                     retryable=True,
                 ) from exc
-            except ConnectionClosed:
-                # The provider closes once the final chunk is delivered.
+            except ConnectionClosed as exc:
+                # The provider closes once the final chunk is delivered. It is
+                # also what an abnormal drop looks like from here, so how it
+                # closed is recorded: a close without ``isFinal`` is the one
+                # way a reply can end short without anything being reported.
+                stats.ended = "closed_ok" if isinstance(exc, ConnectionClosedOK) else "closed"
+                stats.close_code = getattr(getattr(exc, "rcvd", None), "code", None)
                 return
 
             try:
@@ -170,6 +205,7 @@ class ElevenLabsTTSProvider:
                 continue
 
             if message.get("error"):
+                stats.ended = "error_frame"
                 raise VoiceUnavailableError.of(
                     VoiceUnavailableReason.PROVIDER_ERROR,
                     "Synthesiser signalled an error mid-stream.",
@@ -179,15 +215,20 @@ class ElevenLabsTTSProvider:
             audio = message.get("audio")
             if isinstance(audio, str) and audio:
                 try:
-                    yield base64.b64decode(audio)
+                    decoded = base64.b64decode(audio)
                 except (ValueError, TypeError):
+                    stats.ended = "bad_audio"
                     raise VoiceUnavailableError.of(
                         VoiceUnavailableReason.PROVIDER_ERROR,
                         "Synthesiser returned undecodable audio.",
                         retryable=True,
                     ) from None
+                stats.chunks += 1
+                stats.audio_bytes += len(decoded)
+                yield decoded
 
             if message.get("isFinal") or message.get("is_final"):
+                stats.ended = "final"
                 return
 
     # ------------------------------------------------------------------
@@ -239,6 +280,21 @@ class ElevenLabsTTSProvider:
                 "VOICE_TTS_VOICE_ID is not set.",
                 retryable=False,
             )
+
+
+def _log_synthesis(language: str, chars: int, stats: _SynthesisStats) -> None:
+    """One line per synthesis: how much audio came back for how much text."""
+    level = logging.INFO if stats.ended in ("final", "abandoned") else logging.WARNING
+    logger.log(
+        level,
+        "elevenlabs.tts: done language=%s chars=%d audio_ms=%d chunks=%d ended=%s close_code=%s",
+        language,
+        chars,
+        stats.audio_bytes * 1000 // BYTES_PER_SECOND,
+        stats.chunks,
+        stats.ended,
+        stats.close_code,
+    )
 
 
 def _status_error(status_code: int) -> VoiceUnavailableError:

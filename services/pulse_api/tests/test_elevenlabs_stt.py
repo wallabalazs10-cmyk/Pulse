@@ -13,6 +13,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
+import math
+import struct
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, cast
 
@@ -27,7 +30,11 @@ from app.voice.contracts import (
     VoiceUnavailableReason,
 )
 from app.voice.errors import VoiceUnavailableError
-from app.voice.providers.elevenlabs_stt import STT_ENDPOINT, ElevenLabsSTTProvider
+from app.voice.providers.elevenlabs_stt import (
+    STT_ENDPOINT,
+    ElevenLabsSTTProvider,
+    _LevelMeter,
+)
 from pydantic import SecretStr
 
 API_KEY = "el-test-key-must-never-appear-in-output"
@@ -72,10 +79,11 @@ class FakeSocket:
         self.closed = True
 
 
-def settings_for(*, key: str = API_KEY) -> Settings:
+def settings_for(*, key: str = API_KEY, hints: bool = True) -> Settings:
     return Settings(
         _env_file=None,
         voice_stt_api_key=SecretStr(key) if key else None,
+        voice_stt_language_hints=hints,
         voice_connect_timeout_seconds=1.0,
         voice_idle_timeout_seconds=1.0,
     )
@@ -280,6 +288,248 @@ async def test_partial_and_final_transcripts_are_distinguished() -> None:
         (TranscriptKind.PARTIAL, "hello wor"),
         (TranscriptKind.FINAL, "hello world"),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Measuring a sentence: detected language and loudness, numbers only
+# ---------------------------------------------------------------------------
+def pcm(*samples: int) -> bytes:
+    return struct.pack(f"<{len(samples)}h", *samples)
+
+
+def test_a_loud_frame_reports_its_peak_and_level() -> None:
+    meter = _LevelMeter(16_000)
+    meter.add(pcm(*([16384, -16384] * 800)))  # 100 ms at half scale
+
+    sent_ms, peak, active_rms = meter.summary()
+
+    assert round(sent_ms) == 100
+    assert peak is not None and active_rms is not None
+    assert math.isclose(peak, -6.0, abs_tol=0.1)
+    assert math.isclose(active_rms, -6.0, abs_tol=0.1)
+
+
+def test_silence_does_not_drag_the_active_level_down() -> None:
+    meter = _LevelMeter(16_000)
+    meter.add(pcm(*([8192, -8192] * 800)))
+    meter.add(pcm(*([0] * 16_000)))
+
+    _, _, active_rms = meter.summary()
+
+    assert active_rms is not None
+    assert math.isclose(active_rms, -12.0, abs_tol=0.1)
+
+
+def test_only_silence_has_a_peak_but_no_active_level() -> None:
+    meter = _LevelMeter(16_000)
+    meter.add(pcm(*([0] * 1600)))
+
+    _, peak, active_rms = meter.summary()
+
+    assert peak is not None
+    assert active_rms is None
+
+
+def test_an_empty_meter_reports_nothing_and_odd_frames_do_not_raise() -> None:
+    meter = _LevelMeter(16_000)
+    assert meter.summary() == (0.0, None, None)
+
+    meter.add(b"")
+    meter.add(b"a")
+    meter.add(pcm(1000, -1000) + b"x")
+
+    sent_ms, peak, _ = meter.summary()
+    assert round(sent_ms, 3) == round(2 / 16_000 * 1000, 3)
+    assert peak is not None
+
+
+def test_a_reset_starts_a_new_sentence() -> None:
+    meter = _LevelMeter(16_000)
+    meter.add(pcm(*([16384, -16384] * 800)))
+    meter.reset()
+
+    assert meter.summary() == (0.0, None, None)
+
+
+class AudioFirstSocket(FakeSocket):
+    """Holds the first reply until the audio has been sent, as a real provider must.
+
+    A real transcriber cannot answer audio it has not received. The plain fake
+    answers at once, which lets the receive loop finish before the audio pump
+    has been scheduled, and a loudness reading would then be empty.
+    """
+
+    async def recv(self) -> str:
+        for _ in range(1000):
+            if any(m.get("audio_base_64") for m in self.sent):
+                break
+            await asyncio.sleep(0)
+        return await super().recv()
+
+
+async def test_a_final_transcript_logs_language_and_loudness_without_the_words(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    socket = AudioFirstSocket(
+        [
+            {"message_type": "partial_transcript", "text": "szia merre", "language_code": "hu"},
+            {
+                "message_type": "final_transcript",
+                "text": "Szia merre találom a boltot",
+                "language_code": "hun",
+                "language_probability": 0.87,
+            },
+        ]
+    )
+    provider, _ = provider_with(socket)
+    loud = pcm(*([12000, -12000] * 800))
+
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        async for _ in provider.transcribe(audio_stream(loud, loud), audio_format=FORMAT):
+            pass
+
+    assert "language=hun confidence=0.87" in caplog.text
+    assert "utterance_audio sent_ms=200 peak_dbfs=-8.7" in caplog.text
+    assert "active_rms_dbfs=-8.7" in caplog.text
+    assert "Szia" not in caplog.text and "boltot" not in caplog.text
+
+
+async def test_a_transcript_without_a_language_is_logged_as_none(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    socket = FakeSocket([{"message_type": "final_transcript", "text": "hello"}])
+    provider, _ = provider_with(socket)
+
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+            pass
+
+    assert "language=none confidence=none" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Language detection: the finished sentence carries the language it was said in
+# ---------------------------------------------------------------------------
+def partial(text: str, language: str | None) -> dict[str, Any]:
+    return {"message_type": "partial_transcript", "text": text, "language_code": language}
+
+
+def stamped(text: str, language: str | None) -> dict[str, Any]:
+    return {
+        "message_type": "committed_transcript_with_timestamps",
+        "text": text,
+        "language_code": language,
+        "words": [],
+    }
+
+
+def plain(text: str) -> dict[str, Any]:
+    return {"message_type": "committed_transcript", "text": text}
+
+
+async def transcripts_for(frames: list[dict[str, Any]]) -> list[Transcript]:
+    provider, _ = provider_with(FakeSocket(frames))
+    return [t async for t in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT)]
+
+
+async def test_language_detection_is_asked_for() -> None:
+    """Without it the recogniser never says what language it heard."""
+    provider, captured = provider_with(FakeSocket([]))
+
+    async for _ in provider.transcribe(audio_stream(b"a"), audio_format=FORMAT):
+        pass
+
+    assert "include_language_detection=true" in captured["url"]
+
+
+async def test_a_sentence_is_one_final_carrying_the_stamped_language() -> None:
+    """The stamped and the plain commit are the same sentence, never two."""
+    results = await transcripts_for(
+        [
+            partial("Szia! Merre", None),
+            partial("Szia! Merre találom a boltot?", "hu"),
+            stamped("Szia! Merre találom a boltot?", "hu"),
+            plain("Szia! Merre találom a boltot?"),
+        ]
+    )
+
+    finals = [t for t in results if t.kind is TranscriptKind.FINAL]
+    assert len(finals) == 1
+    assert finals[0].text == "Szia! Merre találom a boltot?"
+    assert finals[0].language == "hu"
+    assert [t.kind for t in results] == [
+        TranscriptKind.PARTIAL,
+        TranscriptKind.PARTIAL,
+        TranscriptKind.FINAL,
+    ]
+
+
+async def test_a_stamped_message_alone_is_not_a_sentence() -> None:
+    assert await transcripts_for([stamped("hello", "en")]) == []
+
+
+async def test_the_language_falls_back_to_the_last_partial() -> None:
+    results = await transcripts_for(
+        [partial("hello wor", None), partial("hello world", "en"), plain("hello world")]
+    )
+
+    assert results[-1].kind is TranscriptKind.FINAL
+    assert results[-1].language == "en"
+
+
+async def test_each_sentence_gets_its_own_language() -> None:
+    results = await transcripts_for(
+        [
+            partial("hi", "en"),
+            stamped("Hi there", "en"),
+            plain("Hi there"),
+            partial("szia", "hu"),
+            stamped("Szia", "hu"),
+            plain("Szia"),
+        ]
+    )
+
+    assert [t.language for t in results if t.kind is TranscriptKind.FINAL] == ["en", "hu"]
+
+
+async def test_a_sentence_never_borrows_the_previous_ones_language() -> None:
+    results = await transcripts_for(
+        [
+            partial("hi", "en"),
+            stamped("Hi there", "en"),
+            plain("Hi there"),
+            partial("hm", None),
+            plain("Hm"),
+        ]
+    )
+
+    assert [t.language for t in results if t.kind is TranscriptKind.FINAL] == ["en", None]
+
+
+async def test_a_stamp_arriving_after_its_commit_is_not_lent_to_the_next_sentence() -> None:
+    """If the order ever reversed, the late stamp must not leak forward."""
+    results = await transcripts_for(
+        [
+            partial("hi", "en"),
+            plain("Hi there"),
+            stamped("Hi there", "en"),
+            partial("hm", None),
+            plain("Hm"),
+        ]
+    )
+
+    assert [t.language for t in results if t.kind is TranscriptKind.FINAL] == ["en", None]
+
+
+async def test_a_language_on_the_final_message_itself_wins() -> None:
+    results = await transcripts_for(
+        [
+            partial("hallo", "en"),
+            {"message_type": "final_transcript", "text": "Hallo", "language_code": "de"},
+        ]
+    )
+
+    assert results[-1].language == "de"
 
 
 async def test_committed_transcripts_count_as_final() -> None:
@@ -554,3 +804,69 @@ async def test_an_abnormal_close_is_still_a_lost_connection() -> None:
             pass
 
     assert excinfo.value.unavailability.reason is VoiceUnavailableReason.CONNECTION_LOST
+
+
+# ---------------------------------------------------------------------------
+# The languages to expect
+# ---------------------------------------------------------------------------
+async def connect_url(**transcribe_kwargs: Any) -> str:
+    provider, captured = provider_with(FakeSocket([]))
+    async for _ in provider.transcribe(
+        audio_stream(b"a"), audio_format=FORMAT, **transcribe_kwargs
+    ):
+        pass
+    return captured["url"]
+
+
+async def test_expected_languages_become_a_primary_and_a_secondary_language() -> None:
+    url = await connect_url(language_hints=("hu", "en"))
+
+    assert "language_code=hu" in url
+    assert "secondary_languages=en" in url
+    assert "include_language_detection=true" in url
+
+
+async def test_no_expected_languages_leave_detection_open() -> None:
+    url = await connect_url()
+
+    assert "language_code" not in url
+    assert "secondary_languages" not in url
+
+
+async def test_a_locked_language_takes_precedence_over_the_expected_ones() -> None:
+    url = await connect_url(language="de", language_hints=("hu", "en"))
+
+    assert "language_code=de" in url
+    assert "secondary_languages" not in url
+
+
+async def test_the_connection_log_says_which_languages_were_expected(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        await connect_url(language_hints=("hu", "en"))
+
+    assert "hints=hu+en" in caplog.text
+
+
+async def test_the_hints_can_be_switched_off_by_setting() -> None:
+    """The release valve: with the setting off, detection is left entirely open."""
+    provider, captured = provider_with(FakeSocket([]), hints=False)
+
+    async for _ in provider.transcribe(
+        audio_stream(b"a"), audio_format=FORMAT, language_hints=("hu", "en")
+    ):
+        pass
+
+    assert "language_code" not in captured["url"]
+    assert "secondary_languages" not in captured["url"]
+    assert "include_language_detection=true" in captured["url"]
+
+
+def test_the_hints_setting_is_on_by_default_and_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings(_env_file=None).voice_stt_language_hints is True
+
+    monkeypatch.setenv("VOICE_STT_LANGUAGE_HINTS", "false")
+    assert Settings(_env_file=None).voice_stt_language_hints is False

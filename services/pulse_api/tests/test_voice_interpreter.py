@@ -575,3 +575,59 @@ def test_the_socket_switches_back_to_answering() -> None:
             back = _until(socket, "mode_changed")[-1]
 
     assert back["mode"] == "assistant"
+
+
+# ---------------------------------------------------------------------------
+# The languages the recogniser is told to expect
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("own", "partner", "expected"),
+    [
+        ("hu", "en", ("hu", "en")),
+        ("hu-HU", "EN", ("hu", "en")),
+        ("hu", None, ()),
+        (None, "en", ()),
+        ("hu", "hu", ()),
+        ("hu", "xx", ()),
+        (5, "en", ()),
+    ],
+)
+def test_hints_need_two_usable_and_different_languages(
+    own: object, partner: object, expected: tuple[str, ...]
+) -> None:
+    assert interpreter_module.hints_from_request(own, partner) == expected
+
+
+def test_hints_follow_the_interpreter_settings() -> None:
+    both = InterpreterSettings(self_language="hu", partner_language="en", speak=True)
+    alone = InterpreterSettings(self_language="hu", partner_language=None, speak=True)
+
+    assert interpreter_module.language_hints(both) == ("hu", "en")
+    assert interpreter_module.language_hints(alone) == ()
+
+
+def _hints_the_recogniser_was_given(query: str) -> tuple[str, ...]:
+    import time
+
+    with interpreter_client(FakeGateway()) as client:
+        provider = client.app.state.stt_provider  # type: ignore[attr-defined]
+        with client.websocket_connect(f"/v1/voice/session?access_token=good{query}") as socket:
+            socket.send_text(
+                json.dumps({"type": "config", "mode": "interpreter", "self_language": "hu"})
+            )
+            _until(socket, "mode_changed")
+            for _ in range(100):
+                if provider.sessions:
+                    break
+                time.sleep(0.02)
+        return provider.last_language_hints
+
+
+def test_languages_named_in_the_address_reach_the_recogniser() -> None:
+    hints = _hints_the_recogniser_was_given("&self_language=hu&partner_language=en")
+
+    assert hints == ("hu", "en")
+
+
+def test_an_address_without_a_partner_gives_the_recogniser_no_hint() -> None:
+    assert _hints_the_recogniser_was_given("&self_language=hu") == ()

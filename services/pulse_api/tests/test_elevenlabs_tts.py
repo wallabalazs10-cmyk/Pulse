@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
+import logging
 from collections.abc import AsyncGenerator
 from typing import Any, cast
 
@@ -278,3 +280,127 @@ async def test_the_socket_is_closed_on_a_clean_finish() -> None:
 
 async def test_health_is_false_without_configuration() -> None:
     assert await ElevenLabsTTSProvider(settings_for(key="")).health() is False
+
+
+# ---------------------------------------------------------------------------
+# What each synthesis delivered, for telling a short reply from a lost one
+# ---------------------------------------------------------------------------
+class ClosingSocket(FakeSocket):
+    """Plays its frames, then closes the connection in a chosen way."""
+
+    def __init__(self, frames: list[dict[str, Any]], *, error: Exception) -> None:
+        super().__init__(frames)
+        self._error = error
+
+    async def recv(self) -> str:
+        if self._frames:
+            return json.dumps(self._frames.pop(0))
+        raise self._error
+
+
+async def synthesise_logged(
+    socket: FakeSocket, caplog: pytest.LogCaptureFixture, text: str = "hello there"
+) -> str:
+    provider, _ = provider_with(socket)
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        with contextlib.suppress(VoiceUnavailableError):
+            async for _ in provider.synthesize(text, "en"):
+                pass
+    return "\n".join(r.getMessage() for r in caplog.records if "elevenlabs.tts" in r.getMessage())
+
+
+async def test_a_finished_synthesis_logs_how_much_audio_it_delivered(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 3200 bytes of 16 kHz, 16-bit mono audio is 100 ms.
+    socket = FakeSocket([audio_frame(b"\x00" * 1600), audio_frame(b"\x00" * 1600, final=True)])
+
+    line = await synthesise_logged(socket, caplog, text="hello there")
+
+    assert "chars=11" in line
+    assert "audio_ms=100" in line
+    assert "chunks=2" in line
+    assert "ended=final" in line
+    assert all(r.levelno == logging.INFO for r in caplog.records if "tts: done" in r.getMessage())
+
+
+async def test_a_close_without_the_final_flag_is_logged_as_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The one way a reply can end short without any error being reported."""
+    from websockets.exceptions import ConnectionClosedError
+    from websockets.frames import Close
+
+    socket = ClosingSocket(
+        [audio_frame(b"\x00" * 3200)], error=ConnectionClosedError(Close(1011, ""), None)
+    )
+
+    line = await synthesise_logged(socket, caplog)
+
+    assert "ended=closed" in line
+    assert "close_code=1011" in line
+    assert "audio_ms=100" in line
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+async def test_a_quiet_close_without_the_final_flag_is_told_apart(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from websockets.exceptions import ConnectionClosedOK
+
+    socket = ClosingSocket([audio_frame(b"\x00" * 3200)], error=ConnectionClosedOK(None, None))
+
+    line = await synthesise_logged(socket, caplog)
+
+    assert "ended=closed_ok" in line
+
+
+async def test_a_synthesiser_that_goes_silent_is_logged_with_what_it_had_sent(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    socket = FakeSocket([audio_frame(b"\x00" * 3200)], hang=True)
+
+    line = await synthesise_logged(socket, caplog)
+
+    assert "ended=timeout" in line
+    assert "audio_ms=100" in line
+
+
+async def test_an_error_frame_is_logged_as_the_way_the_synthesis_ended(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    line = await synthesise_logged(FakeSocket([{"error": "boom"}]), caplog)
+
+    assert "ended=error_frame" in line
+    assert "boom" not in line
+
+
+async def test_stopping_a_synthesis_early_is_logged_as_abandoned_not_a_fault(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    socket = FakeSocket([audio_frame(b"first")], hang=True)
+    provider, _ = provider_with(socket)
+
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        stream = provider.synthesize("a long reply", "en")
+        await anext(stream)
+        await cast(AsyncGenerator[bytes, None], stream).aclose()
+
+    done = [r for r in caplog.records if "tts: done" in r.getMessage()]
+    assert len(done) == 1
+    assert "ended=abandoned" in done[0].getMessage()
+    assert done[0].levelno == logging.INFO
+
+
+async def test_the_synthesis_log_carries_no_text_and_no_credential(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    spoken_words = "my private sentence"
+    socket = FakeSocket([audio_frame(b"\x00" * 3200, final=True)])
+
+    line = await synthesise_logged(socket, caplog, text=spoken_words)
+
+    assert spoken_words not in line
+    assert "private" not in line
+    assert API_KEY not in caplog.text
+    assert VOICE_ID not in caplog.text

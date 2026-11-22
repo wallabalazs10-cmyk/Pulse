@@ -90,6 +90,8 @@ from app.voice.interpreter import (
     ExchangeLog,
     InterpreterTurn,
     TranslationGateway,
+    hints_from_request,
+    language_hints,
     parse_settings,
 )
 from app.voice.interpreter_save import (
@@ -225,6 +227,15 @@ async def voice_session(websocket: WebSocket) -> None:
         saver=getattr(websocket.app.state, "transcript_saver", None)
         or DatabaseTranscriptSaver(database),
     )
+    # The recogniser is told what to expect only when it connects, and the
+    # interpreter's own settings arrive after that. So the client names the two
+    # languages in the address as well; they only make a hint when both are
+    # usable, and ``_recogniser_hints`` follows the settings from then on.
+    modes.startup_hints = hints_from_request(
+        websocket.query_params.get("self_language"),
+        websocket.query_params.get("partner_language"),
+    )
+    voice.use_language_hints(lambda: _recogniser_hints(modes))
 
     try:
         async for item in voice.listen(_audio_frames(websocket, voice, modes)):
@@ -303,6 +314,8 @@ class _Modes:
     user_id: UUID
     saver: TranscriptSaver
     interpreter: InterpreterTurn | None = None
+    startup_hints: tuple[str, ...] = ()
+    """The languages named in the connection address, until a mode is chosen."""
     log: ExchangeLog = field(default_factory=ExchangeLog)
     """Outlives the interpreter: switching modes and back loses nothing."""
 
@@ -394,6 +407,7 @@ async def _configure(
     mode = control.get("mode")
     if mode == "assistant":
         modes.interpreter = None
+        modes.startup_hints = ()
         voice.use_turn(modes.assistant)
         await _send_voice_event(websocket, voice, VoiceEventType.MODE_CHANGED, mode="assistant")
         return
@@ -432,6 +446,13 @@ async def _configure(
         partner_language=settings.partner_language,
         speak=settings.speak,
     )
+
+
+def _recogniser_hints(modes: _Modes) -> tuple[str, ...]:
+    """The languages the recogniser should expect right now."""
+    if modes.interpreter is not None:
+        return language_hints(modes.interpreter.settings)
+    return modes.startup_hints
 
 
 async def _save(websocket: WebSocket, voice: VoiceSession, modes: _Modes) -> None:

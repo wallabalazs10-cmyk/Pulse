@@ -28,6 +28,11 @@ than the value simply being held in a field.
 **Language is a hint, not a setting.** ``language_code: null`` means detect, and
 the model follows a switch mid-conversation. Pulse passes ``None`` by default
 because that is what makes a Hungarian speaker quoting an English phrase work.
+
+**Language detection is switched on** (``include_language_detection``). Without
+it the recogniser never reports a language, so the interpreter could not tell
+which of the two people spoke. It adds a ``committed_transcript_with_timestamps``
+message before each plain commit; see :class:`_LanguageTracker`.
 """
 
 from __future__ import annotations
@@ -37,7 +42,8 @@ import base64
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+import math
+from collections.abc import AsyncIterator, Sequence
 from typing import Any, Final
 
 import websockets
@@ -67,6 +73,11 @@ MSG_SESSION_STARTED: Final = "session_started"
 MSG_PARTIAL: Final = "partial_transcript"
 MSG_FINAL: Final = "final_transcript"
 MSG_COMMITTED: Final = "committed_transcript"
+#: Sent *in addition to* the plain committed transcript, and only when language
+#: detection is asked for. It arrives first and is the one message that names the
+#: language of a finished sentence. Verified against the live service with
+#: ``scripts/probe_stt_messages.py``: partials, then this, then the plain commit.
+MSG_COMMITTED_STAMPED: Final = "committed_transcript_with_timestamps"
 MSG_RATE_LIMITED: Final = "rate_limited"
 
 #: Outbound message type.
@@ -116,12 +127,127 @@ logger = logging.getLogger("pulse-api")
 COMMIT_STRATEGY: Final = "vad"
 
 
+class _LanguageTracker:
+    """Which language the sentence being recognised turned out to be in.
+
+    The recogniser names the language in two places, neither of them on the
+    message that finishes a sentence: on the partial transcripts (once it has
+    decided) and on the "with timestamps" message that precedes the plain
+    commit. This remembers both so the finished sentence can carry a language,
+    and forgets it as soon as it has, so one sentence's language is never lent
+    to the next.
+
+    One per connection, never on the provider: the provider is shared by every
+    call in progress.
+    """
+
+    __slots__ = ("_partial", "_stamped")
+
+    def __init__(self) -> None:
+        self._partial: str | None = None
+        self._stamped: str | None = None
+
+    def note_partial(self, language: str | None) -> None:
+        # A partial means a sentence is under way: whatever stamp is left over
+        # belongs to the one before it.
+        self._stamped = None
+        if language:
+            self._partial = language
+
+    def note_stamped(self, language: str | None) -> None:
+        if language:
+            self._stamped = language
+
+    def take(self) -> str | None:
+        """The language of the sentence that just finished; starts the next clean."""
+        language = self._stamped or self._partial
+        self._partial = None
+        self._stamped = None
+        return language
+
+
+#: A frame quieter than this is treated as silence when averaging loudness, so a
+#: long pause around a short sentence does not drag the average down.
+ACTIVE_FLOOR_DBFS: Final = -50.0
+_FULL_SCALE: Final = 32768.0
+
+
+def _dbfs(level: float) -> float:
+    """A 16-bit sample magnitude as decibels below full scale (0 is the loudest)."""
+    return 20.0 * math.log10(max(level, 1.0) / _FULL_SCALE)
+
+
+class _LevelMeter:
+    """How loud the audio sent since the last final transcript was.
+
+    Answers one question when a spoken sentence is recognised badly: was the
+    microphone signal weak or clipped, or was it the recogniser? Numbers only --
+    the audio itself is never kept, and nothing here can raise: measuring a
+    sentence must never end one.
+    """
+
+    __slots__ = ("_active_samples", "_active_squares", "_peak", "_rate", "_samples")
+
+    def __init__(self, sample_rate_hz: int) -> None:
+        self._rate = max(1, sample_rate_hz)
+        self.reset()
+
+    def reset(self) -> None:
+        self._samples = 0
+        self._peak = 0
+        self._active_samples = 0
+        self._active_squares = 0
+
+    def add(self, data: bytes) -> None:
+        """Fold one frame of 16-bit little-endian mono PCM into the totals."""
+        with contextlib.suppress(Exception):
+            usable = len(data) - (len(data) % 2)
+            if usable <= 0:
+                return
+            samples = memoryview(data)[:usable].cast("h")
+            count = len(samples)
+            squares = sum(value * value for value in samples)
+            self._samples += count
+            self._peak = max(self._peak, max(abs(value) for value in samples))
+            if _dbfs(math.sqrt(squares / count)) > ACTIVE_FLOOR_DBFS:
+                self._active_samples += count
+                self._active_squares += squares
+
+    def summary(self) -> tuple[float, float | None, float | None]:
+        """``(sent_ms, peak_dbfs, active_rms_dbfs)``; the levels are None when empty."""
+        sent_ms = self._samples / self._rate * 1000.0
+        if self._samples == 0:
+            return sent_ms, None, None
+        peak = _dbfs(float(self._peak))
+        if self._active_samples == 0:
+            return sent_ms, peak, None
+        return sent_ms, peak, _dbfs(math.sqrt(self._active_squares / self._active_samples))
+
+    def log_and_reset(self) -> None:
+        with contextlib.suppress(Exception):
+            sent_ms, peak, active_rms = self.summary()
+            logger.info(
+                "elevenlabs.stt: utterance_audio sent_ms=%d peak_dbfs=%s active_rms_dbfs=%s",
+                round(sent_ms),
+                "none" if peak is None else f"{peak:.1f}",
+                "none" if active_rms is None else f"{active_rms:.1f}",
+            )
+        self.reset()
+
+
 class ElevenLabsSTTProvider:
     """Scribe v2 Realtime behind the Pulse ``STTProvider`` interface."""
 
     provider_id = "elevenlabs"
 
-    __slots__ = ("_api_key", "_connect", "_connect_timeout", "_idle_timeout", "_model_id")
+    __slots__ = (
+        "_api_key",
+        "_connect",
+        "_connect_timeout",
+        "_idle_timeout",
+        "_model_id",
+        "_use_language_hints",
+    )
 
     def __init__(
         self,
@@ -134,6 +260,7 @@ class ElevenLabsSTTProvider:
         self._model_id = settings.voice_stt_model.strip() or STT_MODEL
         self._connect_timeout = float(settings.voice_connect_timeout_seconds)
         self._idle_timeout = float(settings.voice_idle_timeout_seconds)
+        self._use_language_hints = settings.voice_stt_language_hints
         # Injected in tests. Never a provider object in production code paths.
         self._connect = connect
 
@@ -180,6 +307,7 @@ class ElevenLabsSTTProvider:
         audio_format: AudioFormat,
         language: str | None = None,
         prior_text: str | None = None,
+        language_hints: Sequence[str] = (),
     ) -> AsyncIterator[Transcript]:
         """Stream audio up and transcripts down.
 
@@ -191,12 +319,16 @@ class ElevenLabsSTTProvider:
         self._require_configuration()
         _reject_unsupported_format(audio_format)
 
-        socket = await self._open(audio_format, language=language)
+        socket = await self._open(audio_format, language=language, language_hints=language_hints)
         sequence = 0
         pump: asyncio.Task[None] | None = None
+        meter = _LevelMeter(audio_format.sample_rate_hz)
+        tracker = _LanguageTracker()
 
         try:
-            pump = asyncio.ensure_future(self._pump_audio(socket, audio, prior_text=prior_text))
+            pump = asyncio.ensure_future(
+                self._pump_audio(socket, audio, prior_text=prior_text, meter=meter)
+            )
 
             while True:
                 try:
@@ -230,10 +362,12 @@ class ElevenLabsSTTProvider:
                         retryable=True,
                     ) from None
 
-                transcript = self._decode(raw, sequence)
+                transcript = self._decode(raw, sequence, tracker)
                 if transcript is None:
                     continue
                 sequence += 1
+                if transcript.kind is TranscriptKind.FINAL:
+                    meter.log_and_reset()
                 yield transcript
 
             # Only a finished task has an exception to report. Previously the
@@ -262,6 +396,7 @@ class ElevenLabsSTTProvider:
         audio: AsyncIterator[AudioChunk],
         *,
         prior_text: str | None,
+        meter: _LevelMeter | None = None,
     ) -> None:
         """Forward audio frames until the source ends, then commit.
 
@@ -271,6 +406,8 @@ class ElevenLabsSTTProvider:
         first_frame = True
         try:
             async for chunk in audio:
+                if meter is not None:
+                    meter.add(chunk.data)
                 message: dict[str, Any] = {
                     "message_type": MSG_INPUT_AUDIO,
                     "audio_base_64": base64.b64encode(chunk.data).decode("ascii"),
@@ -301,7 +438,9 @@ class ElevenLabsSTTProvider:
                 retryable=True,
             ) from exc
 
-    def _decode(self, raw: str | bytes, sequence: int) -> Transcript | None:
+    def _decode(
+        self, raw: str | bytes, sequence: int, tracker: _LanguageTracker | None = None
+    ) -> Transcript | None:
         """Translate one provider message into a Pulse transcript.
 
         Unknown message types are ignored rather than raising: a provider
@@ -336,6 +475,14 @@ class ElevenLabsSTTProvider:
             logger.info("elevenlabs.stt: provider note message_type=%s", kind_name)
             return None
 
+        if kind_name == MSG_COMMITTED_STAMPED:
+            # Not a sentence of its own: the plain commit that follows carries
+            # the text, and handling both would answer every sentence twice.
+            # Only the language is taken from it.
+            if tracker is not None:
+                tracker.note_stamped(_detected_language(message))
+            return None
+
         kind = {
             MSG_PARTIAL: TranscriptKind.PARTIAL,
             MSG_FINAL: TranscriptKind.FINAL,
@@ -351,20 +498,44 @@ class ElevenLabsSTTProvider:
         if not isinstance(text, str):
             return None
 
-        # Length only: a transcript is the user's speech, and does not belong
-        # in a log line.
-        logger.info("elevenlabs.stt: transcript kind=%s chars=%d", kind.value, len(text))
+        language = _detected_language(message)
+        confidence = _confidence(message)
+        if tracker is not None:
+            if kind is TranscriptKind.PARTIAL:
+                tracker.note_partial(language)
+            else:
+                language = language or tracker.take()
+        # Length and the detected language only: a transcript is the user's
+        # speech, and does not belong in a log line. The language code is what
+        # tells a wrongly detected language from a poorly heard sentence.
+        logger.info(
+            "elevenlabs.stt: transcript kind=%s chars=%d language=%s confidence=%s",
+            kind.value,
+            len(text),
+            language or "none",
+            "none" if confidence is None else f"{confidence:.2f}",
+        )
         return Transcript(
             text=text,
             kind=kind,
-            language=_detected_language(message),
-            confidence=_confidence(message),
+            language=language,
+            confidence=confidence,
             sequence=sequence,
         )
 
     # ------------------------------------------------------------------
-    async def _open(self, audio_format: AudioFormat | None, *, language: str | None = None) -> Any:
+    async def _open(
+        self,
+        audio_format: AudioFormat | None,
+        *,
+        language: str | None = None,
+        language_hints: Sequence[str] = (),
+    ) -> Any:
         """Open the provider socket.
+
+        ``language_hints`` (likeliest first) becomes the provider's primary and
+        secondary languages. Detection stays on, so either may still be heard
+        and reported; a locked ``language`` takes precedence over the hints.
 
         The credential travels in a header, never in the URL: query strings end
         up in proxy logs and error messages.
@@ -374,15 +545,27 @@ class ElevenLabsSTTProvider:
         query = {
             "model_id": self._model_id,
             "commit_strategy": COMMIT_STRATEGY,
+            # Without this the recogniser never says what language it heard, and
+            # the interpreter cannot tell who is speaking.
+            "include_language_detection": "true",
         }
         if audio_format is not None:
             query["sample_rate"] = str(audio_format.sample_rate_hz)
             query["audio_format"] = f"pcm_{audio_format.sample_rate_hz}"
+        pairs: list[tuple[str, str]] = list(query.items())
+        hints = (
+            tuple(code for code in language_hints if code)
+            if not language and self._use_language_hints
+            else ()
+        )
         if language:
             # A hint only. Omitted entirely when None so the model detects.
-            query["language_code"] = language
+            pairs.append(("language_code", language))
+        elif hints:
+            pairs.append(("language_code", hints[0]))
+            pairs.extend(("secondary_languages", code) for code in hints[1:])
 
-        url = STT_ENDPOINT + "?" + "&".join(f"{k}={v}" for k, v in query.items())
+        url = STT_ENDPOINT + "?" + "&".join(f"{k}={v}" for k, v in pairs)
         headers = {"xi-api-key": self._api_key}
 
         connect = self._connect or websockets.connect
@@ -392,10 +575,11 @@ class ElevenLabsSTTProvider:
                 timeout=self._connect_timeout,
             )
             logger.info(
-                "elevenlabs.stt: connected model=%s audio_format=%s language=%s",
+                "elevenlabs.stt: connected model=%s audio_format=%s language=%s hints=%s",
                 self._model_id,
                 query.get("audio_format", "?"),
                 language or "auto",
+                "+".join(hints) or "none",
             )
             return socket
         except TimeoutError as exc:

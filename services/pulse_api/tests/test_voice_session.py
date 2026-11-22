@@ -8,6 +8,8 @@ adapter must exhibit is scripted here.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import uuid4
@@ -25,7 +27,7 @@ from app.voice.contracts import (
     VoiceUnavailableReason,
 )
 from app.voice.errors import InvalidVoiceStateError, VoiceUnavailableError
-from app.voice.session import VoiceSession, VoiceSessionConfig
+from app.voice.session import VoiceSession, VoiceSessionConfig, _AudioRelay
 from app.voice.stt import MockSTTProvider, NullSTTProvider
 
 USER = uuid4()
@@ -419,3 +421,412 @@ class _ReconnectingProvider:
 
     async def health(self) -> bool:
         return True
+
+
+class _FlappingProvider:
+    """Fails retryably after each sentence for a while, then keeps working.
+
+    Each connection takes one frame, says something, and drops. ``say`` decides
+    whether what it said was a finished sentence or only a partial guess.
+    """
+
+    provider_id = "flapping"
+
+    def __init__(self, failures: int, *, say: TranscriptKind) -> None:
+        self.failures = failures
+        self.sessions = 0
+        self._say = say
+
+    def capabilities(self):
+        return MockSTTProvider().capabilities()
+
+    async def transcribe(self, audio, *, audio_format, language=None, prior_text=None):
+        self.sessions += 1
+        if self.sessions <= self.failures:
+            async for _ in audio:
+                yield Transcript("part", self._say, language="hu")
+                raise VoiceUnavailableError.of(
+                    VoiceUnavailableReason.TIMEOUT, "went silent", retryable=True
+                )
+        else:
+            async for _ in audio:
+                pass
+
+    async def health(self) -> bool:
+        return True
+
+
+async def test_a_recognised_sentence_refills_the_reconnect_budget() -> None:
+    """A long conversation with quiet stretches must not run out of retries."""
+    provider = _FlappingProvider(failures=5, say=TranscriptKind.FINAL)
+    voice = session(provider, max_reconnect_attempts=2)
+
+    events = await collect(voice, frames(count=12))
+
+    assert voice.reconnects == 5
+    assert voice.state is not VoiceState.ERROR
+    fatal = [
+        e
+        for e in events
+        if e.type is VoiceEventType.VOICE_ERROR and not e.payload.get("retrying")
+    ]
+    assert fatal == []
+
+
+async def test_a_partial_transcript_does_not_refill_the_budget() -> None:
+    """Only a finished sentence is proof the connection worked."""
+    provider = _FlappingProvider(failures=5, say=TranscriptKind.PARTIAL)
+    voice = session(provider, max_reconnect_attempts=2)
+
+    await collect(voice, frames(count=12))
+
+    assert voice.reconnects == 2
+    assert voice.state is VoiceState.ERROR
+
+
+# ---------------------------------------------------------------------------
+# Audio that arrives while Pulse is answering
+# ---------------------------------------------------------------------------
+def answering(state: VoiceState) -> VoiceSession:
+    """A session in the middle of an answer, as it is when late frames land."""
+    voice = session(MockSTTProvider())
+    voice.transition(VoiceState.LISTENING)
+    if state is VoiceState.INTERRUPTED:
+        voice._state = VoiceState.INTERRUPTED
+        return voice
+    voice.transition(VoiceState.PROCESSING)
+    if state is VoiceState.SPEAKING:
+        voice.transition(VoiceState.SPEAKING)
+    return voice
+
+
+@pytest.mark.parametrize(
+    "state", [VoiceState.PROCESSING, VoiceState.SPEAKING, VoiceState.INTERRUPTED]
+)
+async def test_late_audio_while_answering_is_dropped_not_refused(state: VoiceState) -> None:
+    """The tail of a sentence is still on the wire when the client closes its microphone.
+
+    Refusing it used to end the session's audio for good, and the failure showed
+    up much later as "I could not hear you".
+    """
+    voice = answering(state)
+
+    forwarded = [chunk async for chunk in voice._guarded(frames(3))]
+
+    assert forwarded == []
+    assert voice.state is state
+
+
+async def test_audio_is_forwarded_again_once_listening_resumes() -> None:
+    voice = answering(VoiceState.PROCESSING)
+
+    async def audio() -> AsyncIterator[AudioChunk]:
+        yield AudioChunk(data=b"\x00\x01" * 160, sequence=0)  # late: dropped
+        voice.transition(VoiceState.LISTENING)  # the answer finished
+        yield AudioChunk(data=b"\x00\x01" * 160, sequence=1)
+
+    forwarded = [chunk.sequence async for chunk in voice._guarded(audio())]
+
+    assert forwarded == [1]
+
+
+@pytest.mark.parametrize("state", [VoiceState.IDLE, VoiceState.ERROR])
+async def test_audio_in_a_state_that_expects_none_is_still_refused(state: VoiceState) -> None:
+    voice = session(MockSTTProvider())
+    voice._state = state
+
+    with pytest.raises(VoiceUnavailableError) as excinfo:
+        async for _ in voice._guarded(frames(1)):
+            pass
+
+    assert excinfo.value.unavailability.reason is VoiceUnavailableReason.INVALID_AUDIO
+    assert excinfo.value.retryable is False
+
+
+async def test_dropped_late_frames_are_counted_in_the_log_without_the_audio(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    voice = answering(VoiceState.PROCESSING)
+    dropped = [chunk async for chunk in voice._guarded(frames(3))]
+    assert dropped == []
+
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        voice._settle()
+
+    assert "dropped 3 late audio frame(s)" in caplog.text
+    assert voice.state is VoiceState.LISTENING
+    # The count resets, so a quiet turn logs nothing.
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="pulse-api"):
+        voice._settle()
+    assert "late audio" not in caplog.text
+
+
+async def test_a_session_survives_late_frames_and_hears_the_next_sentence() -> None:
+    """The whole path: a final, late audio during the answer, then a second sentence."""
+    voice = session(MockSTTProvider())
+    voice.transition(VoiceState.LISTENING)
+    voice.transition(VoiceState.PROCESSING)  # the answer to sentence one
+    late = [chunk async for chunk in voice._guarded(frames(2))]
+    voice._settle()  # back to listening
+
+    heard = [chunk async for chunk in voice._guarded(frames(2))]
+
+    assert late == []
+    assert len(heard) == 2
+    assert voice.state is VoiceState.LISTENING
+
+
+async def test_the_failure_log_names_what_went_wrong(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = MockSTTProvider(
+        fail_with=VoiceUnavailableError.of(
+            VoiceUnavailableReason.INVALID_AUDIO,
+            "Audio received while session state is PROCESSING.",
+            retryable=False,
+        )
+    )
+
+    with caplog.at_level(logging.WARNING, logger="pulse-api"):
+        await collect(session(provider), frames(1))
+
+    expected = "giving up after 0 reconnect(s): Audio received while session state is PROCESSING."
+    assert expected in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The audio source must survive a reconnect
+# ---------------------------------------------------------------------------
+def live_audio() -> tuple[asyncio.Queue[AudioChunk | None], AsyncIterator[AudioChunk]]:
+    """Audio that really waits for the next frame, as the websocket does.
+
+    The sources used elsewhere in this file never await, so cancelling a read
+    of them is harmless. A real transport awaits, and cancelling a read of an
+    awaiting generator ends it.
+    """
+    queue: asyncio.Queue[AudioChunk | None] = asyncio.Queue()
+
+    async def source() -> AsyncIterator[AudioChunk]:
+        while True:
+            chunk = await queue.get()
+            if chunk is None:
+                return
+            yield chunk
+
+    return queue, source()
+
+
+def one_frame(sequence: int = 0) -> AudioChunk:
+    return AudioChunk(data=b"\x00\x01" * 160, sequence=sequence)
+
+
+class _TimesOutOnceProvider:
+    """Behaves like the real transcriber: a background task reads the audio.
+
+    The first connection hears nothing, gives up, and -- exactly as the real
+    provider does -- cancels the task that was reading the audio. The second
+    connection hears whatever arrives afterwards.
+    """
+
+    provider_id = "times-out-once"
+
+    def __init__(self) -> None:
+        self.sessions = 0
+        self.second_attempt_frames = 0
+        self.second_attempt_started = asyncio.Event()
+
+    def capabilities(self):
+        return MockSTTProvider().capabilities()
+
+    async def transcribe(self, audio, *, audio_format, language=None, prior_text=None):
+        self.sessions += 1
+        if self.sessions == 1:
+
+            async def drain() -> None:
+                async for _ in audio:
+                    pass
+
+            pump = asyncio.ensure_future(drain())
+            try:
+                await asyncio.sleep(0.05)
+                raise VoiceUnavailableError.of(
+                    VoiceUnavailableReason.TIMEOUT, "no speech", retryable=True
+                )
+            finally:
+                pump.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await pump
+        else:
+            self.second_attempt_started.set()
+            async for _ in audio:
+                self.second_attempt_frames += 1
+                yield Transcript("hello", TranscriptKind.FINAL, language="hu")
+
+    async def health(self) -> bool:
+        return True
+
+
+async def test_a_reconnect_after_silence_keeps_hearing_the_microphone() -> None:
+    """The regression behind "the connection drops after about 30 seconds".
+
+    The reconnect cancelled the read of the transport's audio generator, which
+    ended it; the new connection found no audio and the session finished
+    silently.
+    """
+    provider = _TimesOutOnceProvider()
+    voice = session(provider, max_reconnect_attempts=2)
+    queue, audio = live_audio()
+
+    async def speak_once_reconnected() -> None:
+        await provider.second_attempt_started.wait()
+        await queue.put(one_frame())
+        await asyncio.sleep(0.05)
+        await queue.put(None)
+
+    feeder = asyncio.ensure_future(speak_once_reconnected())
+    events = await asyncio.wait_for(collect(voice, audio), timeout=5)
+    await feeder
+
+    finals = [e for e in events if e.type is VoiceEventType.TRANSCRIPT_FINAL]
+    assert [e.payload["text"] for e in finals] == ["hello"]
+    assert provider.second_attempt_frames == 1
+    assert voice.reconnects == 1
+    assert voice.state is not VoiceState.ERROR
+
+
+async def test_the_relay_survives_a_cancelled_reader() -> None:
+    queue, source = live_audio()
+    relay = _AudioRelay(source)
+    relay.start()
+
+    reader = asyncio.ensure_future(anext(relay.frames()))
+    await asyncio.sleep(0.01)
+    reader.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await reader
+
+    await queue.put(one_frame(1))
+    heard = await asyncio.wait_for(anext(relay.frames()), timeout=1)
+    assert heard.sequence == 1
+    await relay.stop()
+
+
+async def test_the_relay_buffer_is_bounded_and_drops_the_oldest() -> None:
+    relay = _AudioRelay(frames(10), capacity=3)
+    relay.start()
+    await asyncio.sleep(0.05)
+
+    heard = [chunk.sequence async for chunk in relay.frames()]
+
+    assert heard == [7, 8, 9]
+    assert relay.dropped == 7
+    await relay.stop()
+
+
+async def test_an_ended_audio_stream_stays_ended_for_every_attempt() -> None:
+    relay = _AudioRelay(frames(0))
+    relay.start()
+    await asyncio.sleep(0.01)
+
+    assert [chunk async for chunk in relay.frames()] == []
+    assert [chunk async for chunk in relay.frames()] == []
+    await relay.stop()
+
+
+async def test_a_failing_audio_source_fails_the_reader_not_the_relay_silently() -> None:
+    async def broken() -> AsyncIterator[AudioChunk]:
+        yield one_frame(0)
+        raise RuntimeError("transport broke")
+
+    relay = _AudioRelay(broken())
+    relay.start()
+    await asyncio.sleep(0.01)
+
+    heard: list[int] = []
+    with pytest.raises(RuntimeError, match="transport broke"):
+        async for chunk in relay.frames():
+            heard.append(chunk.sequence)
+
+    assert heard == [0]
+    await relay.stop()
+
+
+async def test_stopping_the_relay_closes_the_audio_source() -> None:
+    closed: list[bool] = []
+
+    async def source() -> AsyncIterator[AudioChunk]:
+        try:
+            await asyncio.sleep(60)
+            yield one_frame()
+        finally:
+            closed.append(True)
+
+    relay = _AudioRelay(source())
+    relay.start()
+    await asyncio.sleep(0.01)
+
+    await relay.stop()
+
+    assert closed == [True]
+
+
+# ---------------------------------------------------------------------------
+# The languages the transcriber is told to expect
+# ---------------------------------------------------------------------------
+class _HintRecordingProvider:
+    """Times out once, then listens, noting the hints each attempt was given."""
+
+    provider_id = "hint-recording"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+
+    def capabilities(self):
+        return MockSTTProvider().capabilities()
+
+    async def transcribe(
+        self, audio, *, audio_format, language=None, prior_text=None, language_hints=()
+    ):
+        self.calls.append(tuple(language_hints))
+        if len(self.calls) == 1:
+            async for _ in audio:
+                raise VoiceUnavailableError.of(
+                    VoiceUnavailableReason.TIMEOUT, "went silent", retryable=True
+                )
+        else:
+            async for _ in audio:
+                yield Transcript("ok", TranscriptKind.PARTIAL, language="hu")
+
+    async def health(self) -> bool:
+        return True
+
+
+async def test_expected_languages_reach_the_transcriber() -> None:
+    provider = MockSTTProvider()
+    voice = session(provider)
+    voice.use_language_hints(lambda: ("hu", "en"))
+
+    await collect(voice, frames(count=2))
+
+    assert provider.last_language_hints == ("hu", "en")
+
+
+async def test_without_expected_languages_the_transcriber_is_called_as_before() -> None:
+    provider = MockSTTProvider()
+
+    await collect(session(provider), frames(count=2))
+
+    assert provider.last_language_hints == ()
+
+
+async def test_the_expected_languages_are_asked_for_again_at_every_attempt() -> None:
+    """A reconnect is when new languages take effect."""
+    provider = _HintRecordingProvider()
+    voice = session(provider)
+    answers = [("hu", "en"), ("hu", "de")]
+    voice.use_language_hints(lambda: answers.pop(0))
+
+    await collect(voice, frames(count=3))
+
+    assert provider.calls == [("hu", "en"), ("hu", "de")]

@@ -342,6 +342,17 @@ REGISTRY: tuple[EnvVar, ...] = (
         owner_task="TASK 10",
     ),
     EnvVar(
+        name="VOICE_STT_LANGUAGE_HINTS",
+        scope=Scope.SERVER_ONLY,
+        secret=False,
+        description=(
+            "Tell the recogniser which two languages an interpreter session "
+            "expects. Default true; false turns the hint off."
+        ),
+        required_in=NOT_REQUIRED_YET,
+        owner_task="TASK 10",
+    ),
+    EnvVar(
         name="VOICE_STT_API_KEY",
         scope=Scope.SERVER_ONLY,
         secret=True,

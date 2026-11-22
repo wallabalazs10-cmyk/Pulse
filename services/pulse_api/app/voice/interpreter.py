@@ -197,6 +197,25 @@ def parse_settings(
     return InterpreterSettings(self_language=own, partner_language=partner, speak=read_aloud)
 
 
+def language_hints(settings: InterpreterSettings) -> tuple[str, ...]:
+    """What the recogniser should expect to hear: the speaker's language, then the partner's.
+
+    Empty until both are known. With only one named, a hint would push every
+    sentence towards it, including the other person's in a language nobody has
+    said yet.
+    """
+    return hints_from_request(settings.self_language, settings.partner_language)
+
+
+def hints_from_request(own: object, partner: object) -> tuple[str, ...]:
+    """The same, from codes a client asked for. Anything unusable means no hints."""
+    own_code = _speakable(own)
+    partner_code = _speakable(partner)
+    if own_code is None or partner_code is None or own_code == partner_code:
+        return ()
+    return (own_code, partner_code)
+
+
 def _speakable(value: object) -> str | None:
     if not isinstance(value, str) or not languages.can_speak(value):
         return None
@@ -352,6 +371,8 @@ __all__ = [
     "InterpreterSettings",
     "InterpreterTurn",
     "TranslationGateway",
+    "hints_from_request",
+    "language_hints",
     "parse_settings",
     "translation_request",
 ]

@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     voice_stt_provider: str = "elevenlabs"
     voice_stt_model: str = "scribe_v2_realtime"
     voice_stt_api_key: SecretStr | None = None
+    voice_stt_language_hints: bool = True
+    """Tell the recogniser which two languages an interpreter session expects.
+    A switch to turn it off without a new release if it ever makes things worse."""
     voice_tts_provider: str = "elevenlabs"
     voice_tts_model: str = "eleven_flash_v2_5"
     voice_tts_api_key: SecretStr | None = None
