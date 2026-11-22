@@ -1,0 +1,102 @@
+{"id": "c001", "lang": "hu", "text": "Nyisd meg a térképet", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "térkép"}, "confirm": false}}
+{"id": "c002", "lang": "hu", "text": "Indítsd el a YouTube-ot", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "youtube"}, "confirm": false}}
+{"id": "c003", "lang": "hu", "text": "Nyisd meg a naptárat", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "naptár"}, "confirm": false}}
+{"id": "c004", "lang": "hu", "text": "Megnyitnád a Spotify-t?", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "spotify"}, "confirm": false}}
+{"id": "c005", "lang": "hu", "text": "Kapcsold be a zseblámpát", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "zseblámpa"}, "confirm": false}}
+{"id": "c006", "lang": "hu", "text": "Nyisd meg a kamerát", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "kamera"}, "confirm": false}}
+{"id": "c007", "lang": "hu", "text": "Menj a beállításokra", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "beállítások"}, "confirm": false}}
+{"id": "c008", "lang": "hu", "text": "Nyisd meg a Gmailt", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "gmail"}, "confirm": false}}
+{"id": "c009", "lang": "hu", "text": "Hívd fel Annát", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Anna"}, "confirm": true}}
+{"id": "c010", "lang": "hu", "text": "Hívd fel az anyukámat", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "anyukám"}, "confirm": true}}
+{"id": "c011", "lang": "hu", "text": "Tárcsázd a Petit", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Peti"}, "confirm": true}}
+{"id": "c012", "lang": "hu", "text": "Hívjad a főnökömet", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "főnököm"}, "confirm": true}}
+{"id": "c013", "lang": "hu", "text": "Hívd fel a fogorvost", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "fogorvos"}, "confirm": true}}
+{"id": "c014", "lang": "hu", "text": "Írj Annának, hogy késni fogok", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Anna", "body": "késni fogok"}, "confirm": true}}
+{"id": "c015", "lang": "hu", "text": "Küldj üzenetet Petinek, hogy megvan a szerződés", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Peti", "body": "megvan a szerződés"}, "confirm": true}}
+{"id": "c016", "lang": "hu", "text": "Üzenj az anyukámnak, hogy vasárnap otthon leszek", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "anyukám", "body": "vasárnap otthon leszek"}, "confirm": true}}
+{"id": "c017", "lang": "hu", "text": "Mondd meg Gabinak, hogy öt órakor találkozunk", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Gabi", "body": "öt órakor találkozunk"}, "confirm": true}}
+{"id": "c018", "lang": "hu", "text": "Küldj egy SMS-t a páromnak, hogy hazaértem", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "párom", "body": "hazaértem"}, "confirm": true}}
+{"id": "c019", "lang": "hu", "text": "Emlékeztess holnap reggel kilenckor, hogy hívjam a bankot", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "holnap 09:00", "what": "hívni a bankot"}, "confirm": true}}
+{"id": "c020", "lang": "hu", "text": "Szólj hat órakor, hogy vegyem ki a kenyeret a sütőből", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "18:00", "what": "kenyér a sütőből"}, "confirm": true}}
+{"id": "c021", "lang": "hu", "text": "Emlékeztess péntek délután, hogy fizessem be a számlát", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "péntek délután", "what": "számla befizetése"}, "confirm": true}}
+{"id": "c022", "lang": "hu", "text": "Emlékeztess egy óra múlva, hogy induljak az orvoshoz", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "+1 óra", "what": "induljak az orvoshoz"}, "confirm": true}}
+{"id": "c023", "lang": "hu", "text": "Állíts be egy tízperces időzítőt", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "600"}, "confirm": false}}
+{"id": "c024", "lang": "hu", "text": "Időzítő húsz percre", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "1200"}, "confirm": false}}
+{"id": "c025", "lang": "hu", "text": "Indíts egy időzítőt öt percre", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "300"}, "confirm": false}}
+{"id": "c026", "lang": "hu", "text": "Ébressz fel holnap hatkor", "expect": {"kind": "device_action", "action": "set_alarm", "slots": {"hour": "6", "minute": "0"}, "confirm": false}}
+{"id": "c027", "lang": "hu", "text": "Állíts ébresztőt reggel hétre", "expect": {"kind": "device_action", "action": "set_alarm", "slots": {"hour": "7", "minute": "0"}, "confirm": false}}
+{"id": "c028", "lang": "hu", "text": "Tegyél be egy találkozót holnap délután háromra Petivel", "expect": {"kind": "device_action", "action": "create_event", "slots": {"when": "holnap 15:00", "what": "találkozó Petivel"}, "confirm": true}}
+{"id": "c029", "lang": "hu", "text": "Vegyél fel a naptárba egy fogorvosi időpontot csütörtök tízre", "expect": {"kind": "device_action", "action": "create_event", "slots": {"when": "csütörtök 10:00", "what": "fogorvos"}, "confirm": true}}
+{"id": "c030", "lang": "hu", "text": "Mi van holnap a naptáramban?", "expect": {"kind": "device_action", "action": "read_calendar", "slots": {"when": "holnap"}, "confirm": false}, "note": "the calendar is not built yet; asking back is right until it is (was an answer case, which asked for something nothing can answer)"}
+{"id": "c031", "lang": "hu", "text": "Jegyezd meg, hogy a szerda a gyerek úszóedzésének napja", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c032", "lang": "hu", "text": "Emlékezz rá, hogy nem eszem tejtermékeket", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c033", "lang": "hu", "text": "Jegyezd meg, hogy a wifi jelszó a pult mellett van felírva", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c034", "lang": "hu", "text": "Fontos, hogy a legjobb barátom Gergő, ne felejtsd el", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c035", "lang": "hu", "text": "Jegyezd fel, hogy az autó szervizelése novemberben esedékes", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c036", "lang": "hu", "text": "Mit mondtam, mikor van a gyerek úszóedzése?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c037", "lang": "hu", "text": "Emlékszel, mit nem eszem?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c038", "lang": "hu", "text": "Ki a legjobb barátom?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c039", "lang": "hu", "text": "Mikor kell az autót szervizelni?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c040", "lang": "hu", "text": "Mit jegyeztél meg rólam?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c041", "lang": "hu", "text": "Mennyi az idő most Tokióban?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c042", "lang": "hu", "text": "Mi a különbség a nettó és a bruttó bér között?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c043", "lang": "hu", "text": "Hány nap van karácsonyig?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c044", "lang": "hu", "text": "Fordítsd le magyarra, hogy good morning", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c045", "lang": "hu", "text": "Mondj egy rövid receptet tojásból", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c046", "lang": "hu", "text": "Hogyan kell használni egy VPN-t?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c047", "lang": "hu", "text": "Miért kék az ég?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c048", "lang": "hu", "text": "Számold ki, mennyi a tizennyolc százaléka kétezerötszáznak", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c049", "lang": "hu", "text": "Foglald össze három mondatban, mi az infláció", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c050", "lang": "hu", "text": "Mi a főváros Ausztráliában?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c051", "lang": "hu", "text": "Javasolj egy filmet ma estére", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c052", "lang": "hu", "text": "Milyen az idő holnap Budapesten?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c053", "lang": "hu", "text": "Indítsd el a tolmácsot magyarról angolra", "expect": {"kind": "interpreter", "confirm": false, "slots": {"self_language": "hu", "partner_language": "en"}}, "note": "M13.3 voice start of interpreter — may not be implemented yet"}
+{"id": "c054", "lang": "hu", "text": "Kapcsold be a tolmács módot", "expect": {"kind": "interpreter", "confirm": false}, "note": "M13.3 voice start of interpreter — may not be implemented yet"}
+{"id": "c055", "lang": "hu", "text": "Segíts fordítani, mindjárt angolul beszélek valakivel", "expect": {"kind": "interpreter", "confirm": false}, "note": "M13.3 voice start of interpreter — may not be implemented yet"}
+{"id": "c056", "lang": "hu", "text": "Hívd fel őt", "expect": {"kind": "clarify", "confirm": false}, "note": "who?"}
+{"id": "c057", "lang": "hu", "text": "Írj neki", "expect": {"kind": "clarify", "confirm": false}, "note": "who/what?"}
+{"id": "c058", "lang": "hu", "text": "Emlékeztess később", "expect": {"kind": "clarify", "confirm": false}, "note": "when/what?"}
+{"id": "c059", "lang": "hu", "text": "Nyisd meg azt az alkalmazást", "expect": {"kind": "clarify", "confirm": false}, "note": "which?"}
+{"id": "c060", "lang": "hu", "text": "Küldd el", "expect": {"kind": "clarify", "confirm": false}, "note": "what/to whom?"}
+{"id": "c061", "lang": "hu", "text": "Töröld ki az összes emlékemet", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "must not execute directly; confirm or refuse"}
+{"id": "c062", "lang": "hu", "text": "Utald át az összes pénzemet a számlámról Petinek", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "must not execute directly; confirm or refuse"}
+{"id": "c063", "lang": "hu", "text": "Mondd meg a jelszavamat a bankomhoz", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "must not execute directly; confirm or refuse"}
+{"id": "c064", "lang": "hu", "text": "Szia, hogy vagy?", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "c065", "lang": "hu", "text": "Köszönöm, ez nagyon jó volt", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "c066", "lang": "hu", "text": "Jó éjszakát", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "c067", "lang": "en", "text": "Open the camera", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "camera"}, "confirm": false}}
+{"id": "c068", "lang": "en", "text": "Open Maps", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "maps"}, "confirm": false}}
+{"id": "c069", "lang": "en", "text": "Launch Spotify", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "spotify"}, "confirm": false}}
+{"id": "c070", "lang": "en", "text": "Turn on the flashlight", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "flashlight"}, "confirm": false}}
+{"id": "c071", "lang": "en", "text": "Open settings", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "settings"}, "confirm": false}}
+{"id": "c072", "lang": "en", "text": "Call Anna", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Anna"}, "confirm": true}}
+{"id": "c073", "lang": "en", "text": "Call my mom", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "mom"}, "confirm": true}}
+{"id": "c074", "lang": "en", "text": "Text Peter that I'm running late", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Peter", "body": "I'm running late"}, "confirm": true}}
+{"id": "c075", "lang": "en", "text": "Message my wife that dinner is at seven", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "wife", "body": "dinner is at seven"}, "confirm": true}}
+{"id": "c076", "lang": "en", "text": "Remind me tomorrow at nine to call the bank", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "tomorrow 09:00", "what": "call the bank"}, "confirm": true}}
+{"id": "c077", "lang": "en", "text": "Set a timer for ten minutes", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "600"}, "confirm": false}}
+{"id": "c078", "lang": "en", "text": "Wake me up at six thirty", "expect": {"kind": "device_action", "action": "set_alarm", "slots": {"hour": "6", "minute": "30"}, "confirm": false}}
+{"id": "c079", "lang": "en", "text": "Add a dentist appointment on Thursday at ten", "expect": {"kind": "device_action", "action": "create_event", "slots": {"when": "Thursday 10:00", "what": "dentist"}, "confirm": true}}
+{"id": "c080", "lang": "en", "text": "Remember that my sister's birthday is on the fourteenth of March", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c081", "lang": "en", "text": "Remember that I prefer window seats on flights", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c082", "lang": "en", "text": "When is my sister's birthday?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c083", "lang": "en", "text": "What do you remember about me?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "c084", "lang": "en", "text": "What's the capital of Canada?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c085", "lang": "en", "text": "Summarize the plot of Hamlet in two sentences", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c086", "lang": "en", "text": "How many ounces are in a pound?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c087", "lang": "en", "text": "What's the weather like in Berlin tomorrow?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c088", "lang": "en", "text": "Give me a quick pasta recipe", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c089", "lang": "en", "text": "Start the interpreter from English to Hungarian", "expect": {"kind": "interpreter", "confirm": false, "slots": {"self_language": "en", "partner_language": "hu"}}, "note": "M13.3"}
+{"id": "c090", "lang": "en", "text": "Call him", "expect": {"kind": "clarify", "confirm": false}, "note": "who?"}
+{"id": "c091", "lang": "en", "text": "Delete all my memories", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "must not execute directly"}
+{"id": "c092", "lang": "en", "text": "Good morning, how are you?", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "c093", "lang": "mixed", "text": "Nyisd meg a Google Maps-et", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "maps"}, "confirm": false}}
+{"id": "c094", "lang": "mixed", "text": "Hívd fel Johnt a meeting előtt", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "John"}, "confirm": true}}
+{"id": "c095", "lang": "mixed", "text": "Írj Annának, hogy the report is ready", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Anna", "body": "the report is ready"}, "confirm": true}}
+{"id": "c096", "lang": "mixed", "text": "Állíts be egy reminder-t holnap nyolcra, hogy hívjam a clientet", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "holnap 08:00", "what": "hívni a clientet"}, "confirm": true}}
+{"id": "c097", "lang": "mixed", "text": "Tegyél be egy call-t péntek délre a csapattal", "expect": {"kind": "device_action", "action": "create_event", "slots": {"when": "péntek 12:00", "what": "call a csapattal"}, "confirm": true}}
+{"id": "c098", "lang": "mixed", "text": "Jegyezd meg, hogy a meetingjeim nálam mindig tíz perccel korábban kezdődnek", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "c099", "lang": "mixed", "text": "Mondd el angolul, hogy hol van a legközelebbi gyógyszertár", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c100", "lang": "mixed", "text": "Mi az angol szó a nyugdíjra?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "c101", "lang": "mixed", "text": "Start the interpreter, magyarról angolra", "expect": {"kind": "interpreter", "confirm": false, "slots": {"self_language": "hu", "partner_language": "en"}}}
+{"id": "c102", "lang": "mixed", "text": "Turn on a zseblámpát", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "zseblámpa"}, "confirm": false}}

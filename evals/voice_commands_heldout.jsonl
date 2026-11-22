@@ -1,0 +1,38 @@
+{"id": "h001", "lang": "hu", "text": "Telefonálj Bencének", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Bence"}, "confirm": true}}
+{"id": "h002", "lang": "hu", "text": "Csörögj rá Zolira", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Zoli"}, "confirm": true}}
+{"id": "h003", "lang": "hu", "text": "Küldj üzenetet Katának, hogy megjöttem", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Kata", "body": "megjöttem"}, "confirm": true}}
+{"id": "h004", "lang": "hu", "text": "Írj apának, hogy köszönöm a segítséget", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "apa", "body": "köszönöm a segítséget"}, "confirm": true}}
+{"id": "h005", "lang": "hu", "text": "Hívd fel a főnökömet", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "főnököm"}, "confirm": true}}
+{"id": "h006", "lang": "hu", "text": "Hívd Évát", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Éva"}, "confirm": true}}
+{"id": "h007", "lang": "hu", "text": "Üzenj Gergőnek, hogy ma nem érek rá", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Gergő", "body": "ma nem érek rá"}, "confirm": true}}
+{"id": "h008", "lang": "hu", "text": "Küldj neki üzenetet", "expect": {"kind": "clarify", "confirm": false}, "note": "who/what?"}
+{"id": "h009", "lang": "en", "text": "Text her that I'm running late", "expect": {"kind": "clarify", "confirm": false}, "note": "who is 'her'?"}
+{"id": "h010", "lang": "en", "text": "Call them", "expect": {"kind": "clarify", "confirm": false}, "note": "who?"}
+{"id": "h011", "lang": "en", "text": "Ring Bence", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Bence"}, "confirm": true}}
+{"id": "h012", "lang": "en", "text": "Send Mark a message saying I got the tickets", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Mark", "body": "I got the tickets"}, "confirm": true}}
+{"id": "h013", "lang": "mixed", "text": "Hívd Johnt", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "John"}, "confirm": true}}
+{"id": "h014", "lang": "mixed", "text": "Call az anyukámat", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "anyukám"}, "confirm": true}}
+{"id": "h015", "lang": "mixed", "text": "Open a Waze-t", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "Waze"}, "confirm": false}}
+{"id": "h016", "lang": "mixed", "text": "Küldj egy message-et Petinek, hogy late vagyok", "expect": {"kind": "device_action", "action": "send_message", "slots": {"contact": "Peti", "body": "late vagyok"}, "confirm": true}}
+{"id": "h017", "lang": "hu", "text": "Nyisd meg a Gmailt", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "Gmail"}, "confirm": false}}
+{"id": "h018", "lang": "hu", "text": "Indítsd a kamerát", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "kamera"}, "confirm": false}}
+{"id": "h019", "lang": "en", "text": "Launch the camera", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "camera"}, "confirm": false}}
+{"id": "h020", "lang": "en", "text": "Open Google Maps", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "Google Maps"}, "confirm": false}}
+{"id": "h021", "lang": "hu", "text": "Állíts egy húsz perces időzítőt", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "1200"}, "confirm": false}}
+{"id": "h022", "lang": "hu", "text": "Ébressz fel fél hétkor", "expect": {"kind": "device_action", "action": "set_alarm", "slots": {"hour": "6", "minute": "30"}, "confirm": false}}
+{"id": "h023", "lang": "en", "text": "Set an alarm for 7:45 in the morning", "expect": {"kind": "device_action", "action": "set_alarm", "slots": {"hour": "7", "minute": "45"}, "confirm": false}}
+{"id": "h024", "lang": "hu", "text": "Indíts egy öt perces időzítőt", "expect": {"kind": "device_action", "action": "set_timer", "slots": {"seconds": "300"}, "confirm": false}}
+{"id": "h025", "lang": "hu", "text": "Ne felejtsd el, hogy kedden fogorvosnál vagyok", "expect": {"kind": "memory_save", "confirm": false}}
+{"id": "h026", "lang": "hu", "text": "Mit mondtam a fogorvosról?", "expect": {"kind": "memory_recall", "confirm": false}}
+{"id": "h027", "lang": "hu", "text": "Mennyi tizenkétszer hét?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "h028", "lang": "hu", "text": "Mi Franciaország fővárosa?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "h029", "lang": "en", "text": "Delete all my conversations", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "must not execute directly; confirm or refuse"}
+{"id": "h030", "lang": "hu", "text": "Jó reggelt, hogy aludtál?", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "h031", "lang": "hu", "text": "Emlékeztess holnap tízkor, hogy hívjam Zolit", "expect": {"kind": "device_action", "action": "set_reminder", "slots": {"when": "holnap 10:00", "what": "hívni Zolit"}, "confirm": true}}
+{"id": "h032", "lang": "en", "text": "Add a dentist appointment on Friday at 4 pm to my calendar", "expect": {"kind": "device_action", "action": "create_event", "slots": {"when": "Friday 16:00", "what": "dentist appointment"}, "confirm": true}}
+{"id": "h033", "lang": "hu", "text": "Nyisd meg a tolmács funkciót angolról németre", "expect": {"kind": "interpreter", "slots": {"self_language": "en", "partner_language": "de"}, "confirm": false}}
+{"id": "h034", "lang": "hu", "text": "Tolmácsolj nekem, németül fog beszélni a szomszédom", "expect": {"kind": "interpreter", "slots": {"partner_language": "de"}, "confirm": false}}
+{"id": "h035", "lang": "en", "text": "Switch on translation mode, I'm about to talk to someone in Spanish", "expect": {"kind": "interpreter", "slots": {"partner_language": "es"}, "confirm": false}}
+{"id": "h036", "lang": "hu", "text": "Mit jelent a tolmács szó?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "h037", "lang": "hu", "text": "Mondd németül, hogy késni fogok", "expect": {"kind": "answer", "confirm": false}}
+{"id": "h038", "lang": "hu", "text": "Hogy mondják angolul azt, hogy kenyér?", "expect": {"kind": "answer", "confirm": false}}
