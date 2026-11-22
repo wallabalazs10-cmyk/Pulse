@@ -42,6 +42,7 @@ from app.api.routes import (
     language,
     memories,
     permissions,
+    privacy,
     tools,
     voice,
 )
@@ -270,6 +271,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router)
     app.include_router(voice.router)
     app.include_router(documents.router)
+    app.include_router(privacy.router)
 
     return app
 
