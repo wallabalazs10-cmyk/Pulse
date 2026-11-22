@@ -38,6 +38,7 @@ from app.model_gateway.contracts import (
     Usage,
 )
 from app.model_gateway.errors import ModelUnavailableError
+from app.telemetry.logging import log_event
 
 API_BASE: Final = "https://api.anthropic.com"
 MESSAGES_PATH: Final = "/v1/messages"
@@ -87,6 +88,33 @@ def _provider_error_summary(response: httpx.Response) -> str:
     return "(no error object)"
 
 
+def _count(value: object) -> int:
+    """A token count from provider JSON: a non-negative integer, else zero."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return max(0, value)
+
+
+def _log_structured_usage(document: dict[str, Any]) -> None:
+    """Record what one structured call cost in tokens. Counts only, never text.
+
+    Shows whether the prompt cache is doing its job: tokens read back from it
+    are billed at a fraction of the normal input price, tokens written to it at
+    a small premium, and everything else at the full price.
+    """
+    raw = document.get("usage")
+    if not isinstance(raw, dict):
+        return
+    log_event(
+        logger,
+        "model.structured_usage",
+        input_tokens=_count(raw.get("input_tokens")),
+        output_tokens=_count(raw.get("output_tokens")),
+        cache_read_tokens=_count(raw.get("cache_read_input_tokens")),
+        cache_write_tokens=_count(raw.get("cache_creation_input_tokens")),
+    )
+
+
 class ClaudeAdapter:
     """Claude, behind the Pulse adapter interface."""
 
@@ -96,7 +124,10 @@ class ClaudeAdapter:
 
     def __init__(self, settings: Settings, *, client: httpx.AsyncClient | None = None) -> None:
         key = settings.anthropic_api_key
-        self._api_key = key.get_secret_value() if key is not None else ""
+        # Trimmed like the model and workspace ids: a key pasted into a hosting
+        # dashboard often carries a trailing space or newline, which is not a
+        # legal header value, so the request would never leave the process.
+        self._api_key = key.get_secret_value().strip() if key is not None else ""
         self._model_id = settings.anthropic_model.strip()
         self._workspace_id = settings.anthropic_workspace_id.strip()
         self._timeout = float(settings.model_timeout_seconds)
@@ -166,6 +197,7 @@ class ClaudeAdapter:
                 UnavailableReason.TIMEOUT, "Streaming request timed out.", retryable=True
             ) from exc
         except httpx.HTTPError as exc:
+            self._log_transport_failure(exc)
             raise ModelUnavailableError.of(
                 UnavailableReason.PROVIDER_ERROR,
                 f"Transport failure: {type(exc).__name__}",
@@ -189,12 +221,33 @@ class ClaudeAdapter:
             "name": "respond",
             "description": "Return the answer in the required structure.",
             "input_schema": schema,
+            # Strict mode: the provider constrains its output to the schema
+            # instead of leaving the shape to the model's good behaviour. The
+            # schema passed in must therefore be one strict mode accepts
+            # (closed objects, no length or range keywords, no nullable
+            # types); the extractor's is, and a test holds it to that.
+            "strict": True,
         }
         payload = self._build_payload(request, stream=False)
+        if request.system:
+            # The same instructions (and the same tool definition, which comes
+            # before them in the prompt) go out with every structured call, so
+            # they are marked for the provider's prompt cache: a repeat within
+            # a few minutes is read back at a fraction of the price instead of
+            # being paid for in full each time. Only this path does it; the
+            # answers people read keep their system prompt as plain text.
+            payload["system"] = [
+                {
+                    "type": "text",
+                    "text": request.system,
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
         payload["tools"] = [tool]
         payload["tool_choice"] = {"type": "tool", "name": "respond"}
 
         document = await self._post(payload)
+        _log_structured_usage(document)
         for block in document.get("content", []):
             if block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
                 return dict(block["input"])
@@ -286,6 +339,7 @@ class ClaudeAdapter:
                 UnavailableReason.TIMEOUT, "Request timed out.", retryable=True
             ) from exc
         except httpx.HTTPError as exc:
+            self._log_transport_failure(exc)
             raise ModelUnavailableError.of(
                 UnavailableReason.PROVIDER_ERROR,
                 f"Transport failure: {type(exc).__name__}",
@@ -314,6 +368,25 @@ class ClaudeAdapter:
                 retryable=True,
             )
         return document
+
+    def _log_transport_failure(self, exc: Exception) -> None:
+        """Record why a request never completed, without the credential.
+
+        A transport failure has no response, so there is no provider reason to
+        log; the exception's own type and message are all there is (a refused
+        connection, a name that does not resolve, a header value that is not
+        legal). Some of those messages quote the value they rejected, so the
+        key is removed -- in both its plain and its escaped form -- before
+        anything is written, and the text is cut short.
+        """
+        detail = str(exc)
+        if self._api_key:
+            detail = detail.replace(self._api_key, "[redacted]")
+            escaped = repr(self._api_key)[1:-1]
+            detail = detail.replace(escaped, "[redacted]")
+        logger.warning(
+            "model.transport_error type=%s detail=%s", type(exc).__name__, detail[:200]
+        )
 
     def _status_error(self, response: httpx.Response) -> ModelUnavailableError:
         """Map a status code, and log the provider's own reason server-side.

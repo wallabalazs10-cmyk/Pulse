@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from typing import Any
 
 import httpx
@@ -25,7 +26,9 @@ from app.model_gateway.contracts import (
     UnavailableReason,
 )
 from app.model_gateway.errors import ModelUnavailableError
+from app.model_gateway.providers import claude as claude_module
 from app.model_gateway.providers.claude import API_VERSION, ClaudeAdapter
+from app.telemetry.redaction import SAFE_FIELDS
 from pydantic import SecretStr
 
 API_KEY = "sk-ant-test-key-must-never-appear-in-output"
@@ -374,6 +377,76 @@ async def test_a_timeout_is_retryable() -> None:
 
 
 # ---------------------------------------------------------------------------
+# A key pasted with stray whitespace, and transport failures
+# ---------------------------------------------------------------------------
+async def test_a_key_with_surrounding_whitespace_is_sent_trimmed() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        captured["auth"] = req.headers.get("x-api-key")
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler, key=f"  {API_KEY}\r\n").generate(request())
+
+    assert captured["auth"] == API_KEY
+
+
+def test_a_key_that_is_only_whitespace_counts_as_missing() -> None:
+    assert ClaudeAdapter(settings_for(key=" \n ")).is_configured is False
+
+
+@pytest.mark.parametrize("key", [API_KEY, "sk-ant-two\nlines-must-not-leak"])
+async def test_a_transport_failure_is_logged_without_the_key(
+    key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.LocalProtocolError(f"Illegal header value {key!r}")
+
+    with caplog.at_level(logging.WARNING, logger="pulse-api"), pytest.raises(
+        ModelUnavailableError
+    ) as excinfo:
+        await adapter_with(handler, key=key).generate(request())
+
+    assert excinfo.value.unavailability.reason is UnavailableReason.PROVIDER_ERROR
+    assert "LocalProtocolError" in caplog.text
+    assert "model.transport_error" in caplog.text
+    assert "Illegal header value" in caplog.text
+    assert key not in caplog.text
+    assert repr(key)[1:-1] not in caplog.text
+
+
+async def test_a_streaming_transport_failure_is_logged_too(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("name or service not known")
+
+    with caplog.at_level(logging.WARNING, logger="pulse-api"), pytest.raises(
+        ModelUnavailableError
+    ):
+        async for _ in adapter_with(handler).stream(request()):
+            pass
+
+    assert "ConnectError" in caplog.text
+    assert "name or service not known" in caplog.text
+    assert API_KEY not in caplog.text
+
+
+async def test_a_long_transport_message_is_cut_short(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("x" * 5000)
+
+    with caplog.at_level(logging.WARNING, logger="pulse-api"), pytest.raises(
+        ModelUnavailableError
+    ):
+        await adapter_with(handler).generate(request())
+
+    assert "x" * 201 not in caplog.text
+
+
+# ---------------------------------------------------------------------------
 # Streaming
 # ---------------------------------------------------------------------------
 def sse(*events: dict[str, Any]) -> bytes:
@@ -491,6 +564,138 @@ async def test_structured_output_without_a_tool_block_reports_invalid() -> None:
         await adapter.structured_output(request(), {"type": "object"})
 
     assert excinfo.value.unavailability.reason is UnavailableReason.INVALID_RESPONSE
+
+
+def _tool_document(usage: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        **COMPLETION,
+        "stop_reason": "tool_use",
+        "content": [{"type": "tool_use", "id": "t1", "name": "respond", "input": {"answer": 1}}],
+        "usage": usage if usage is not None else COMPLETION["usage"],
+    }
+
+
+async def test_structured_output_marks_its_instructions_for_the_prompt_cache() -> None:
+    sent: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return httpx.Response(200, json=_tool_document())
+
+    await adapter_with(handler).structured_output(request(), {"type": "object"})
+
+    assert sent["system"] == [
+        {"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert sent["tool_choice"] == {"type": "tool", "name": "respond"}
+    assert [tool["name"] for tool in sent["tools"]] == ["respond"]
+    assert "cache_control" not in sent["tools"][0]
+
+
+async def test_structured_output_asks_the_provider_to_hold_the_answer_to_the_schema() -> None:
+    sent: dict[str, Any] = {}
+    schema = {"type": "object", "additionalProperties": False, "properties": {}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return httpx.Response(200, json=_tool_document())
+
+    await adapter_with(handler).structured_output(request(), schema)
+
+    tool = sent["tools"][0]
+    assert tool["strict"] is True
+    assert tool["input_schema"] == schema
+    assert sent["tool_choice"] == {"type": "tool", "name": "respond"}
+
+
+async def test_the_other_calls_do_not_ask_for_strict_output() -> None:
+    sent: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler).generate(request())
+
+    assert "tools" not in sent
+
+
+async def test_an_ordinary_generation_keeps_its_system_prompt_as_plain_text() -> None:
+    sent: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return httpx.Response(200, json=COMPLETION)
+
+    await adapter_with(handler).generate(request())
+
+    assert sent["system"] == "be brief"
+
+
+async def test_structured_output_without_instructions_sends_no_system() -> None:
+    sent: dict[str, Any] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return httpx.Response(200, json=_tool_document())
+
+    bare = ModelRequest(messages=(Message(role="user", content="hello"),), max_tokens=64)
+    await adapter_with(handler).structured_output(bare, {"type": "object"})
+
+    assert "system" not in sent
+
+
+async def test_structured_usage_is_logged_as_token_counts_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def record(_logger: object, name: str, **fields: Any) -> None:
+        events.append((name, fields))
+
+    monkeypatch.setattr(claude_module, "log_event", record)
+    usage = {
+        "input_tokens": 20,
+        "output_tokens": 150,
+        "cache_read_input_tokens": 2400,
+        "cache_creation_input_tokens": 0,
+    }
+    adapter = adapter_with(lambda req: httpx.Response(200, json=_tool_document(usage)))
+
+    await adapter.structured_output(request(), {"type": "object"})
+
+    assert events == [
+        (
+            "model.structured_usage",
+            {
+                "input_tokens": 20,
+                "output_tokens": 150,
+                "cache_read_tokens": 2400,
+                "cache_write_tokens": 0,
+            },
+        )
+    ]
+    assert set(events[0][1]) <= SAFE_FIELDS
+    assert API_KEY not in repr(events)
+
+
+@pytest.mark.parametrize("usage", [None, "many", {"input_tokens": "ten", "output_tokens": True}])
+async def test_odd_usage_data_never_breaks_a_structured_call(
+    monkeypatch: pytest.MonkeyPatch, usage: Any
+) -> None:
+    events: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        claude_module, "log_event", lambda _logger, name, **fields: events.append((name, fields))
+    )
+    document = _tool_document()
+    document["usage"] = usage
+    adapter = adapter_with(lambda req: httpx.Response(200, json=document))
+
+    result = await adapter.structured_output(request(), {"type": "object"})
+
+    assert result == {"answer": 1}
+    for _, fields in events:
+        assert all(value == 0 for value in fields.values())
 
 
 # ---------------------------------------------------------------------------
