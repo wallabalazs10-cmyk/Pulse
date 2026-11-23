@@ -109,11 +109,42 @@ void main() {
           await capture();
 
       expect(body['text'], 'hello');
-      expect(body.keys.toSet(), <String>{'text', 'turn_id'});
+      expect(body.keys.toSet(), <String>{'text', 'turn_id', 'local_time'});
       expect(request.method, 'POST');
       expect(request.url.path, '/v1/conversations/conv-1/turns/stream');
       expect(request.headers['accept'], 'text/event-stream');
       expect(request.headers['content-type'], startsWith('application/json'));
+    });
+  });
+
+  group('streamTurn local time', () {
+    test('sends the person\'s own date and offset with the turn', () async {
+      late final Map<String, Object?> body;
+      final PulseApiClient client = PulseApiClient(
+        config: config,
+        now: () => DateTime(2026, 11, 22, 17, 43, 5),
+        httpClient: MockClient.streaming(
+          (http.BaseRequest request, http.ByteStream bodyStream) async {
+            body = jsonDecode(await bodyStream.bytesToString())
+                as Map<String, Object?>;
+            return http.StreamedResponse(
+              Stream<List<int>>.value(
+                utf8.encode('event: response_completed\ndata: {}\n\n'),
+              ),
+              200,
+            );
+          },
+        ),
+      );
+
+      await client
+          .streamTurn(conversationId: 'conv-1', text: 'hello', turnId: 't-1')
+          .toList();
+
+      expect(
+        body['local_time'],
+        matches(RegExp(r'^2026-11-22T17:43:05[+-]\d{2}:\d{2}$')),
+      );
     });
   });
 }

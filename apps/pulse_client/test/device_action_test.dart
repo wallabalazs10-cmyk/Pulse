@@ -348,4 +348,167 @@ void main() {
       );
     });
   });
+
+  group('calendar entries', () {
+    const String entry =
+        '{"trace_id":"t","action":"create_event","title":"Fogorvos",'
+        '"start":"2026-11-24T15:00","duration_minutes":"45","place":"Fo utca 3"}';
+
+    test('a create_event decodes with a start on the person\'s own clock', () {
+      final DeviceActionRequest? request =
+          ConversationEvent.decode('device_action', entry)?.action;
+
+      expect(request?.kind, DeviceActionKind.createEvent);
+      expect(request?.title, 'Fogorvos');
+      expect(request?.start, DateTime(2026, 11, 24, 15));
+      expect(request?.start?.isUtc, isFalse);
+      expect(request?.durationMinutes, 45);
+      expect(request?.place, 'Fo utca 3');
+      expect(request?.requiresConfirmation, isFalse);
+    });
+
+    test('a missing length is an hour, an absurd one a day, no place is null',
+        () {
+      DeviceActionRequest? decode(String extra) => ConversationEvent.decode(
+            'device_action',
+            '{"action":"create_event","title":"x","start":"2026-11-24T15:00"$extra}',
+          )?.action;
+
+      expect(decode('')?.durationMinutes, 60);
+      expect(decode(',"duration_minutes":"0"')?.durationMinutes, 60);
+      expect(decode(',"duration_minutes":"99999"')?.durationMinutes, 1440);
+      expect(decode(',"place":""')?.place, isNull);
+    });
+
+    test('an entry without a title, or with a bad or offset start, is ignored',
+        () {
+      for (final String payload in <String>[
+        '{"action":"create_event","start":"2026-11-24T15:00"}',
+        '{"action":"create_event","title":"  ","start":"2026-11-24T15:00"}',
+        '{"action":"create_event","title":"x"}',
+        '{"action":"create_event","title":"x","start":"tomorrow"}',
+        '{"action":"create_event","title":"x","start":"2026-11-24T15:00:00Z"}',
+        '{"action":"create_event","title":"x","start":"2026-11-24T15:00+01:00"}',
+      ]) {
+        expect(
+          ConversationEvent.decode('device_action', payload),
+          isNull,
+          reason: payload,
+        );
+      }
+    });
+
+    test('createEvent hands the calendar a title, epoch times and a place',
+        () async {
+      final List<MethodCall> asked = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        asked.add(call);
+        return true;
+      });
+      final DateTime start = DateTime(2026, 11, 24, 15);
+      final DeviceActionRequest request = DeviceActionRequest(
+        kind: DeviceActionKind.createEvent,
+        title: 'Fogorvos',
+        start: start,
+        durationMinutes: 45,
+        place: 'Fo utca 3',
+      );
+
+      expect(
+        await DeviceActions(channel: channel, supported: true)
+            .createEvent(request),
+        isTrue,
+      );
+
+      expect(asked.single.method, DeviceActions.createEventMethod);
+      expect(asked.single.arguments, <String, String>{
+        'title': 'Fogorvos',
+        'begin': '${start.millisecondsSinceEpoch}',
+        'end':
+            '${start.add(const Duration(minutes: 45)).millisecondsSinceEpoch}',
+        'place': 'Fo utca 3',
+      });
+    });
+
+    test('createEvent says no for a wrong kind, no start, or no calendar',
+        () async {
+      final List<MethodCall> asked = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        asked.add(call);
+        throw PlatformException(code: 'unavailable');
+      });
+      final DeviceActionRequest good = DeviceActionRequest(
+        kind: DeviceActionKind.createEvent,
+        title: 'x',
+        start: DateTime(2026, 11, 24, 15),
+      );
+      final DeviceActions actions =
+          DeviceActions(channel: channel, supported: true);
+
+      expect(await actions.createEvent(good), isFalse);
+      expect(asked, hasLength(1));
+      asked.clear();
+
+      expect(
+        await actions.createEvent(
+          const DeviceActionRequest(
+            kind: DeviceActionKind.createEvent,
+            title: 'x',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        await actions.createEvent(
+          const DeviceActionRequest(kind: DeviceActionKind.openApp, app: 'x'),
+        ),
+        isFalse,
+      );
+      expect(
+        await DeviceActions(channel: channel, supported: false)
+            .createEvent(good),
+        isFalse,
+      );
+      expect(asked, isEmpty);
+    });
+
+    test('the conversation reports a calendar that would not open', () async {
+      messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+        return false;
+      });
+      final MockClient mock = MockClient.streaming(
+        (http.BaseRequest request, http.ByteStream body) async {
+          final bool create = request.url.path.endsWith('/v1/conversations');
+          final String answer = create
+              ? '{"id":"conv-1"}'
+              : 'event: device_action\ndata: $entry\n\n'
+                  'event: text_delta\ndata: {"text":"Opening your calendar."}\n\n'
+                  'event: response_completed\ndata: {}\n\n';
+          return http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode(answer)),
+            create ? 201 : 200,
+          );
+        },
+      );
+      final ConversationController controller = ConversationController(
+        PulseApiClient(
+          config: const AppConfig(
+            environment: AppEnvironment.development,
+            apiBaseUrl: 'http://127.0.0.1:8000',
+          ),
+          httpClient: mock,
+        ),
+        deviceActions: DeviceActions(channel: channel, supported: true),
+      );
+
+      await controller.send('legyen fogorvos kedden delutan harom orakor');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        controller.state.turns.last.text,
+        'I could not open the calendar.',
+      );
+      controller.dispose();
+    });
+  });
 }

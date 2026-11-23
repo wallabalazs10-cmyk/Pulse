@@ -41,6 +41,16 @@
 //   setAlarm(hour,       ACTION_SET_ALARM at hour:minute (24-hour). true when
 //            minute,     the clock app took it.
 //            label)
+//
+// And one for the calendar. The same stance as the dialer: Pulse writes nothing
+// to the calendar itself. The calendar app opens on a new entry with everything
+// filled in and the person's own tap on Save creates it -- so no calendar
+// permission exists in this app.
+//
+//   createEvent(title,   ACTION_INSERT on CalendarContract.Events. begin and end
+//               begin,   are milliseconds since the epoch, worked out by Dart on
+//               end,     the phone's own time zone. true when a calendar app
+//               place)   opened.
 package com.example.pulse_client
 
 import android.Manifest
@@ -49,6 +59,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -110,6 +121,14 @@ class MainActivity : FlutterActivity() {
                             call.argument<String>("hour")?.toIntOrNull(),
                             call.argument<String>("minute")?.toIntOrNull(),
                             call.argument<String>("label")
+                        )
+                    )
+                    METHOD_CREATE_EVENT -> result.success(
+                        createEvent(
+                            call.argument<String>("title"),
+                            call.argument<String>("begin")?.toLongOrNull(),
+                            call.argument<String>("end")?.toLongOrNull(),
+                            call.argument<String>("place")
                         )
                     )
                     else -> result.notImplemented()
@@ -192,6 +211,22 @@ class MainActivity : FlutterActivity() {
         return startSafely(intent)
     }
 
+    private fun createEvent(title: String?, begin: Long?, end: Long?, place: String?): Boolean {
+        val name = title?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val from = begin ?: return false
+        val to = end ?: return false
+        if (to <= from) return false
+        val intent = Intent(Intent.ACTION_INSERT)
+            .setData(CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, name)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, from)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, to)
+        place?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            intent.putExtra(CalendarContract.Events.EVENT_LOCATION, it)
+        }
+        return startSafely(intent)
+    }
+
     private fun startSafely(intent: Intent): Boolean =
         try {
             startActivity(intent)
@@ -242,6 +277,7 @@ class MainActivity : FlutterActivity() {
         const val METHOD_LOOKUP_CONTACT = "lookupContact"
         const val METHOD_SET_TIMER = "setTimer"
         const val METHOD_SET_ALARM = "setAlarm"
+        const val METHOD_CREATE_EVENT = "createEvent"
         const val MAX_TIMER_SECONDS = 86400
         const val REQUEST_READ_CONTACTS = 4101
         const val MAX_CONTACT_MATCHES = 8

@@ -260,6 +260,8 @@ class VoiceController extends StateNotifier<VoiceState> {
         } else if (request.kind == DeviceActionKind.setTimer ||
             request.kind == DeviceActionKind.setAlarm) {
           unawaited(_runClock(request));
+        } else if (request.kind == DeviceActionKind.createEvent) {
+          unawaited(_runEvent(request));
         } else if (request.kind == DeviceActionKind.startInterpreter) {
           unawaited(_handOverToInterpreter(request));
         }
@@ -466,6 +468,21 @@ class VoiceController extends StateNotifier<VoiceState> {
       errorMessage: actions == null
           ? "I can't use the clock on this device."
           : 'I could not set that in the phone\'s clock app.',
+    );
+  }
+
+  /// Opens the calendar on the new entry; only a failure is reported, since
+  /// the spoken reply already said what was being opened.
+  Future<void> _runEvent(DeviceActionRequest request) async {
+    final DeviceActions? actions = _deviceActions;
+    final bool done = actions != null && await actions.createEvent(request);
+    if (done || _disposed) {
+      return;
+    }
+    state = state.copyWith(
+      errorMessage: actions == null
+          ? "I can't use the calendar on this device."
+          : 'I could not open the calendar.',
     );
   }
 

@@ -11,6 +11,7 @@ enum DeviceActionKind {
   sendMessage,
   setTimer,
   setAlarm,
+  createEvent,
   startInterpreter,
 }
 
@@ -31,6 +32,10 @@ class DeviceActionRequest {
     this.hour,
     this.minute,
     this.label,
+    this.title,
+    this.start,
+    this.durationMinutes,
+    this.place,
     this.selfLanguage,
     this.partnerLanguage,
     this.requiresConfirmation = false,
@@ -52,10 +57,23 @@ class DeviceActionRequest {
   /// A name the person gave the timer or alarm, if any.
   final String? label;
 
+  /// A calendar entry: what it is called, when it starts on the person's own
+  /// wall clock, how long it runs, and where, if they said.
+  final String? title;
+  final DateTime? start;
+  final int? durationMinutes;
+  final String? place;
+
   /// For the interpreter: the language codes the person named, if any.
   final String? selfLanguage;
   final String? partnerLanguage;
   final bool requiresConfirmation;
+
+  /// How long an entry runs when the server does not say.
+  static const int defaultEventMinutes = 60;
+
+  /// The longest entry the phone is asked for: one day.
+  static const int maxEventMinutes = 1440;
 
   /// Who the call or message is for, as the person named it.
   String get target => contact ?? number ?? '';
@@ -86,6 +104,15 @@ class DeviceActionRequest {
       return value != null && RegExp(r'^[a-z]{2,3}$').hasMatch(value)
           ? value
           : null;
+    }
+
+    // The server names a moment on the person's own clock, without an offset
+    // ('2026-11-24T15:00'). Anything that carries an offset or a 'Z' parses as
+    // UTC here, and is refused rather than shifted by a guess.
+    DateTime? wallClock(String key) {
+      final String? value = field(key);
+      final DateTime? moment = value == null ? null : DateTime.tryParse(value);
+      return moment == null || moment.isUtc ? null : moment;
     }
 
     switch (action) {
@@ -119,6 +146,21 @@ class DeviceActionRequest {
                 hour: hour,
                 minute: minute,
                 label: field('label'),
+              );
+      case 'create_event':
+        final String? title = field('title');
+        final DateTime? start = wallClock('start');
+        final int? length = whole('duration_minutes');
+        return title == null || start == null
+            ? null
+            : DeviceActionRequest(
+                kind: DeviceActionKind.createEvent,
+                title: title,
+                start: start,
+                durationMinutes: length == null || length < 1
+                    ? defaultEventMinutes
+                    : (length > maxEventMinutes ? maxEventMinutes : length),
+                place: field('place'),
               );
       case 'open_app':
         final String? app = field('app');
@@ -201,6 +243,7 @@ class DeviceActions {
   static const String lookupContactMethod = 'lookupContact';
   static const String setTimerMethod = 'setTimer';
   static const String setAlarmMethod = 'setAlarm';
+  static const String createEventMethod = 'createEvent';
 
   final MethodChannel _channel;
   final bool _supported;
@@ -275,9 +318,38 @@ class DeviceActions {
       case DeviceActionKind.openApp:
       case DeviceActionKind.call:
       case DeviceActionKind.sendMessage:
+      case DeviceActionKind.createEvent:
       case DeviceActionKind.startInterpreter:
         return false;
     }
+  }
+
+  /// Opens the phone's calendar with the entry [request] describes filled in.
+  ///
+  /// Pulse writes nothing itself: the calendar app opens on a new entry and
+  /// the person's own tap on Save is what creates it, so no calendar
+  /// permission exists in this app. The start and end go over as milliseconds
+  /// since the epoch, worked out here on the phone's own time zone. True when
+  /// the calendar app opened.
+  Future<bool> createEvent(DeviceActionRequest request) async {
+    final DateTime? start = request.start;
+    final String title = request.title?.trim() ?? '';
+    if (!_supported ||
+        request.kind != DeviceActionKind.createEvent ||
+        start == null ||
+        title.isEmpty) {
+      return false;
+    }
+    final int minutes =
+        request.durationMinutes ?? DeviceActionRequest.defaultEventMinutes;
+    final DateTime end = start.add(Duration(minutes: minutes));
+    return await _invoke<bool>(createEventMethod, <String, String>{
+          'title': title,
+          'begin': '${start.millisecondsSinceEpoch}',
+          'end': '${end.millisecondsSinceEpoch}',
+          'place': request.place ?? '',
+        }) ??
+        false;
   }
 
   /// Phone numbers in the contact book for a spoken [name].

@@ -186,6 +186,8 @@ class ConversationController extends StateNotifier<ConversationState> {
     } else if (request.kind == DeviceActionKind.setTimer ||
         request.kind == DeviceActionKind.setAlarm) {
       unawaited(_runClock(request));
+    } else if (request.kind == DeviceActionKind.createEvent) {
+      unawaited(_runEvent(request));
     } else if (request.kind == DeviceActionKind.startInterpreter) {
       // The screen opens it: a controller has no way to navigate, and the
       // launch is state the screen reacts to once.
@@ -265,6 +267,21 @@ class ConversationController extends StateNotifier<ConversationState> {
       actions == null
           ? "I can't use the clock on this device."
           : 'I could not set that in the phone\'s clock app.',
+    );
+  }
+
+  /// Opens the calendar on the new entry; the person saves it there. Only a
+  /// failure is reported, since the spoken reply already said what was opened.
+  Future<void> _runEvent(DeviceActionRequest request) async {
+    final DeviceActions? actions = _deviceActions;
+    final bool done = actions != null && await actions.createEvent(request);
+    if (done || !mounted) {
+      return;
+    }
+    _say(
+      actions == null
+          ? "I can't use the calendar on this device."
+          : 'I could not open the calendar.',
     );
   }
 

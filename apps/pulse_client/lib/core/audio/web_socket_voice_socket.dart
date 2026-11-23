@@ -6,6 +6,7 @@ import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/status.dart' as status;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../time/local_time.dart';
 import 'voice_audio.dart';
 
 /// The voice WebSocket, backed by `web_socket_channel`.
@@ -14,13 +15,21 @@ import 'voice_audio.dart';
 /// server checks the header first and only falls back to `access_token` for
 /// browsers, which cannot set headers on a handshake -- this client can, and a
 /// credential in a URL is a credential in an access log.
+///
+/// The person's local time and UTC offset ride in the `local_time` query
+/// parameter, so a spoken "tomorrow at three" means the person's tomorrow.
+/// It is added here, where the connection is made, so every voice surface
+/// sends it without each controller having to remember.
 class WebSocketVoiceSocket implements VoiceSocket {
+  WebSocketVoiceSocket({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
   WebSocketChannel? _channel;
 
   @override
   Future<void> connect({required Uri url, required String accessToken}) async {
     final WebSocket socket = await WebSocket.connect(
-      url.toString(),
+      withLocalTime(url, _now()).toString(),
       headers: <String, Object>{
         HttpHeaders.authorizationHeader: 'Bearer $accessToken',
       },

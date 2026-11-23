@@ -111,6 +111,10 @@ class DeviceActionFlow {
         return const DeviceActionResult.failed(
           'A timer or an alarm needs no confirmation.',
         );
+      case DeviceActionKind.createEvent:
+        return const DeviceActionResult.failed(
+          'A calendar entry needs no confirmation.',
+        );
       case DeviceActionKind.startInterpreter:
         return const DeviceActionResult.failed(
           'Starting the interpreter needs no confirmation.',

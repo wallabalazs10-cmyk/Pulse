@@ -14,6 +14,7 @@ import '../../platform/android/device_actions.dart';
 import '../auth/auth_token_provider.dart';
 import '../config/app_config.dart';
 import '../errors/app_exception.dart';
+import '../time/local_time.dart';
 import 'health_status.dart';
 
 /// Transport client for the Pulse API.
@@ -27,11 +28,13 @@ class PulseApiClient {
     AuthTokenProvider tokens = const NoAuthTokenProvider(),
     http.Client? httpClient,
     String Function()? deviceLanguage,
+    DateTime Function()? now,
   })  : _config = config,
         _tokens = tokens,
         _httpClient = httpClient ?? http.Client(),
         _deviceLanguage = deviceLanguage ??
-            (() => PlatformDispatcher.instance.locale.languageCode);
+            (() => PlatformDispatcher.instance.locale.languageCode),
+        _now = now ?? DateTime.now;
 
   final AppConfig _config;
   final AuthTokenProvider _tokens;
@@ -40,6 +43,10 @@ class PulseApiClient {
   /// The phone's language, sent so the server words its answers and refusals
   /// in it.
   final String Function() _deviceLanguage;
+
+  /// The phone's clock, sent with every turn so the server can resolve "this
+  /// afternoon" or "next Friday" against the person's own date and offset.
+  final DateTime Function() _now;
 
   static const Duration _timeout = Duration(seconds: 10);
 
@@ -133,7 +140,11 @@ class PulseApiClient {
         ...await _headers(),
         'accept': 'text/event-stream',
       })
-      ..body = jsonEncode(<String, Object?>{'text': text, 'turn_id': turnId});
+      ..body = jsonEncode(<String, Object?>{
+        'text': text,
+        'turn_id': turnId,
+        'local_time': localTimeStamp(_now()),
+      });
 
     late final http.StreamedResponse response;
     try {
