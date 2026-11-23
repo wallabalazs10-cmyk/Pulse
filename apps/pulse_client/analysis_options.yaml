@@ -15,6 +15,7 @@ analyzer:
     - "**/*.freezed.dart"
     - build/**
     - android/**
+    - windows/**
 
 linter:
   rules:
