@@ -166,6 +166,92 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "I couldn't search that document just now.",
         "hu": "Most nem tudtam átkeresni ezt a dokumentumot.",
     },
+    # A calendar event handed to the phone's own calendar (the person saves it
+    # there). ``event_when`` and the day and month names word its date.
+    "creating_event": {
+        "en": "Opening your calendar: {title}, {when}.",
+        "hu": "Megnyitom a naptárat: {title}, {when}.",
+    },
+    "event_when": {
+        "en": "{weekday}, {month} {day} at {time}",
+        "hu": "{month} {day}., {weekday} {time}",
+    },
+    "weekday_0": {
+        "en": "Monday",
+        "hu": "hétfő",
+    },
+    "weekday_1": {
+        "en": "Tuesday",
+        "hu": "kedd",
+    },
+    "weekday_2": {
+        "en": "Wednesday",
+        "hu": "szerda",
+    },
+    "weekday_3": {
+        "en": "Thursday",
+        "hu": "csütörtök",
+    },
+    "weekday_4": {
+        "en": "Friday",
+        "hu": "péntek",
+    },
+    "weekday_5": {
+        "en": "Saturday",
+        "hu": "szombat",
+    },
+    "weekday_6": {
+        "en": "Sunday",
+        "hu": "vasárnap",
+    },
+    "month_1": {
+        "en": "January",
+        "hu": "január",
+    },
+    "month_2": {
+        "en": "February",
+        "hu": "február",
+    },
+    "month_3": {
+        "en": "March",
+        "hu": "március",
+    },
+    "month_4": {
+        "en": "April",
+        "hu": "április",
+    },
+    "month_5": {
+        "en": "May",
+        "hu": "május",
+    },
+    "month_6": {
+        "en": "June",
+        "hu": "június",
+    },
+    "month_7": {
+        "en": "July",
+        "hu": "július",
+    },
+    "month_8": {
+        "en": "August",
+        "hu": "augusztus",
+    },
+    "month_9": {
+        "en": "September",
+        "hu": "szeptember",
+    },
+    "month_10": {
+        "en": "October",
+        "hu": "október",
+    },
+    "month_11": {
+        "en": "November",
+        "hu": "november",
+    },
+    "month_12": {
+        "en": "December",
+        "hu": "december",
+    },
 }
 
 

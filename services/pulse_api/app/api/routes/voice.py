@@ -78,6 +78,7 @@ from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.tokens import extract_bearer_token
 from app.brain.events import BrainEvent
 from app.conversation.errors import ConversationNotFoundError
+from app.conversation.local_time import LocalClock
 from app.permissions.capabilities import Capability
 from app.permissions.service import PermissionCenter
 from app.voice.contracts import (
@@ -217,7 +218,15 @@ async def voice_session(websocket: WebSocket) -> None:
 
     conversations = get_conversation_service(websocket)  # type: ignore[arg-type]
     tts: TTSProvider = getattr(websocket.app.state, "tts_provider", None) or NullTTSProvider()
-    turn = VoiceTurn(conversations, tts, user_id)
+    # The phone says what time it is where it is, once, when it connects; the
+    # clock keeps that moving so "tomorrow" means the right day however long the
+    # session runs. An unusable report leaves the turns without a local time.
+    turn = VoiceTurn(
+        conversations,
+        tts,
+        user_id,
+        local_clock=LocalClock.from_report(websocket.query_params.get("local_time")),
+    )
     voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
     modes = _Modes(
         assistant=turn,

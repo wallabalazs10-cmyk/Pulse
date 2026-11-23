@@ -40,6 +40,7 @@ from uuid import UUID, uuid4
 
 from app.brain.events import BrainEvent, ErrorCode, audio_started, error
 from app.conversation.completion import TurnCompletion
+from app.conversation.local_time import LocalClock
 from app.conversation.service import ConversationService, TurnRequest
 from app.voice.contracts import MAX_AUDIO_FRAME_BYTES, AudioChunk, AudioFormat
 from app.voice.errors import VoiceUnavailableError
@@ -65,6 +66,7 @@ class VoiceTurn:
         "_audio_format",
         "_conversation_id",
         "_conversations",
+        "_local_clock",
         "_tts",
         "_user_id",
     )
@@ -77,7 +79,9 @@ class VoiceTurn:
         *,
         conversation_id: UUID | None = None,
         audio_format: AudioFormat | None = None,
+        local_clock: LocalClock | None = None,
     ) -> None:
+        self._local_clock = local_clock
         self._conversations = conversations
         self._tts = tts
         self._user_id = user_id
@@ -140,6 +144,7 @@ class VoiceTurn:
                     conversation_id=conversation_id,
                     text=text,
                     language=language,
+                    local_time=self._local_clock.now() if self._local_clock else None,
                 ),
                 request_id=request_id,
             ):

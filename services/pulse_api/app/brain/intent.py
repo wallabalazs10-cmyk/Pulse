@@ -14,6 +14,7 @@ may *widen* what is required, never narrow it. See
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from enum import StrEnum
 from typing import Final
 from uuid import UUID, uuid4
@@ -112,6 +113,17 @@ SEND_MESSAGE_ACTION: Final = "send_message"
 #: opening an app, the request itself is the consent.
 SET_TIMER_ACTION: Final = "set_timer"
 SET_ALARM_ACTION: Final = "set_alarm"
+
+#: Creating a calendar event (v1 of the actions): the phone opens its own
+#: calendar with the event filled in, and the person saves it there. Nothing is
+#: created until they do, so, like composing a message, the phone's own app is
+#: the confirmation. The date is an absolute local date the extractor worked
+#: out from the person's own clock (``ExecutionContext.local_time``).
+CREATE_EVENT_ACTION: Final = "create_event"
+DEVICE_TITLE_KIND: Final = "device.title"
+DEVICE_DATE_KIND: Final = "device.date"
+DEVICE_DURATION_KIND: Final = "device.duration_minutes"
+DEVICE_PLACE_KIND: Final = "device.place"
 
 #: Starting the interpreter (M13.3): the phone opens its own interpreter
 #: screen and begins listening. It reaches no one and changes nothing outside
@@ -225,6 +237,14 @@ class ExecutionContext:
     Resolved by the conversation service from the request's language tag or
     the profile's stored locale; ``None`` means English. Server-owned: the
     model never sees or sets it.
+    """
+    local_time: datetime | None = None
+    """The person's own clock, with its UTC offset, as their phone reported it.
+
+    ``None`` when the phone said nothing or said something unusable (see
+    :mod:`app.conversation.local_time`). Client-reported but validated before
+    it gets here; it only ever decides what "tomorrow" means, never who the
+    person is or what they may do.
     """
     turn_id: UUID | None = None
     """The persisted user turn this execution belongs to (M8.1).

@@ -21,6 +21,7 @@ What these tests are responsible for:
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -36,6 +37,7 @@ from app.brain.events import (
 from app.brain.intent import ExecutionContext, Intent, RequestType
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.conversation.errors import ConversationNotFoundError
+from app.conversation.local_time import LocalClock
 from app.conversation.service import TurnRequest
 from app.permissions.capabilities import Capability, PermissionState, evaluate
 from app.voice.contracts import (
@@ -747,3 +749,31 @@ async def test_the_detected_language_is_what_pulse_speaks() -> None:
     await run(session)
 
     assert tts.languages == ["hu"]
+
+
+# ---------------------------------------------------------------------------
+# The person's own clock
+# ---------------------------------------------------------------------------
+async def test_a_spoken_turn_carries_the_persons_local_time() -> None:
+    """What "tomorrow" means depends on where the person is, and a session runs a long while."""
+    seconds = [10.0]
+    start = datetime.now(UTC).astimezone(timezone(timedelta(hours=2)))
+    clock = LocalClock(start, monotonic=lambda: seconds[0])
+    conversations = FakeConversations(*completed_stream())
+    turn = VoiceTurn(conversations, FakeTTS(), USER, local_clock=clock)  # type: ignore[arg-type]
+
+    seconds[0] += 600  # ten minutes after the socket opened
+    async for _ in turn.respond(SPOKEN, language="en"):
+        pass
+
+    assert conversations.requests[0].local_time == start + timedelta(seconds=600)
+
+
+async def test_a_spoken_turn_without_a_clock_has_no_local_time() -> None:
+    conversations = FakeConversations(*completed_stream())
+    turn = VoiceTurn(conversations, FakeTTS(), USER)  # type: ignore[arg-type]
+
+    async for _ in turn.respond(SPOKEN, language="en"):
+        pass
+
+    assert conversations.requests[0].local_time is None

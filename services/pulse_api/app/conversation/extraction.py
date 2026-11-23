@@ -27,20 +27,26 @@ refusing to answer because classification failed is a large one.
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime
 from typing import Any, Final
 
 from app.brain.intent import (
     CALL_ACTION,
+    CREATE_EVENT_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
+    DEVICE_DATE_KIND,
+    DEVICE_DURATION_KIND,
     DEVICE_HOUR_KIND,
     DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
     DEVICE_PARTNER_LANGUAGE_KIND,
+    DEVICE_PLACE_KIND,
     DEVICE_SECONDS_KIND,
     DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
+    DEVICE_TITLE_KIND,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
@@ -111,6 +117,25 @@ MAX_APP_NAME_LENGTH: Final = 80
 #: the Android clock accepts; a label is a few words.
 MAX_TIMER_SECONDS: Final = 24 * 60 * 60
 MAX_CLOCK_LABEL_LENGTH: Final = 80
+
+#: Bounds for a calendar event. A title is a few words; a place a short line.
+#: The length defaults to an hour, which is what most calendars offer and what
+#: the person is shown before saving; a length is accepted from five minutes to
+#: a day.
+MAX_EVENT_TITLE_LENGTH: Final = 120
+MAX_EVENT_PLACE_LENGTH: Final = 120
+DEFAULT_EVENT_MINUTES: Final = 60
+MIN_EVENT_MINUTES: Final = 5
+MAX_EVENT_MINUTES: Final = 24 * 60
+
+#: Weekday names for the line that tells the model what day it is. English on
+#: purpose: it is for the model, not the person, and independent of the
+#: server's locale.
+#: Words by which a person says the entry belongs in the calendar. When one is in
+#: the request, an event outranks a timer or an alarm the model also filled in.
+CALENDAR_WORDS: Final = ("naptár", "calendar", "kalender")
+
+_WEEKDAYS: Final = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 #: Entity kind carrying how far back a SUMMARY looks, in whole days (M11).
 SUMMARY_WINDOW_KIND: Final = "summary.window_days"
@@ -195,8 +220,29 @@ EXTRACTION_PROMPT: Final = (
     "Give the contact in its base form ('Zoli', 'Anna', 'apám'). A pronoun "
     "is not a contact: if nobody is named, only 'him', 'her', 'őt' or the "
     "like, the request is CLARIFICATION (ask who), never a call.\n"
-    "Reminders, calendar entries and other requests to do things on the "
-    "phone are CLARIFICATION for now.\n"
+    "ACTION also covers a calendar entry or a reminder for a particular "
+    "day: 'Tedd be a naptárba, hogy holnap háromkor fogorvos.' / 'Emlékeztess "
+    "szerdán kilenckor, hogy hívjam az orvost.' / 'Add a meeting with Anna "
+    "next Tuesday at 2 pm to my calendar.' Fill event.title with what it is, "
+    "in the person's own words and without the request phrase ('fogorvos', "
+    "not 'tedd be a naptárba, hogy fogorvos'), event.date as the local date "
+    "YYYY-MM-DD, and event.hour (0-23) and event.minute (0-59) as a 24-hour "
+    "time. Fill event.duration_minutes with the length in minutes, or 0 when "
+    "none was said, and event.place with the place, or an empty string when "
+    "none was named. Work the date out from the "
+    "line 'Local date and time of the person' at the top of the request, "
+    "which gives today's date and weekday: 'holnap' is the next day, 'jövő "
+    "kedden' the first Tuesday after today. If that line is missing, or the "
+    "day or the time was not said, leave event out and ask instead "
+    "(CLARIFICATION); never guess a day or a time. A reminder that is only "
+    "hours away or for a plain time today ('Emlékeztess két óra múlva.' / "
+    "'Emlékeztess ma este nyolckor.') is a timer or an alarm (clock), not an "
+    "event. But when the person names the calendar ('naptár', 'calendar', "
+    "'Írd be a naptáramba ma este nyolcra.' / 'Put it in my calendar for in "
+    "two hours.'), it is always an event, even for today or a few hours away, "
+    "and clock stays empty: the person chose where it goes. Fill event or "
+    "clock, never both.\n"
+    "Other requests to do things on the phone are CLARIFICATION for now.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
     "discussed with it or what they told it, over some recent period. For "
     "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
@@ -213,7 +259,7 @@ EXTRACTION_PROMPT: Final = (
     "Several may apply. Judge the language the person used; do not translate. "
     "Set confidence HIGH only when the classification is obvious.\n\n"
     "Keep the reply short: request_types and confidence always, and memory, "
-    "action, clock, communication or summary only when its category applies. "
+    "action, clock, event, communication or summary only when its category applies. "
     "Leave out every field the person did not give; never fill one with a "
     "placeholder."
 )
@@ -302,6 +348,51 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
                 "label": {
                     "type": "string",
                     "description": "A name the person gave it. Never invented.",
+                },
+            },
+        },
+        "event": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": (
+                "Only for ACTION: a calendar entry or a reminder for a particular "
+                "day. Leave out when the day or the time was not said."
+            ),
+            # Every field is required: strict mode allows only 24 optional
+            # parameters in the whole schema, and this schema was already close.
+            # What was not said is therefore written as 0 and "" -- see
+            # ``_event_entities_from``.
+            "required": ["title", "date", "hour", "minute", "duration_minutes", "place"],
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "description": (
+                        "What it is, in the person's words, without the request phrase "
+                        f"(at most {MAX_EVENT_TITLE_LENGTH} characters)."
+                    ),
+                },
+                "date": {
+                    "type": "string",
+                    "description": "The local date, YYYY-MM-DD, worked out from today's date.",
+                },
+                "hour": {
+                    "type": "integer",
+                    "description": "The hour, 24-hour clock (0 to 23).",
+                },
+                "minute": {
+                    "type": "integer",
+                    "description": "The minute (0 to 59); 0 for a whole hour.",
+                },
+                "duration_minutes": {
+                    "type": "integer",
+                    "description": (
+                        f"The length in minutes ({MIN_EVENT_MINUTES} to {MAX_EVENT_MINUTES}), "
+                        "or 0 when no length was said."
+                    ),
+                },
+                "place": {
+                    "type": "string",
+                    "description": "The place, as named, or an empty string when none was named.",
                 },
             },
         },
@@ -406,7 +497,7 @@ class ModelIntentExtractor:
             return fallback
 
         request = ModelRequest(
-            messages=(Message(role="user", content=text),),
+            messages=(Message(role="user", content=_with_local_time(text, context.local_time)),),
             system=EXTRACTION_PROMPT,
             max_tokens=self._max_tokens,
             requires_structured_output=True,
@@ -440,6 +531,26 @@ class ModelIntentExtractor:
             )
 
         return fallback
+
+
+def _with_local_time(text: str, local_time: datetime | None) -> str:
+    """``text``, headed by the person's own date and time when it is known.
+
+    Kept out of the system prompt on purpose: that prompt is identical for every
+    request and is cached, and a date inside it would change it every minute.
+    The line is plain data the model reads to turn "tomorrow" into a date; the
+    request itself follows, unchanged.
+    """
+    if local_time is None:
+        return text
+    offset = local_time.utcoffset()
+    minutes = int(offset.total_seconds() // 60) if offset is not None else 0
+    sign = "-" if minutes < 0 else "+"
+    hours, rest = divmod(abs(minutes), 60)
+    return (
+        f"Local date and time of the person: {_WEEKDAYS[local_time.weekday()]}, "
+        f"{local_time:%Y-%m-%d %H:%M} (UTC{sign}{hours:02d}:{rest:02d}).\n\n{text}"
+    )
 
 
 def _classification_from(document: object) -> dict[str, Any] | None:
@@ -484,12 +595,19 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
     if RequestType.ACTION in request_types:
         clock = _clock_entities_from(document.get("clock"))
+        event = _event_entities_from(document.get("event"))
         interpreter = _interpreter_entities_from(document.get("interpreter"))
         app = _app_entity_from(document.get("action"))
-        if clock:
+        if clock and not (event and _names_the_calendar(fallback.goal)):
             # A timer or alarm is more specific than an app name the model may
             # also have filled in; the clock wins, and the two never both ride.
+            # The exception is a person who said "calendar": they chose where it
+            # goes, so an event the model also filled in wins over the clock.
             entities = (*entities, *clock)
+        elif event:
+            # A day and a time is more specific than an app the model may also
+            # have named ("calendar"); the event wins.
+            entities = (*entities, *event)
         elif interpreter:
             # "Start the interpreter" may also arrive as an app called
             # "interpreter"; the interpreter is the more specific reading.
@@ -579,6 +697,65 @@ def _clock_entities_from(raw: object) -> tuple[Entity, ...]:
     if label is not None:
         entities.append(Entity(kind=DEVICE_TEXT_KIND, value=label))
     return tuple(entities)
+
+
+def _names_the_calendar(text: str) -> bool:
+    """Whether the request says, in so many words, that it is for the calendar."""
+    lowered = text.lower()
+    return any(word in lowered for word in CALENDAR_WORDS)
+
+
+def _event_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Calendar-event entities, or nothing when the request is not actionable.
+
+    An event needs a title, a real calendar date and a time. Anything missing
+    or out of range drops the whole event rather than being repaired: a meeting
+    on the wrong day is worse than a question. Whether the moment is in the
+    past or too far off is not decided here -- that needs the person's own
+    clock, which the orchestrator has.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    title = _bounded_text(raw.get("title"), MAX_EVENT_TITLE_LENGTH)
+    day = _calendar_date(raw.get("date"))
+    hour = _whole_number(raw.get("hour"), 0, 23)
+    minute = 0 if raw.get("minute") is None else _whole_number(raw.get("minute"), 0, 59)
+    if title is None or day is None or hour is None or minute is None:
+        return ()
+    said = raw.get("duration_minutes")
+    if said is None or (isinstance(said, int) and not isinstance(said, bool) and said == 0):
+        # Not said. The schema requires the field, so "not said" arrives as 0.
+        length: int | None = DEFAULT_EVENT_MINUTES
+    else:
+        length = _whole_number(said, MIN_EVENT_MINUTES, MAX_EVENT_MINUTES)
+    if length is None:
+        return ()
+
+    entities = [
+        Entity(kind=DEVICE_ACTION_KIND, value=CREATE_EVENT_ACTION),
+        Entity(kind=DEVICE_TITLE_KIND, value=title),
+        Entity(kind=DEVICE_DATE_KIND, value=day),
+        Entity(kind=DEVICE_HOUR_KIND, value=str(hour)),
+        Entity(kind=DEVICE_MINUTE_KIND, value=str(minute)),
+        Entity(kind=DEVICE_DURATION_KIND, value=str(length)),
+    ]
+    place = _bounded_text(raw.get("place"), MAX_EVENT_PLACE_LENGTH)
+    if place is not None:
+        entities.append(Entity(kind=DEVICE_PLACE_KIND, value=place))
+    return tuple(entities)
+
+
+def _calendar_date(raw: object) -> str | None:
+    """``raw`` as ``YYYY-MM-DD`` when it is exactly that and a real date."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
 
 
 def _interpreter_entities_from(raw: object) -> tuple[Entity, ...]:

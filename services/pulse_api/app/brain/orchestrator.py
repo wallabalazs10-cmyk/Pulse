@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from typing import Any, Final
 
 from app.brain import routing
@@ -55,16 +56,21 @@ from app.brain.events import (
 )
 from app.brain.intent import (
     CALL_ACTION,
+    CREATE_EVENT_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
+    DEVICE_DATE_KIND,
+    DEVICE_DURATION_KIND,
     DEVICE_HOUR_KIND,
     DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
     DEVICE_PARTNER_LANGUAGE_KIND,
+    DEVICE_PLACE_KIND,
     DEVICE_SECONDS_KIND,
     DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
+    DEVICE_TITLE_KIND,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
@@ -221,7 +227,7 @@ class BrainOrchestrator:
 
             self._evaluate_confidence(intent, machine, trace)
 
-            request = _device_request(intent)
+            request = _device_request(intent, context)
             if request is not None:
                 async for event in self._request_device_action(
                     request, intent, context, machine, trace
@@ -347,7 +353,7 @@ class BrainOrchestrator:
             information = await self._gather(intent, context, machine, trace, context_summary)
             self._evaluate_confidence(intent, machine, trace)
 
-            request = _device_request(intent)
+            request = _device_request(intent, context)
             if request is not None:
                 async for event in self._request_device_action(
                     request, intent, context, machine, trace
@@ -798,6 +804,13 @@ class DeviceRequest:
             return message("opening_app", language, app=self.arguments["app"])
         if self.action == START_INTERPRETER_ACTION:
             return message("starting_interpreter", language)
+        if self.action == CREATE_EVENT_ACTION:
+            return message(
+                "creating_event",
+                language,
+                title=self.arguments["title"],
+                when=_spoken_moment(self.arguments["start"], language),
+            )
         if self.action == SET_TIMER_ACTION:
             return message(
                 "setting_timer",
@@ -815,14 +828,18 @@ class DeviceRequest:
         return message("confirm_call", language, target=target)
 
 
-def _device_request(intent: Intent) -> DeviceRequest | None:
+def _device_request(
+    intent: Intent, context: ExecutionContext | None = None
+) -> DeviceRequest | None:
     """The device action an intent asks for, when it routed to the device.
 
     ``None`` when the device action is not the *only* write the request
     needs: acting while a memory write waits would be exactly the half-run
     :func:`_write_tool_for` exists to prevent, so such a request takes the
     write path and stops there. ``None`` also when the entities do not add up
-    to one actionable request (the extractor already drops those).
+    to one actionable request (the extractor already drops those). ``context``
+    supplies the person's own clock for an event; a caller with none (the
+    offline evaluation) simply gets no event.
     """
     writes = intent.required_capabilities & _WRITE_CAPABILITIES
     if writes != {routing.BrainCapability.DEVICE_ACTION}:
@@ -834,6 +851,8 @@ def _device_request(intent: Intent) -> DeviceRequest | None:
     action = values.get(DEVICE_ACTION_KIND)
     if action in (SET_TIMER_ACTION, SET_ALARM_ACTION):
         return _clock_request(action, values)
+    if action == CREATE_EVENT_ACTION:
+        return _event_request(values, context.local_time if context is not None else None)
     if action == START_INTERPRETER_ACTION:
         return _interpreter_request(values)
     if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
@@ -870,6 +889,68 @@ def _interpreter_request(values: dict[str, str]) -> DeviceRequest:
     if other is not None and is_supported(other) and other != own:
         arguments["partner_language"] = other
     return DeviceRequest(START_INTERPRETER_ACTION, arguments, requires_confirmation=False)
+
+
+#: How far ahead an event may be put. A year covers "next March" and keeps a
+#: misheard date from landing years away.
+MAX_EVENT_DAYS_AHEAD: Final = 366
+
+#: How far in the past a moment may be and still count as "now". "Today at
+#: three", said at three, is not in the past.
+EVENT_PAST_GRACE: Final = timedelta(minutes=5)
+
+
+def _event_request(values: dict[str, str], now: datetime | None) -> DeviceRequest | None:
+    """A calendar event for the phone's calendar, or ``None`` when unsound.
+
+    The phone is handed exactly what this builds, so every value is checked
+    again whatever the extractor already did, and the moment is checked against
+    the person's *own* clock: an event in the past, or more than a year away, is
+    a misheard date and becomes a question, not a calendar entry. With no local
+    time there is no way to tell, so there is no event. The phone opens its
+    calendar with the event filled in and the person saves it there; nothing is
+    created until they do, so no confirmation card is needed.
+    """
+    if now is None:
+        return None
+    title = values.get(DEVICE_TITLE_KIND, "")
+    hour, minute = values.get(DEVICE_HOUR_KIND, ""), values.get(DEVICE_MINUTE_KIND, "")
+    length = values.get(DEVICE_DURATION_KIND, "")
+    if not title or not (hour.isdecimal() and minute.isdecimal() and length.isdecimal()):
+        return None
+    try:
+        day = date.fromisoformat(values.get(DEVICE_DATE_KIND, ""))
+        start = datetime(day.year, day.month, day.day, int(hour), int(minute))
+    except ValueError:
+        return None
+    # Compared as plain local times: both are on the person's own wall clock.
+    local_now = now.replace(tzinfo=None)
+    if start < local_now - EVENT_PAST_GRACE:
+        return None
+    if start > local_now + timedelta(days=MAX_EVENT_DAYS_AHEAD):
+        return None
+    arguments = {
+        "title": title,
+        "start": start.isoformat(timespec="minutes"),
+        "duration_minutes": str(int(length)),
+    }
+    place = values.get(DEVICE_PLACE_KIND)
+    if place:
+        arguments["place"] = place
+    return DeviceRequest(CREATE_EVENT_ACTION, arguments, requires_confirmation=False)
+
+
+def _spoken_moment(start: str, language: str | None) -> str:
+    """An event's start ("2026-11-24T15:00") as a date and time in words."""
+    moment = datetime.fromisoformat(start)
+    return message(
+        "event_when",
+        language,
+        weekday=message(f"weekday_{moment.weekday()}", language),
+        month=message(f"month_{moment.month}", language),
+        day=str(moment.day),
+        time=f"{moment:%H:%M}",
+    )
 
 
 def _clock_request(action: str, values: dict[str, str]) -> DeviceRequest | None:

@@ -30,6 +30,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -99,6 +100,8 @@ class TurnRequest:
     language: str | None = None
     turn_id: UUID | None = None
     """Client-supplied id. Makes the write idempotent under replay."""
+    local_time: datetime | None = None
+    """The person's own clock with its UTC offset, already validated (or ``None``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +257,7 @@ class ConversationService:
                 user_id=user_id,
                 conversation_id=request.conversation_id,
                 language=language,
+                local_time=request.local_time,
                 turn_id=user_turn.id,
             )
             window = history if self._history_window else []
