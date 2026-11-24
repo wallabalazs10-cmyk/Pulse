@@ -223,8 +223,7 @@ void main() {
       expect(harness.microphone.startCalls, 2);
     });
 
-    test('the phone\'s playback report is shown, and a short one is flagged',
-        () async {
+    test('a cut-short playback is logged, not put on the screen', () async {
       final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
       harness.player.report = const PlaybackReport(
         pcmBytes: 25600,
@@ -242,12 +241,12 @@ void main() {
       await harness.serverSends(stateFrame('SPEAKING'));
       await harness.serverSends(stateFrame('LISTENING'));
 
-      expect(harness.state.notice, contains('25600 bytes'));
-      expect(harness.state.notice, contains('CUT SHORT'));
+      expect(harness.state.notice, isNull);
+      expect(harness.state.errorMessage, isNull);
+      expect(harness.state.phase, VoicePhase.listening);
     });
 
-    test('a playback that lasted as long as the audio is not flagged',
-        () async {
+    test('a playback that lasted as long as the audio shows nothing', () async {
       final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
       harness.player.report = const PlaybackReport(
         pcmBytes: 25600,
@@ -265,11 +264,12 @@ void main() {
       await harness.serverSends(stateFrame('SPEAKING'));
       await harness.serverSends(stateFrame('LISTENING'));
 
-      expect(harness.state.notice, isNot(contains('CUT SHORT')));
-      expect(harness.state.notice, contains('completed'));
+      expect(harness.state.notice, isNull);
+      expect(harness.state.errorMessage, isNull);
+      expect(harness.state.phase, VoicePhase.listening);
     });
 
-    test('a spoken translation that comes without audio says so', () async {
+    test('a spoken translation that comes without audio plays nothing', () async {
       final InterpreterHarness harness = InterpreterHarness(partnerLanguage: 'de');
       await harness.begin();
 
@@ -277,8 +277,9 @@ void main() {
       await harness.serverSends(interpretationFrame());
       await harness.serverSends(stateFrame('LISTENING'));
 
-      expect(harness.state.notice, contains('no audio arrived'));
+      expect(harness.state.notice, isNull);
       expect(harness.player.played, isEmpty);
+      expect(harness.state.phase, VoicePhase.listening);
     });
 
     test('with read-aloud off nothing is played and listening resumes',

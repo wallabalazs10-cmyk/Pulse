@@ -494,22 +494,20 @@ class InterpreterController extends StateNotifier<InterpreterState> {
     final bool expectedAudio = _expectsAudio;
     _expectsAudio = false;
     if (audio.isEmpty && expectedAudio) {
-      // Diagnostic: the translation was meant to be read aloud and nothing
-      // came with it.
-      state = state.copyWith(
-        notice: 'Playback: the server said the translation is spoken, '
-            'but no audio arrived.',
-      );
+      // The translation was meant to be read aloud and nothing came with it.
+      // For the log only: the person sees the text, and a line about audio
+      // bytes on screen means nothing to them.
+      debugPrint('interpreter: the translation is spoken but no audio arrived');
     }
     if (audio.isNotEmpty) {
       state = state.copyWith(phase: VoicePhase.speaking);
       try {
         await _player.play(audio);
         final PlaybackReport? report = _player.lastReport;
-        if (report != null) {
-          // Diagnostic: what the phone did with the audio, on screen, so a
-          // silent or cut-off reply can be read rather than guessed at.
-          state = state.copyWith(notice: report.summary);
+        if (report != null && report.looksCutShort) {
+          // Numbers and state names only, never audio or text: enough in the
+          // log to tell a cut-off reply from one that never played.
+          debugPrint('interpreter: ${report.summary}');
         }
       } catch (error) {
         // The kind of failure only, never its message: enough to tell a
