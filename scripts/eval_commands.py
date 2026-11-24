@@ -25,6 +25,7 @@ import logging
 import sys
 import time
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -47,6 +48,11 @@ from app.evaluation.commands import (  # noqa: E402
 )
 from app.model_gateway.gateway import build_gateway  # noqa: E402
 
+#: The moment every sentence is taken to be said at: Sunday 22 November 2026,
+#: 17:43, one hour ahead of UTC. A date in an expected answer ("tomorrow" is
+#: 2026-11-23) means this day, so the set does not drift as the calendar moves.
+EVAL_NOW = datetime(2026, 11, 22, 17, 43, tzinfo=timezone(timedelta(hours=1)))
+
 #: A run in which this share of sentences look like the extractor's give-up
 #: answer almost certainly never reached the model.
 FALLBACK_WARNING_SHARE = 0.3
@@ -66,7 +72,7 @@ async def run(
 
     async def one(case: Case) -> Verdict:
         nonlocal fallbacks
-        context = ExecutionContext(request_id=uuid4(), user_id=uuid4())
+        context = ExecutionContext(request_id=uuid4(), user_id=uuid4(), local_time=EVAL_NOW)
         async with gate:
             if tally is not None and tally.stop_reason:
                 raise RunStopped(tally.stop_reason)
@@ -75,7 +81,7 @@ async def run(
             elapsed = (time.monotonic() - started) * 1000
         if looks_like_fallback(intent):
             fallbacks += 1
-        return judge(case, observe(intent), elapsed)
+        return judge(case, observe(intent, context), elapsed)
 
     verdicts = await asyncio.gather(*(one(case) for _ in range(repeat) for case in cases))
     return list(verdicts), fallbacks

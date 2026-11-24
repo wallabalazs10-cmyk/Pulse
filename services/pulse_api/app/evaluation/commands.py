@@ -35,11 +35,13 @@ from typing import Any, Final
 from app.brain import routing
 from app.brain.intent import (
     CALL_ACTION,
+    CREATE_EVENT_ACTION,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
     SET_TIMER_ACTION,
     START_INTERPRETER_ACTION,
+    ExecutionContext,
     Intent,
     RequestType,
 )
@@ -47,7 +49,14 @@ from app.brain.orchestrator import _device_request
 
 #: Device actions the Brain can ask a phone for today.
 IMPLEMENTED_ACTIONS: Final = frozenset(
-    {OPEN_APP_ACTION, CALL_ACTION, SEND_MESSAGE_ACTION, SET_TIMER_ACTION, SET_ALARM_ACTION}
+    {
+        OPEN_APP_ACTION,
+        CALL_ACTION,
+        SEND_MESSAGE_ACTION,
+        SET_TIMER_ACTION,
+        SET_ALARM_ACTION,
+        CREATE_EVENT_ACTION,
+    }
 )
 
 #: The command set's slot names -> the Brain's argument names.
@@ -133,8 +142,13 @@ def load_cases(path: Path) -> list[Case]:
 # ---------------------------------------------------------------------------
 # What the Brain made of a sentence
 # ---------------------------------------------------------------------------
-def observe(intent: Intent) -> Observation:
-    """The Brain's reading of a sentence, as production would act on it."""
+def observe(intent: Intent, context: ExecutionContext | None = None) -> Observation:
+    """The Brain's reading of a sentence, as production would act on it.
+
+    A calendar entry is only an action against the person's own clock, so
+    ``context`` should carry the ``local_time`` the sentence was said at; without
+    it the Brain refuses to make an event, exactly as it would in production.
+    """
     rule = routing.resolve(intent)
     authoritative = intent.with_server_authority(
         required_capabilities=rule.capabilities,
@@ -143,7 +157,7 @@ def observe(intent: Intent) -> Observation:
     )
     types = tuple(t.value for t in authoritative.request_types)
 
-    request = _device_request(authoritative)
+    request = _device_request(authoritative, context)
     if request is not None:
         return Observation(
             "device_action",

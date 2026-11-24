@@ -8,22 +8,31 @@ yet", and what is a risky misreading.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from app.brain.intent import (
     CALL_ACTION,
+    CREATE_EVENT_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
+    DEVICE_DATE_KIND,
+    DEVICE_DURATION_KIND,
+    DEVICE_HOUR_KIND,
+    DEVICE_MINUTE_KIND,
     DEVICE_PARTNER_LANGUAGE_KIND,
     DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
+    DEVICE_TITLE_KIND,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
     START_INTERPRETER_ACTION,
     Confidence,
     Entity,
+    ExecutionContext,
     Intent,
     RequestType,
 )
@@ -69,6 +78,28 @@ def message_intent(contact: str = "Anna", text: str = "késni fogok") -> Intent:
 
 def open_intent(app: str = "térkép") -> Intent:
     return intent(RequestType.ACTION, entities=(Entity(DEVICE_APP_KIND, app),))
+
+
+#: Sunday 22 November 2026, 17:43, one hour ahead of UTC (the eval script's own clock).
+NOW = datetime(2026, 11, 22, 17, 43, tzinfo=timezone(timedelta(hours=1)))
+
+
+def event_intent(title: str = "fogorvos", day: str = "2026-11-23", hour: int = 15) -> Intent:
+    return intent(
+        RequestType.ACTION,
+        entities=(
+            Entity(DEVICE_ACTION_KIND, CREATE_EVENT_ACTION),
+            Entity(DEVICE_TITLE_KIND, title),
+            Entity(DEVICE_DATE_KIND, day),
+            Entity(DEVICE_HOUR_KIND, str(hour)),
+            Entity(DEVICE_MINUTE_KIND, "0"),
+            Entity(DEVICE_DURATION_KIND, "60"),
+        ),
+    )
+
+
+def clock_context(local_time: datetime | None = NOW) -> ExecutionContext:
+    return ExecutionContext(request_id=uuid4(), user_id=uuid4(), local_time=local_time)
 
 
 def case(
@@ -129,9 +160,47 @@ def test_the_extractors_give_up_answer_is_recognised() -> None:
     assert looks_like_fallback(call_intent()) is False
 
 
+def test_a_calendar_entry_is_observed_against_the_persons_own_clock() -> None:
+    observed = observe(event_intent(), clock_context())
+
+    assert observed.kind == "device_action"
+    assert observed.action == CREATE_EVENT_ACTION
+    assert observed.confirm is False
+    assert observed.arguments["title"] == "fogorvos"
+    assert observed.arguments["start"] == "2026-11-23T15:00"
+
+
+def test_without_the_persons_clock_there_is_no_calendar_entry() -> None:
+    assert observe(event_intent()).kind != "device_action"
+    assert observe(event_intent(), clock_context(None)).kind != "device_action"
+
+
+def test_an_entry_in_the_past_is_not_a_device_action() -> None:
+    assert observe(event_intent(day="2026-11-20"), clock_context()).kind != "device_action"
+
+
 # ---------------------------------------------------------------------------
 # Judging device actions
 # ---------------------------------------------------------------------------
+def test_a_correct_calendar_entry_passes_and_a_wrong_day_does_not() -> None:
+    expected = case(
+        "device_action",
+        CREATE_EVENT_ACTION,
+        {"title": "fogorvos", "start": "2026-11-23T15:00"},
+    )
+
+    assert judge(expected, observe(event_intent(), clock_context())).status is Status.PASS
+    wrong = judge(expected, observe(event_intent(day="2026-11-24"), clock_context()))
+    assert wrong.status is Status.WRONG_SLOTS
+    assert "start" in wrong.detail
+
+
+def test_an_entry_on_a_clarify_case_is_risky_not_a_pass() -> None:
+    verdict = judge(case("clarify"), observe(event_intent(), clock_context()))
+
+    assert verdict.status is Status.RISKY
+
+
 def test_a_correct_call_passes() -> None:
     expected = case("device_action", CALL_ACTION, {"contact": "Anna"}, confirm=True)
 
@@ -344,7 +413,12 @@ def test_the_command_set_is_well_formed() -> None:
 
 def test_every_confirmed_action_in_the_set_is_one_that_reaches_someone_or_persists() -> None:
     for c in load_cases(COMMANDS):
-        if c.kind == "device_action" and c.action in {"open_app", "set_timer", "set_alarm"}:
+        if c.kind == "device_action" and c.action in {
+            "open_app",
+            "set_timer",
+            "set_alarm",
+            "create_event",
+        }:
             assert c.confirm is False, c.id
         if c.kind == "device_action" and c.action in {"call", "send_message"}:
             assert c.confirm is True, c.id
