@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
 import '../../platform/android/device_action_card.dart';
+import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
 import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
@@ -112,6 +113,8 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
                 onConfirm: (ContactMatch? choice) =>
                     unawaited(controller.confirmPendingAction(choice: choice)),
                 onCancel: controller.cancelPendingAction,
+                onPlace: (ReminderDestination destination) =>
+                    unawaited(controller.placePendingReminder(destination)),
               ),
             if (state.errorMessage != null)
               _Message(

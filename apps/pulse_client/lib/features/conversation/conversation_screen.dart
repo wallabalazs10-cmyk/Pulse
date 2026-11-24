@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
 import '../../platform/android/device_action_card.dart';
+import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
 import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
@@ -127,6 +128,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 onCancel: () => ref
                     .read(conversationControllerProvider.notifier)
                     .cancelPendingAction(),
+                onPlace: (ReminderDestination destination) => ref
+                    .read(conversationControllerProvider.notifier)
+                    .placePendingReminder(destination),
               ),
             if (state.errorMessage != null)
               _Banner(

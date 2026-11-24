@@ -12,6 +12,7 @@ enum DeviceActionKind {
   setTimer,
   setAlarm,
   createEvent,
+  createReminder,
   startInterpreter,
 }
 
@@ -57,8 +58,9 @@ class DeviceActionRequest {
   /// A name the person gave the timer or alarm, if any.
   final String? label;
 
-  /// A calendar entry: what it is called, when it starts on the person's own
-  /// wall clock, how long it runs, and where, if they said.
+  /// A calendar entry, or a reminder not yet placed: what it is called, when
+  /// it starts on the person's own wall clock, how long it runs, and where, if
+  /// they said.
   final String? title;
   final DateTime? start;
   final int? durationMinutes;
@@ -161,6 +163,19 @@ class DeviceActionRequest {
                     ? defaultEventMinutes
                     : (length > maxEventMinutes ? maxEventMinutes : length),
                 place: field('place'),
+              );
+      case 'create_reminder':
+        // A question, never an action: where it goes is the person's to say,
+        // so it is held for them whatever the payload claims.
+        final String? title = field('title');
+        final DateTime? start = wallClock('start');
+        return title == null || start == null
+            ? null
+            : DeviceActionRequest(
+                kind: DeviceActionKind.createReminder,
+                title: title,
+                start: start,
+                requiresConfirmation: true,
               );
       case 'open_app':
         final String? app = field('app');
@@ -319,6 +334,7 @@ class DeviceActions {
       case DeviceActionKind.call:
       case DeviceActionKind.sendMessage:
       case DeviceActionKind.createEvent:
+      case DeviceActionKind.createReminder:
       case DeviceActionKind.startInterpreter:
         return false;
     }

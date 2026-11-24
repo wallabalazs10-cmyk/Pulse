@@ -57,6 +57,7 @@ from app.brain.events import (
 from app.brain.intent import (
     CALL_ACTION,
     CREATE_EVENT_ACTION,
+    CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
@@ -811,6 +812,13 @@ class DeviceRequest:
                 title=self.arguments["title"],
                 when=_spoken_moment(self.arguments["start"], language),
             )
+        if self.action == CREATE_REMINDER_ACTION:
+            return message(
+                "asking_reminder_place",
+                language,
+                title=self.arguments["title"],
+                when=_spoken_moment(self.arguments["start"], language),
+            )
         if self.action == SET_TIMER_ACTION:
             return message(
                 "setting_timer",
@@ -853,6 +861,8 @@ def _device_request(
         return _clock_request(action, values)
     if action == CREATE_EVENT_ACTION:
         return _event_request(values, context.local_time if context is not None else None)
+    if action == CREATE_REMINDER_ACTION:
+        return _reminder_request(values, context.local_time if context is not None else None)
     if action == START_INTERPRETER_ACTION:
         return _interpreter_request(values)
     if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
@@ -938,6 +948,21 @@ def _event_request(values: dict[str, str], now: datetime | None) -> DeviceReques
     if place:
         arguments["place"] = place
     return DeviceRequest(CREATE_EVENT_ACTION, arguments, requires_confirmation=False)
+
+
+def _reminder_request(values: dict[str, str], now: datetime | None) -> DeviceRequest | None:
+    """A plain reminder, put to the person as a question: where should it go?
+
+    Built from the same checks as an event -- a sound title, a real moment, not
+    in the past, not more than a year away, judged on the person's own clock --
+    but it carries no length and needs the person's word: the phone shows a card
+    (calendar, timer or alarm) and does nothing until one is tapped.
+    """
+    event = _event_request(values, now)
+    if event is None:
+        return None
+    arguments = {"title": event.arguments["title"], "start": event.arguments["start"]}
+    return DeviceRequest(CREATE_REMINDER_ACTION, arguments, requires_confirmation=True)
 
 
 def _spoken_moment(start: str, language: str | None) -> str:

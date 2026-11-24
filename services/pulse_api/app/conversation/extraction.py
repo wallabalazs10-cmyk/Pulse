@@ -33,6 +33,7 @@ from typing import Any, Final
 from app.brain.intent import (
     CALL_ACTION,
     CREATE_EVENT_ACTION,
+    CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
@@ -238,13 +239,20 @@ EXTRACTION_PROMPT: Final = (
     "clock time ('péntek délután', 'tomorrow morning', 'ma este') is not a "
     "time: leave event out and ask what time. Noon and midnight are clock "
     "times, not parts of the day ('péntek délre' = Friday 12:00, 'éjfélre' = "
-    "0:00, 'at noon'). A reminder that is only "
-    "hours away or for a plain time today ('Emlékeztess két óra múlva.' / "
-    "'Emlékeztess ma este nyolckor.') is a timer or an alarm (clock), not an "
-    "event. But when the person names the calendar ('naptár', 'calendar', "
-    "'Írd be a naptáramba ma este nyolcra.' / 'Put it in my calendar for in "
-    "two hours.'), it is always an event, even for today or a few hours away, "
-    "and clock stays empty: the person chose where it goes. Fill event or "
+    "0:00, 'at noon'). Where a reminder goes is the person's to say. When "
+    "they name the calendar ('naptár', 'calendar', 'Írd be a naptáramba ma "
+    "este nyolcra.' / 'Put it in my calendar for in two hours.'), fill event "
+    "with event.destination 'calendar': it is always an event, even for today "
+    "or a few hours away. Use clock only when they name a timer or an alarm "
+    "('időzítő', 'ébresztő', 'timer', 'alarm', 'wake me'). A plain reminder "
+    "that names neither ('Emlékeztess két óra múlva.' / 'Emlékeztess szerdán "
+    "kilenckor.' / 'Remind me tomorrow at nine to call the bank.') is also "
+    "an event, with event.destination 'unsaid': work out its date, hour and "
+    "minute yourself from the local time ('két óra múlva' at 09:10 is "
+    "11:10) and leave clock empty; Pulse then asks the person where to put "
+    "it. When no thing to be reminded of is named ('Emlékeztess két óra "
+    "múlva.' / 'Remind me in two hours.'), event.title is the plain word "
+    "'Emlékeztető' (in English 'Reminder'), never empty. Fill event or "
     "clock, never both.\n"
     "Other requests to do things on the phone are CLARIFICATION for now.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
@@ -366,8 +374,25 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
             # parameters in the whole schema, and this schema was already close.
             # What was not said is therefore written as 0 and "" -- see
             # ``_event_entities_from``.
-            "required": ["title", "date", "hour", "minute", "duration_minutes", "place"],
+            "required": [
+                "title",
+                "date",
+                "hour",
+                "minute",
+                "duration_minutes",
+                "place",
+                "destination",
+            ],
             "properties": {
+                "destination": {
+                    "type": "string",
+                    "enum": ["calendar", "unsaid"],
+                    "description": (
+                        "'calendar' when the person named the calendar; 'unsaid' for a "
+                        "plain reminder that named neither the calendar nor a timer or "
+                        "alarm, which Pulse then asks about."
+                    ),
+                },
                 "title": {
                     "type": "string",
                     "description": (
@@ -599,7 +624,9 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             request_types = tuple(t for t in request_types if t is not RequestType.MEMORY_UPDATE)
     if RequestType.ACTION in request_types:
         clock = _clock_entities_from(document.get("clock"))
-        event = _event_entities_from(document.get("event"))
+        event = _event_entities_from(
+            document.get("event"), calendar_named=_names_the_calendar(fallback.goal)
+        )
         interpreter = _interpreter_entities_from(document.get("interpreter"))
         app = _app_entity_from(document.get("action"))
         if clock and not (event and _names_the_calendar(fallback.goal)):
@@ -709,7 +736,7 @@ def _names_the_calendar(text: str) -> bool:
     return any(word in lowered for word in CALENDAR_WORDS)
 
 
-def _event_entities_from(raw: object) -> tuple[Entity, ...]:
+def _event_entities_from(raw: object, calendar_named: bool = False) -> tuple[Entity, ...]:
     """Calendar-event entities, or nothing when the request is not actionable.
 
     An event needs a title, a real calendar date and a time. Anything missing
@@ -717,6 +744,12 @@ def _event_entities_from(raw: object) -> tuple[Entity, ...]:
     on the wrong day is worse than a question. Whether the moment is in the
     past or too far off is not decided here -- that needs the person's own
     clock, which the orchestrator has.
+
+    Where it goes is the person's to say. An event the model marked ``unsaid``
+    becomes a *reminder*, a question to the person (calendar or clock?) rather
+    than an entry -- unless the request itself names the calendar, which is
+    taken at its word whatever the model marked. A missing or unknown
+    destination is read as ``unsaid``: asking is the safe side.
     """
     if not isinstance(raw, dict):
         return ()
@@ -735,8 +768,12 @@ def _event_entities_from(raw: object) -> tuple[Entity, ...]:
     if length is None:
         return ()
 
+    asks_where = raw.get("destination") != "calendar" and not calendar_named
     entities = [
-        Entity(kind=DEVICE_ACTION_KIND, value=CREATE_EVENT_ACTION),
+        Entity(
+            kind=DEVICE_ACTION_KIND,
+            value=CREATE_REMINDER_ACTION if asks_where else CREATE_EVENT_ACTION,
+        ),
         Entity(kind=DEVICE_TITLE_KIND, value=title),
         Entity(kind=DEVICE_DATE_KIND, value=day),
         Entity(kind=DEVICE_HOUR_KIND, value=str(hour)),

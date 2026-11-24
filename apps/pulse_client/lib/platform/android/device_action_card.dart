@@ -12,6 +12,8 @@ class DeviceActionCard extends StatelessWidget {
     required this.pending,
     required this.onConfirm,
     required this.onCancel,
+    this.onPlace,
+    this.now,
     super.key,
   });
 
@@ -19,10 +21,20 @@ class DeviceActionCard extends StatelessWidget {
   final void Function(ContactMatch? choice) onConfirm;
   final VoidCallback onCancel;
 
+  /// A reminder's answer: where the person wants it. Without it a reminder
+  /// card has no way to be answered, so the screens always pass it.
+  final void Function(ReminderDestination destination)? onPlace;
+
+  /// The person's own clock, for deciding whether the clock buttons apply.
+  final DateTime Function()? now;
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final DeviceActionRequest request = pending.request;
+    if (request.kind == DeviceActionKind.createReminder) {
+      return _reminder(context, colors, request);
+    }
     final bool isCall = request.kind == DeviceActionKind.call;
     final String title = isCall
         ? 'Call ${request.target}?'
@@ -77,5 +89,74 @@ class DeviceActionCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// A reminder is a question: where should it go? The timer and alarm buttons
+  /// appear only when the moment is within a day, as the clock app cannot hold
+  /// a date.
+  Widget _reminder(
+    BuildContext context,
+    ColorScheme colors,
+    DeviceActionRequest request,
+  ) {
+    final DateTime start = request.start ?? DateTime.now();
+    final bool clockFits =
+        DeviceActionFlow.reachesClock(start, (now ?? DateTime.now)());
+    return Container(
+      key: const Key('device-action-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'Where should I put "${request.title}"?',
+            key: const Key('device-action-reminder-title'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(_moment(start), key: const Key('device-action-reminder-when')),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: <Widget>[
+              TextButton(
+                key: const Key('device-action-cancel'),
+                onPressed: onCancel,
+                child: const Text('Cancel'),
+              ),
+              if (clockFits)
+                OutlinedButton(
+                  key: const Key('device-action-place-timer'),
+                  onPressed: () => onPlace?.call(ReminderDestination.timer),
+                  child: const Text('Timer'),
+                ),
+              if (clockFits)
+                OutlinedButton(
+                  key: const Key('device-action-place-alarm'),
+                  onPressed: () => onPlace?.call(ReminderDestination.alarm),
+                  child: const Text('Alarm'),
+                ),
+              FilledButton(
+                key: const Key('device-action-place-calendar'),
+                onPressed: () => onPlace?.call(ReminderDestination.calendar),
+                child: const Text('Calendar'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _moment(DateTime start) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${start.year}-${two(start.month)}-${two(start.day)} '
+        '${two(start.hour)}:${two(start.minute)}';
   }
 }

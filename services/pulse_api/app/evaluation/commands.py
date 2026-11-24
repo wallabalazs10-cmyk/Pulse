@@ -36,6 +36,7 @@ from app.brain import routing
 from app.brain.intent import (
     CALL_ACTION,
     CREATE_EVENT_ACTION,
+    CREATE_REMINDER_ACTION,
     OPEN_APP_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
@@ -56,6 +57,7 @@ IMPLEMENTED_ACTIONS: Final = frozenset(
         SET_TIMER_ACTION,
         SET_ALARM_ACTION,
         CREATE_EVENT_ACTION,
+        CREATE_REMINDER_ACTION,
     }
 )
 

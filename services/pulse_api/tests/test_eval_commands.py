@@ -16,6 +16,7 @@ import pytest
 from app.brain.intent import (
     CALL_ACTION,
     CREATE_EVENT_ACTION,
+    CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
@@ -84,11 +85,16 @@ def open_intent(app: str = "térkép") -> Intent:
 NOW = datetime(2026, 11, 22, 17, 43, tzinfo=timezone(timedelta(hours=1)))
 
 
-def event_intent(title: str = "fogorvos", day: str = "2026-11-23", hour: int = 15) -> Intent:
+def event_intent(
+    title: str = "fogorvos",
+    day: str = "2026-11-23",
+    hour: int = 15,
+    action: str = CREATE_EVENT_ACTION,
+) -> Intent:
     return intent(
         RequestType.ACTION,
         entities=(
-            Entity(DEVICE_ACTION_KIND, CREATE_EVENT_ACTION),
+            Entity(DEVICE_ACTION_KIND, action),
             Entity(DEVICE_TITLE_KIND, title),
             Entity(DEVICE_DATE_KIND, day),
             Entity(DEVICE_HOUR_KIND, str(hour)),
@@ -168,6 +174,23 @@ def test_a_calendar_entry_is_observed_against_the_persons_own_clock() -> None:
     assert observed.confirm is False
     assert observed.arguments["title"] == "fogorvos"
     assert observed.arguments["start"] == "2026-11-23T15:00"
+
+
+def test_a_reminder_is_observed_as_a_question_the_person_answers() -> None:
+    observed = observe(event_intent(action=CREATE_REMINDER_ACTION), clock_context())
+
+    assert observed.kind == "device_action"
+    assert observed.action == CREATE_REMINDER_ACTION
+    assert observed.confirm is True
+    assert observed.arguments == {"title": "fogorvos", "start": "2026-11-23T15:00"}
+
+
+def test_a_reminder_where_a_calendar_entry_was_expected_is_wrong() -> None:
+    expected = case("device_action", CREATE_EVENT_ACTION, {"title": "fogorvos"})
+
+    verdict = judge(expected, observe(event_intent(action=CREATE_REMINDER_ACTION), clock_context()))
+
+    assert verdict.status is not Status.PASS
 
 
 def test_without_the_persons_clock_there_is_no_calendar_entry() -> None:
@@ -420,6 +443,8 @@ def test_every_confirmed_action_in_the_set_is_one_that_reaches_someone_or_persis
             "create_event",
         }:
             assert c.confirm is False, c.id
+        if c.kind == "device_action" and c.action == "create_reminder":
+            assert c.confirm is True, c.id
         if c.kind == "device_action" and c.action in {"call", "send_message"}:
             assert c.confirm is True, c.id
 

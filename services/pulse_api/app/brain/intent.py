@@ -120,6 +120,7 @@ SET_ALARM_ACTION: Final = "set_alarm"
 #: the confirmation. The date is an absolute local date the extractor worked
 #: out from the person's own clock (``ExecutionContext.local_time``).
 CREATE_EVENT_ACTION: Final = "create_event"
+CREATE_REMINDER_ACTION: Final = "create_reminder"
 DEVICE_TITLE_KIND: Final = "device.title"
 DEVICE_DATE_KIND: Final = "device.date"
 DEVICE_DURATION_KIND: Final = "device.duration_minutes"

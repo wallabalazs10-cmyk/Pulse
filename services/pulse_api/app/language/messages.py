@@ -172,6 +172,11 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Opening your calendar: {title}, {when}.",
         "hu": "Megnyitom a naptárat: {title}, {when}.",
     },
+    # A plain reminder: where it goes is the person's to say, so Pulse asks.
+    "asking_reminder_place": {
+        "en": "Where should I put {title}, {when}? In your calendar, or in the clock?",
+        "hu": "Hová tegyem: {title}, {when}? Naptárba, vagy az órába?",
+    },
     "event_when": {
         "en": "{weekday}, {month} {day} at {time}",
         "hu": "{month} {day}., {weekday} {time}",

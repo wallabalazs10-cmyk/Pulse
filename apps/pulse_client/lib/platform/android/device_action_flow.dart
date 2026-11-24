@@ -20,6 +20,9 @@ class PendingDeviceAction {
       PendingDeviceAction(request: request, matches: matches);
 }
 
+/// Where a reminder can go: the three places the person may name.
+enum ReminderDestination { calendar, timer, alarm }
+
 /// What came of a confirmed request.
 ///
 /// Exactly one of these holds: [done] with a [note] saying what opened,
@@ -50,9 +53,106 @@ class DeviceActionResult {
 /// places the call or sends the message: the dialer or messaging app opens,
 /// and the person's own tap there is the final word.
 class DeviceActionFlow {
-  const DeviceActionFlow(this._actions);
+  const DeviceActionFlow(this._actions, {this.now});
 
   final DeviceActions? _actions;
+
+  /// The person's own clock; tests set it, the phone's is used otherwise.
+  final DateTime Function()? now;
+
+  /// The furthest ahead a timer or an alarm can reach: the clock app knows a
+  /// time of day and a length, not a date.
+  static const Duration clockReach = Duration(hours: 24);
+
+  /// Whether a reminder at [start] fits the phone's clock (a timer or an
+  /// alarm) as well as its calendar.
+  static bool reachesClock(DateTime start, DateTime now) {
+    final Duration ahead = start.difference(now);
+    return ahead <= clockReach;
+  }
+
+  /// Puts the reminder [request] where the person chose.
+  ///
+  /// The calendar opens on a new entry (the person saves it there); the clock
+  /// gets a timer for the time left, or an alarm at the hour, but only within
+  /// a day -- beyond that the clock cannot hold it and the person is told so
+  /// rather than given something that rings at the wrong time.
+  Future<DeviceActionResult> placeReminder(
+    DeviceActionRequest request,
+    ReminderDestination destination,
+  ) async {
+    final DeviceActions? actions = _actions;
+    final DateTime? start = request.start;
+    final String title = request.title ?? '';
+    if (request.kind != DeviceActionKind.createReminder ||
+        start == null ||
+        title.isEmpty) {
+      return const DeviceActionResult.failed('I could not place that reminder.');
+    }
+    if (actions == null) {
+      return const DeviceActionResult.failed(
+        "I can't set reminders on this device.",
+      );
+    }
+    switch (destination) {
+      case ReminderDestination.calendar:
+        final bool opened = await actions.createEvent(
+          DeviceActionRequest(
+            kind: DeviceActionKind.createEvent,
+            title: title,
+            start: start,
+            durationMinutes: DeviceActionRequest.defaultEventMinutes,
+          ),
+        );
+        return opened
+            ? const DeviceActionResult.done('Opening your calendar.')
+            : const DeviceActionResult.failed('I could not open the calendar.');
+      case ReminderDestination.timer:
+        final DateTime moment = (now ?? DateTime.now)();
+        if (!reachesClock(start, moment)) {
+          return const DeviceActionResult.failed(
+            'A timer reaches a day ahead at most. Put it in your calendar?',
+          );
+        }
+        final int left = start.difference(moment).inSeconds;
+        final bool set = await actions.runClock(
+          DeviceActionRequest(
+            kind: DeviceActionKind.setTimer,
+            seconds: left < 60 ? 60 : left,
+            label: title,
+          ),
+        );
+        return set
+            ? const DeviceActionResult.done('Setting the timer.')
+            : const DeviceActionResult.failed(
+                "I could not set that in the phone's clock app.",
+              );
+      case ReminderDestination.alarm:
+        final DateTime moment = (now ?? DateTime.now)();
+        if (!reachesClock(start, moment)) {
+          return const DeviceActionResult.failed(
+            'An alarm reaches a day ahead at most. Put it in your calendar?',
+          );
+        }
+        final bool set = await actions.runClock(
+          DeviceActionRequest(
+            kind: DeviceActionKind.setAlarm,
+            hour: start.hour,
+            minute: start.minute,
+            label: title,
+          ),
+        );
+        return set
+            ? DeviceActionResult.done(
+                'Setting the alarm for '
+                '${start.hour.toString().padLeft(2, '0')}:'
+                '${start.minute.toString().padLeft(2, '0')}.',
+              )
+            : const DeviceActionResult.failed(
+                "I could not set that in the phone's clock app.",
+              );
+    }
+  }
 
   Future<DeviceActionResult> perform(
     DeviceActionRequest request, {
@@ -114,6 +214,10 @@ class DeviceActionFlow {
       case DeviceActionKind.createEvent:
         return const DeviceActionResult.failed(
           'A calendar entry needs no confirmation.',
+        );
+      case DeviceActionKind.createReminder:
+        return const DeviceActionResult.failed(
+          'A reminder needs a place first: calendar, timer or alarm.',
         );
       case DeviceActionKind.startInterpreter:
         return const DeviceActionResult.failed(

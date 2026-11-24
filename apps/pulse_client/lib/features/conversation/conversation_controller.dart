@@ -229,6 +229,25 @@ class ConversationController extends StateNotifier<ConversationState> {
     }
   }
 
+  /// The person said where the pending reminder goes: the calendar, a timer
+  /// or an alarm. The phone is asked only now, never before.
+  Future<void> placePendingReminder(ReminderDestination destination) async {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null || pending.request.kind != DeviceActionKind.createReminder) {
+      return;
+    }
+    final DeviceActionResult result = await DeviceActionFlow(
+      _deviceActions,
+    ).placeReminder(pending.request, destination);
+    if (!mounted) {
+      return;
+    }
+    state = state.copyWith(clearPendingAction: true);
+    if (result.note != null) {
+      _say(result.note!);
+    }
+  }
+
   /// The person declined the pending call or message.
   void cancelPendingAction() {
     if (state.pendingAction == null) {

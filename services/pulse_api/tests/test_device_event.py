@@ -19,6 +19,7 @@ import pytest
 from app.brain.events import EventType
 from app.brain.intent import (
     CREATE_EVENT_ACTION,
+    CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_DATE_KIND,
@@ -53,7 +54,16 @@ from app.permissions.capabilities import Capability, PermissionDecision, Permiss
 #: Sunday 22 November 2026, 17:43 in a UTC+1 time zone.
 NOW = datetime(2026, 11, 22, 17, 43, tzinfo=timezone(timedelta(hours=1)))
 
-GOOD: dict[str, Any] = {"title": "fogorvos", "date": "2026-11-24", "hour": 15, "minute": 0}
+#: An event the person put in their calendar, in so many words.
+GOOD: dict[str, Any] = {
+    "title": "fogorvos",
+    "date": "2026-11-24",
+    "hour": 15,
+    "minute": 0,
+    "destination": "calendar",
+}
+#: A plain reminder: no word of where it goes.
+UNSAID: dict[str, Any] = {**GOOD, "destination": "unsaid"}
 
 
 def extract(event: Any, **more: Any) -> Intent:
@@ -76,7 +86,16 @@ def acted(intent: Intent) -> bool:
 def test_the_schema_offers_an_event_and_names_its_format_to_the_model() -> None:
     event = INTENT_SCHEMA["properties"]["event"]["properties"]
 
-    assert set(event) == {"title", "date", "hour", "minute", "duration_minutes", "place"}
+    assert set(event) == {
+        "title",
+        "date",
+        "hour",
+        "minute",
+        "duration_minutes",
+        "place",
+        "destination",
+    }
+    assert event["destination"]["enum"] == ["calendar", "unsaid"]
     # Strict mode allows 24 optional parameters in all, and the schema is close to
     # that: inside the event nothing may be optional, so "not said" is 0 and "".
     assert set(INTENT_SCHEMA["properties"]["event"]["required"]) == set(event)
@@ -154,6 +173,49 @@ def test_incomplete_or_out_of_range_events_are_dropped_whole(event: Any) -> None
 
     assert not acted(intent)
     assert intent.entities == ()
+
+
+def test_a_reminder_that_names_no_place_is_a_question_not_an_event() -> None:
+    intent = extract({**UNSAID, "duration_minutes": 0, "place": ""})
+
+    assert acted(intent)
+    assert Entity(DEVICE_ACTION_KIND, CREATE_REMINDER_ACTION) in intent.entities
+    assert Entity(DEVICE_ACTION_KIND, CREATE_EVENT_ACTION) not in intent.entities
+    assert Entity(DEVICE_TITLE_KIND, "fogorvos") in intent.entities
+    assert Entity(DEVICE_DATE_KIND, "2026-11-24") in intent.entities
+
+
+@pytest.mark.parametrize("destination", [None, "", "alarm", "clock", 7])
+def test_a_missing_or_unknown_destination_is_read_as_unsaid(destination: Any) -> None:
+    """Asking is the safe side: anything but "calendar" puts the question to the person."""
+    event_with = {**GOOD, "destination": destination}
+
+    intent = extract(event_with)
+
+    assert Entity(DEVICE_ACTION_KIND, CREATE_REMINDER_ACTION) in intent.entities
+
+
+def test_a_destination_left_out_altogether_is_read_as_unsaid() -> None:
+    without = {key: value for key, value in GOOD.items() if key != "destination"}
+
+    assert Entity(DEVICE_ACTION_KIND, CREATE_REMINDER_ACTION) in extract(without).entities
+
+
+def test_a_request_that_names_the_calendar_is_an_event_whatever_the_model_marked() -> None:
+    document = {"request_types": ["ACTION"], "confidence": "HIGH", "event": UNSAID}
+
+    intent = _intent_from(document, default_intent("Írd be a naptáramba holnap háromra."))
+
+    assert Entity(DEVICE_ACTION_KIND, CREATE_EVENT_ACTION) in intent.entities
+
+
+def test_the_prompt_leaves_the_destination_to_the_person_and_has_pulse_ask() -> None:
+    assert "Where a reminder goes is the person's to say" in EXTRACTION_PROMPT
+    assert "unsaid" in EXTRACTION_PROMPT
+
+
+def test_the_prompt_gives_a_reminder_with_no_named_thing_a_plain_title() -> None:
+    assert "'Emlékeztető' (in English 'Reminder')" in EXTRACTION_PROMPT
 
 
 def test_the_clock_wins_over_an_event_the_model_also_filled_in() -> None:
@@ -450,5 +512,78 @@ async def test_malformed_values_never_reach_the_phone() -> None:
         event(length="x"),
     ):
         result = await brain(bad, _Tools()).handle("x", context("en"))
+
+        assert device_actions(result.events) == []
+
+
+# ---------------------------------------------------------------------------
+# A reminder: where it goes is the person's to say
+# ---------------------------------------------------------------------------
+def reminder(
+    title: str = "fogorvos",
+    day: str = "2026-11-24",
+    hour: str = "15",
+    minute: str = "0",
+) -> Intent:
+    base = event(title=title, day=day, hour=hour, minute=minute)
+    entities = tuple(
+        Entity(DEVICE_ACTION_KIND, CREATE_REMINDER_ACTION) if e.kind == DEVICE_ACTION_KIND else e
+        for e in base.entities
+    )
+    return Intent(
+        goal="reminder",
+        request_types=(RequestType.ACTION,),
+        entities=entities,
+        confidence=Confidence.HIGH,
+    )
+
+
+async def test_a_reminder_asks_the_phone_to_put_the_question_and_waits_for_the_answer() -> None:
+    tools = _Tools()
+    result = await brain(reminder(), tools).handle("emlékeztess a fogorvosra", context("hu"))
+
+    assert result.succeeded
+    assert tools.calls == []
+    actions = device_actions(result.events)
+    assert len(actions) == 1
+    assert actions[0].payload == {
+        "action": CREATE_REMINDER_ACTION,
+        "title": "fogorvos",
+        "start": "2026-11-24T15:00",
+        "requires_confirmation": True,
+    }
+    assert result.user_message == (
+        "Hová tegyem: fogorvos, november 24., kedd 15:00? Naptárba, vagy az órába?"
+    )
+
+
+async def test_the_question_is_in_the_persons_language() -> None:
+    result = await brain(reminder(title="dentist"), _Tools()).handle("remind me", context("en"))
+
+    assert result.user_message == (
+        "Where should I put dentist, Tuesday, November 24 at 15:00? "
+        "In your calendar, or in the clock?"
+    )
+
+
+async def test_a_reminder_carries_no_length_and_no_place() -> None:
+    result = await brain(reminder(), _Tools()).handle("x", context("hu"))
+
+    payload = device_actions(result.events)[0].payload
+    assert "duration_minutes" not in payload
+    assert "place" not in payload
+
+
+async def test_a_reminder_is_checked_like_an_event() -> None:
+    """No local time, a past moment, a date over a year away, or bad values: no question either."""
+    for bad, now in (
+        (reminder(), None),
+        (reminder(day="2026-11-21"), NOW),
+        (reminder(day="2027-11-24"), NOW),
+        (reminder(title=""), NOW),
+        (reminder(hour="24"), NOW),
+        (reminder(day="holnap"), NOW),
+    ):
+        result = await brain(bad, _Tools()).handle("x", context("en", now=now))
 
         assert device_actions(result.events) == []
