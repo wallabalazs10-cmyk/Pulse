@@ -199,6 +199,16 @@ def test_without_the_word_calendar_the_clock_still_wins() -> None:
     assert all(entity.kind != DEVICE_TITLE_KIND for entity in intent.entities)
 
 
+def test_the_prompt_asks_for_a_time_when_only_a_part_of_the_day_was_said() -> None:
+    assert "A part of the day with no clock time" in EXTRACTION_PROMPT
+    assert "is not a time" in EXTRACTION_PROMPT
+
+
+def test_the_prompt_counts_noon_and_midnight_as_clock_times() -> None:
+    assert "Noon and midnight are clock times" in EXTRACTION_PROMPT
+    assert "péntek délre" in EXTRACTION_PROMPT
+
+
 def test_the_prompt_sends_a_named_calendar_to_an_event_and_forbids_both() -> None:
     assert "naptár" in EXTRACTION_PROMPT
     assert "it is always an event" in EXTRACTION_PROMPT
