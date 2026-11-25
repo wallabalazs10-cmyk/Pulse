@@ -181,7 +181,10 @@ class ConversationController extends StateNotifier<ConversationState> {
       state = state.copyWith(pendingAction: PendingDeviceAction(request: request));
       return;
     }
-    if (request.kind == DeviceActionKind.openApp) {
+    if (request.kind == DeviceActionKind.readCalendar) {
+      // Allowed for good: no question, the phone reads and the answer follows.
+      unawaited(_readCalendar(request));
+    } else if (request.kind == DeviceActionKind.openApp) {
       unawaited(_openApp(request.app ?? ''));
     } else if (request.kind == DeviceActionKind.setTimer ||
         request.kind == DeviceActionKind.setAlarm) {
@@ -248,13 +251,145 @@ class ConversationController extends StateNotifier<ConversationState> {
     }
   }
 
-  /// The person declined the pending call or message.
+  /// The person declined the pending call or message -- or said no to Pulse
+  /// looking at the calendar, which the server is told so it can answer.
   void cancelPendingAction() {
-    if (state.pendingAction == null) {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null) {
       return;
     }
     state = state.copyWith(clearPendingAction: true);
+    if (pending.request.kind == DeviceActionKind.readCalendar) {
+      unawaited(_answerFromCalendar(pending.request, 'denied'));
+      return;
+    }
     _say('Cancelled.');
+  }
+
+  /// The person said yes to Pulse looking at their calendar.
+  ///
+  /// With [always] the choice is also saved as the CALENDAR permission, so the
+  /// next question is answered without asking. Saving can fail without
+  /// spoiling this answer: the calendar is read this once either way, and the
+  /// person is told the setting did not stick.
+  Future<void> allowPendingCalendar({required bool always}) async {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null || pending.request.kind != DeviceActionKind.readCalendar) {
+      return;
+    }
+    state = state.copyWith(clearPendingAction: true);
+    if (always) {
+      try {
+        await _client.setPermission('CALENDAR', PermissionState.always);
+      } catch (_) {
+        if (mounted) {
+          _say('I could not save "Always allow", so I will ask again next time.');
+        }
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    await _readCalendar(pending.request);
+  }
+
+  /// Reads the calendar on the phone for the window the server asked about and
+  /// hands what it found to the server for the answer.
+  Future<void> _readCalendar(DeviceActionRequest request) async {
+    final DateTime? first = request.fromDate;
+    final DateTime? last = request.toDate;
+    if (first == null || last == null) {
+      return;
+    }
+    state = state.copyWith(phase: ConversationPhase.sending, clearError: true);
+    final DeviceActions? actions = _deviceActions;
+    final CalendarLookup lookup = actions == null
+        ? const CalendarLookup(CalendarLookupStatus.unavailable)
+        : await actions.readCalendar(first, last);
+    if (!mounted) {
+      return;
+    }
+    await _answerFromCalendar(
+      request,
+      switch (lookup.status) {
+        CalendarLookupStatus.ok => 'ok',
+        CalendarLookupStatus.permissionRequired => 'permission_required',
+        CalendarLookupStatus.unavailable => 'unavailable',
+      },
+      lookup.entries,
+    );
+  }
+
+  /// The second request of a calendar question: send what the phone found (or
+  /// that it found nothing) and stream the answer.
+  ///
+  /// The answer is shown here and nowhere else -- the server stores neither
+  /// the entries nor this reply -- and a failure is a line of its own, not a
+  /// failed turn: the query is spent, so there is no turn to retry.
+  Future<void> _answerFromCalendar(
+    DeviceActionRequest request,
+    String status, [
+    List<CalendarEntry> entries = const <CalendarEntry>[],
+  ]) async {
+    final String? conversationId = state.conversationId;
+    final String? queryId = request.queryId;
+    if (conversationId == null || queryId == null) {
+      state = state.copyWith(phase: ConversationPhase.ready);
+      return;
+    }
+    state = state.copyWith(phase: ConversationPhase.sending, clearError: true);
+    try {
+      final StringBuffer reply = StringBuffer();
+      bool completed = false;
+      await for (final ConversationEvent event in _client.streamDeviceResult(
+        conversationId: conversationId,
+        queryId: queryId,
+        status: status,
+        entries: entries,
+      )) {
+        if (!mounted) {
+          return;
+        }
+        switch (event.type) {
+          case ConversationEventType.textDelta:
+            reply.write(event.text);
+            state = state.copyWith(
+              phase: ConversationPhase.streaming,
+              turns: _withPendingReply(reply.toString()),
+            );
+          case ConversationEventType.error:
+            throw AppException(event.text);
+          case ConversationEventType.completed:
+            completed = true;
+          case ConversationEventType.permissionRequired:
+          case ConversationEventType.deviceAction:
+            break;
+        }
+      }
+      if (!completed) {
+        throw const AppException('My answer was cut short.');
+      }
+      state = state.copyWith(
+        phase: ConversationPhase.ready,
+        turns: _settledReply(reply.toString()),
+      );
+    } on AppException catch (error) {
+      if (mounted) {
+        state = state.copyWith(
+          phase: ConversationPhase.ready,
+          turns: _withoutPendingReply(),
+        );
+        _say(error.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        state = state.copyWith(
+          phase: ConversationPhase.ready,
+          turns: _withoutPendingReply(),
+        );
+        _say('Something went wrong reading your calendar. Try again?');
+      }
+    }
   }
 
   /// Open the app the Brain asked for (M12.2), and say so when it cannot be.

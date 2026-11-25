@@ -250,6 +250,15 @@ class VoiceController extends StateNotifier<VoiceState> {
         if (request == null) {
           break;
         }
+        if (request.kind == DeviceActionKind.readCalendar) {
+          // The second request of a calendar question is not wired into the
+          // voice session yet: say so, rather than hold a card whose answer
+          // would go nowhere.
+          state = state.copyWith(
+            errorMessage: 'Calendar questions work in the text chat for now.',
+          );
+          break;
+        }
         if (request.requiresConfirmation) {
           // A question from the Brain: held on the screen until answered.
           state = state.copyWith(

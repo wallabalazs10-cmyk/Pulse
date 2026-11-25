@@ -14,6 +14,7 @@ enum DeviceActionKind {
   createEvent,
   createReminder,
   startInterpreter,
+  readCalendar,
 }
 
 /// One `device_action` event, decoded.
@@ -39,6 +40,9 @@ class DeviceActionRequest {
     this.place,
     this.selfLanguage,
     this.partnerLanguage,
+    this.queryId,
+    this.fromDate,
+    this.toDate,
     this.requiresConfirmation = false,
   });
 
@@ -69,6 +73,12 @@ class DeviceActionRequest {
   /// For the interpreter: the language codes the person named, if any.
   final String? selfLanguage;
   final String? partnerLanguage;
+
+  /// For a calendar read: the one-use id the server gave this question, and
+  /// the first and last day to look at (calendar days, no time).
+  final String? queryId;
+  final DateTime? fromDate;
+  final DateTime? toDate;
   final bool requiresConfirmation;
 
   /// How long an entry runs when the server does not say.
@@ -76,6 +86,9 @@ class DeviceActionRequest {
 
   /// The longest entry the phone is asked for: one day.
   static const int maxEventMinutes = 1440;
+
+  /// The most days one calendar read may span; the server holds the same limit.
+  static const int maxCalendarDays = 14;
 
   /// Who the call or message is for, as the person named it.
   String get target => contact ?? number ?? '';
@@ -117,7 +130,50 @@ class DeviceActionRequest {
       return moment == null || moment.isUtc ? null : moment;
     }
 
+    // A calendar day ('2026-11-24'), exactly that and a real date.
+    DateTime? calendarDay(String key) {
+      final String? value = field(key);
+      final RegExpMatch? match = value == null
+          ? null
+          : RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+      if (match == null) {
+        return null;
+      }
+      final int year = int.parse(match.group(1)!);
+      final int month = int.parse(match.group(2)!);
+      final int day = int.parse(match.group(3)!);
+      final DateTime moment = DateTime(year, month, day);
+      return moment.year == year && moment.month == month && moment.day == day
+          ? moment
+          : null;
+    }
+
     switch (action) {
+      case 'read_calendar':
+        final String? queryId = field('query_id');
+        final DateTime? first = calendarDay('from_date');
+        final DateTime? last = calendarDay('to_date');
+        if (queryId == null ||
+            queryId.length > 64 ||
+            first == null ||
+            last == null) {
+          return null;
+        }
+        // Counted on UTC dates so a clock change inside the window cannot
+        // make a fortnight look like fifteen days.
+        final int days = DateTime.utc(last.year, last.month, last.day)
+                .difference(DateTime.utc(first.year, first.month, first.day))
+                .inDays +
+            1;
+        return days < 1 || days > maxCalendarDays
+            ? null
+            : DeviceActionRequest(
+                kind: DeviceActionKind.readCalendar,
+                queryId: queryId,
+                fromDate: first,
+                toDate: last,
+                requiresConfirmation: confirm,
+              );
       case 'start_interpreter':
         return DeviceActionRequest(
           kind: DeviceActionKind.startInterpreter,
@@ -232,6 +288,54 @@ class ContactLookup {
   final List<ContactMatch> matches;
 }
 
+/// One calendar entry as the answer needs it: five fields and nothing else.
+///
+/// [start] and [end] are wall-clock moments on the phone's own time zone. An
+/// all-day entry keeps the dates it is on (the calendar stores those as UTC
+/// midnights, which are turned back into the calendar days they mean).
+@immutable
+class CalendarEntry {
+  const CalendarEntry({
+    required this.title,
+    required this.start,
+    required this.end,
+    this.allDay = false,
+    this.location = '',
+  });
+
+  final String title;
+  final DateTime start;
+  final DateTime end;
+  final bool allDay;
+  final String location;
+
+  /// How the server hears it: `YYYY-MM-DDTHH:MM`, no offset.
+  static String wallClock(DateTime moment) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${moment.year.toString().padLeft(4, '0')}-${two(moment.month)}-'
+        '${two(moment.day)}T${two(moment.hour)}:${two(moment.minute)}';
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'title': title,
+        'start': wallClock(start),
+        'end': wallClock(end),
+        'all_day': allDay,
+        'location': location,
+      };
+}
+
+/// Why a calendar read produced what it did.
+enum CalendarLookupStatus { ok, permissionRequired, unavailable }
+
+@immutable
+class CalendarLookup {
+  const CalendarLookup(this.status, [this.entries = const <CalendarEntry>[]]);
+
+  final CalendarLookupStatus status;
+  final List<CalendarEntry> entries;
+}
+
 /// Things only the phone can do, asked for by the Brain.
 ///
 /// The server emits a `device_action` event instead of running a tool: it
@@ -259,6 +363,10 @@ class DeviceActions {
   static const String setTimerMethod = 'setTimer';
   static const String setAlarmMethod = 'setAlarm';
   static const String createEventMethod = 'createEvent';
+  static const String readCalendarMethod = 'readCalendar';
+
+  /// The most entries one read hands back; the phone and the server agree.
+  static const int maxCalendarEntries = 50;
 
   final MethodChannel _channel;
   final bool _supported;
@@ -336,6 +444,7 @@ class DeviceActions {
       case DeviceActionKind.createEvent:
       case DeviceActionKind.createReminder:
       case DeviceActionKind.startInterpreter:
+      case DeviceActionKind.readCalendar:
         return false;
     }
   }
@@ -366,6 +475,77 @@ class DeviceActions {
           'place': request.place ?? '',
         }) ??
         false;
+  }
+
+  /// The entries of the visible calendars for [firstDay] to [lastDay], both
+  /// included, on the phone's own time zone.
+  ///
+  /// Asks the person for the calendar permission when it is not yet held, and
+  /// waits for their answer. Only title, times, all-day flag and place come
+  /// back, soonest first, at most [maxCalendarEntries]. Where there is no
+  /// calendar channel the answer is "unavailable", never an exception.
+  Future<CalendarLookup> readCalendar(DateTime firstDay, DateTime lastDay) async {
+    if (!_supported) {
+      return const CalendarLookup(CalendarLookupStatus.unavailable);
+    }
+    final DateTime begin = DateTime(firstDay.year, firstDay.month, firstDay.day);
+    final DateTime end = DateTime(lastDay.year, lastDay.month, lastDay.day + 1);
+    final Map<Object?, Object?>? reply = await _invoke<Map<Object?, Object?>>(
+      readCalendarMethod,
+      <String, String>{
+        'begin': '${begin.millisecondsSinceEpoch}',
+        'end': '${end.millisecondsSinceEpoch}',
+      },
+    );
+    switch (reply?['status']) {
+      case 'ok':
+        final Object? raw = reply?['entries'];
+        final List<CalendarEntry> entries = <CalendarEntry>[
+          if (raw is List<Object?>)
+            for (final Object? item in raw)
+              if (_calendarEntry(item) case final CalendarEntry entry) entry,
+        ];
+        return CalendarLookup(
+          CalendarLookupStatus.ok,
+          entries.take(maxCalendarEntries).toList(),
+        );
+      case 'permission_required':
+        return const CalendarLookup(CalendarLookupStatus.permissionRequired);
+      default:
+        return const CalendarLookup(CalendarLookupStatus.unavailable);
+    }
+  }
+
+  /// One entry from the native side, or null when it is not usable.
+  static CalendarEntry? _calendarEntry(Object? raw) {
+    if (raw is! Map<Object?, Object?>) {
+      return null;
+    }
+    final Object? begin = raw['begin'];
+    final Object? end = raw['end'];
+    if (begin is! int || end is! int) {
+      return null;
+    }
+    final bool allDay = raw['allDay'] == true;
+    // The calendar stores an all-day entry as UTC midnights; read as local
+    // time they would slide to the wrong day west of Greenwich.
+    DateTime moment(int millis) {
+      if (!allDay) {
+        return DateTime.fromMillisecondsSinceEpoch(millis);
+      }
+      final DateTime utc =
+          DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
+      return DateTime(utc.year, utc.month, utc.day);
+    }
+
+    String text(Object? value) => value is String ? value.trim() : '';
+    return CalendarEntry(
+      title: text(raw['title']),
+      start: moment(begin),
+      end: moment(end),
+      allDay: allDay,
+      location: text(raw['location']),
+    );
   }
 
   /// Phone numbers in the contact book for a spoken [name].

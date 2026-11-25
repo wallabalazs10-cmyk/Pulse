@@ -20,3 +20,7 @@
 <!-- "Set a timer" / "wake me at six" hand the request to the phone's clock app.
      A normal permission: granted at install, never asked of the person. -->
 <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+<!-- Step 2: "what's on my calendar tomorrow?" reads the titles, times and places
+     for the days asked about. Asked at runtime, only after the person has said
+     yes to that question; nothing is written to the calendar. -->
+<uses-permission android:name="android.permission.READ_CALENDAR" />

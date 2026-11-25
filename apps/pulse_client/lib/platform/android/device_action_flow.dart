@@ -223,6 +223,10 @@ class DeviceActionFlow {
         return const DeviceActionResult.failed(
           'Starting the interpreter needs no confirmation.',
         );
+      case DeviceActionKind.readCalendar:
+        return const DeviceActionResult.failed(
+          'Reading the calendar is answered by the conversation, not here.',
+        );
     }
   }
 }

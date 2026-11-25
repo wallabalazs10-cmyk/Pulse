@@ -51,9 +51,27 @@
 //               begin,   are milliseconds since the epoch, worked out by Dart on
 //               end,     the phone's own time zone. true when a calendar app
 //               place)   opened.
+//
+// And one that reads the calendar, for answering a question about the person's
+// schedule (Step 2). Unlike createEvent this needs a permission, READ_CALENDAR,
+// which is asked for when the person has said yes to the question -- not
+// before -- and the call waits for the answer to that dialog.
+//
+//   readCalendar(begin,  {status: "ok", entries: [{title, begin, end, allDay,
+//                end)     location}]} for the window [begin, end) in
+//                         milliseconds since the epoch, or {status:
+//                         "permission_required"} when the person said no to the
+//                         dialog, or {status: "unavailable"}. Only the five
+//                         fields above are read (no notes, attendees, links or
+//                         account), only visible calendars, at most 50
+//                         entries, soonest first, each text one line of at most
+//                         120 characters. An all-day entry's begin and end are
+//                         UTC midnights, as the calendar stores them; Dart
+//                         turns them into dates.
 package com.example.pulse_client
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -69,6 +87,11 @@ class MainActivity : FlutterActivity() {
     private var pendingAssist = false
     private var channel: MethodChannel? = null
     private var deviceChannel: MethodChannel? = null
+
+    // A calendar read waiting on the permission dialog: the window asked for and
+    // the Dart call to answer once the person has chosen.
+    private var pendingCalendarWindow: Pair<Long, Long>? = null
+    private var pendingCalendarResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,6 +153,11 @@ class MainActivity : FlutterActivity() {
                             call.argument<String>("end")?.toLongOrNull(),
                             call.argument<String>("place")
                         )
+                    )
+                    METHOD_READ_CALENDAR -> readCalendar(
+                        call.argument<String>("begin")?.toLongOrNull(),
+                        call.argument<String>("end")?.toLongOrNull(),
+                        result
                     )
                     else -> result.notImplemented()
                 }
@@ -227,6 +255,97 @@ class MainActivity : FlutterActivity() {
         return startSafely(intent)
     }
 
+    /**
+     * Read the calendar for [begin, end) and answer [result], asking for the
+     * permission first when it is not held. The answer to the dialog arrives in
+     * [onRequestPermissionsResult], which finishes the call.
+     */
+    private fun readCalendar(begin: Long?, end: Long?, result: MethodChannel.Result) {
+        if (begin == null || end == null || end <= begin || end - begin > MAX_CALENDAR_WINDOW_MILLIS) {
+            result.success(mapOf("status" to "unavailable"))
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            result.success(queryCalendar(begin, end))
+            return
+        }
+        // A read already waiting on the dialog is answered "no" rather than left
+        // hanging: a Dart call must be answered exactly once.
+        pendingCalendarResult?.success(mapOf("status" to "permission_required"))
+        pendingCalendarResult = result
+        pendingCalendarWindow = begin to end
+        requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), REQUEST_READ_CALENDAR)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_READ_CALENDAR) return
+        val result = pendingCalendarResult ?: return
+        val window = pendingCalendarWindow
+        pendingCalendarResult = null
+        pendingCalendarWindow = null
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (granted && window != null) {
+            result.success(queryCalendar(window.first, window.second))
+        } else {
+            result.success(mapOf("status" to "permission_required"))
+        }
+    }
+
+    /** One line of text, at most [MAX_CALENDAR_TEXT] characters; empty when null. */
+    private fun oneLine(text: String?): String =
+        (text ?: "").replace(Regex("\\s+"), " ").trim().take(MAX_CALENDAR_TEXT)
+
+    /**
+     * The entries of the visible calendars that overlap [begin, end), soonest
+     * first. Recurring entries come out already expanded (the Instances table),
+     * and only the five fields the answer needs are read.
+     */
+    private fun queryCalendar(begin: Long, end: Long): Map<String, Any?> {
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(uri, begin)
+        ContentUris.appendId(uri, end)
+        val projection = arrayOf(
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.EVENT_LOCATION
+        )
+        val entries = mutableListOf<Map<String, Any?>>()
+        return try {
+            val cursor = contentResolver.query(
+                uri.build(),
+                projection,
+                CalendarContract.Instances.VISIBLE + " = 1",
+                null,
+                CalendarContract.Instances.BEGIN + " ASC"
+            ) ?: return mapOf("status" to "unavailable")
+            cursor.use {
+                while (it.moveToNext() && entries.size < MAX_CALENDAR_ENTRIES) {
+                    entries.add(
+                        mapOf(
+                            "title" to oneLine(it.getString(0)),
+                            "begin" to it.getLong(1),
+                            "end" to it.getLong(2),
+                            "allDay" to (it.getInt(3) == 1),
+                            "location" to oneLine(it.getString(4))
+                        )
+                    )
+                }
+            }
+            mapOf("status" to "ok", "entries" to entries)
+        } catch (e: SecurityException) {
+            mapOf("status" to "permission_required")
+        } catch (e: Exception) {
+            mapOf("status" to "unavailable")
+        }
+    }
+
     private fun startSafely(intent: Intent): Boolean =
         try {
             startActivity(intent)
@@ -278,8 +397,15 @@ class MainActivity : FlutterActivity() {
         const val METHOD_SET_TIMER = "setTimer"
         const val METHOD_SET_ALARM = "setAlarm"
         const val METHOD_CREATE_EVENT = "createEvent"
+        const val METHOD_READ_CALENDAR = "readCalendar"
         const val MAX_TIMER_SECONDS = 86400
         const val REQUEST_READ_CONTACTS = 4101
         const val MAX_CONTACT_MATCHES = 8
+        const val REQUEST_READ_CALENDAR = 4102
+        const val MAX_CALENDAR_ENTRIES = 50
+        const val MAX_CALENDAR_TEXT = 120
+
+        // A little over the 14 days the server allows, for a day with a clock change.
+        const val MAX_CALENDAR_WINDOW_MILLIS = 15L * 24 * 60 * 60 * 1000
     }
 }

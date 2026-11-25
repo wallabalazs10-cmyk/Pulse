@@ -130,21 +130,55 @@ class PulseApiClient {
     required String conversationId,
     required String text,
     required String turnId,
-  }) async* {
-    final Uri uri = Uri.parse(
-      '${_config.apiBaseUrl}/v1/conversations/$conversationId/turns/stream',
-    );
+  }) =>
+      _eventStream(
+        '/v1/conversations/$conversationId/turns/stream',
+        <String, Object?>{
+          'text': text,
+          'turn_id': turnId,
+          'local_time': localTimeStamp(_now()),
+        },
+      );
+
+  /// The second request of a calendar question: what the phone found, sent so
+  /// the server can answer from it (Step 2).
+  ///
+  /// [queryId] is the one-use id the server put in its `read_calendar` request.
+  /// [status] is `ok`, `denied`, `cancelled`, `permission_required` or
+  /// `unavailable`; [entries] is empty unless it is `ok`. The server uses them
+  /// for one answer and stores nothing, so there is nothing to retry or replay
+  /// here: the stream is the whole of it.
+  Stream<ConversationEvent> streamDeviceResult({
+    required String conversationId,
+    required String queryId,
+    required String status,
+    List<CalendarEntry> entries = const <CalendarEntry>[],
+  }) =>
+      _eventStream(
+        '/v1/conversations/$conversationId/device-results/stream',
+        <String, Object?>{
+          'query_id': queryId,
+          'status': status,
+          'entries': <Map<String, Object?>>[
+            for (final CalendarEntry entry in entries) entry.toJson(),
+          ],
+          'local_time': localTimeStamp(_now()),
+        },
+      );
+
+  /// POSTs [body] to [path] and decodes the server-sent events that come back.
+  Stream<ConversationEvent> _eventStream(
+    String path,
+    Map<String, Object?> body,
+  ) async* {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}$path');
 
     final http.Request request = http.Request('POST', uri)
       ..headers.addAll(<String, String>{
         ...await _headers(),
         'accept': 'text/event-stream',
       })
-      ..body = jsonEncode(<String, Object?>{
-        'text': text,
-        'turn_id': turnId,
-        'local_time': localTimeStamp(_now()),
-      });
+      ..body = jsonEncode(body);
 
     late final http.StreamedResponse response;
     try {

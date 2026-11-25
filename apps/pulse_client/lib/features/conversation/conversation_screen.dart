@@ -131,6 +131,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 onPlace: (ReminderDestination destination) => ref
                     .read(conversationControllerProvider.notifier)
                     .placePendingReminder(destination),
+                onReadCalendar: ({required bool always}) => ref
+                    .read(conversationControllerProvider.notifier)
+                    .allowPendingCalendar(always: always),
               ),
             if (state.errorMessage != null)
               _Banner(

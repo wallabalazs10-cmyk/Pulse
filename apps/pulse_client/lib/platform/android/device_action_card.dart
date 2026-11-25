@@ -13,6 +13,7 @@ class DeviceActionCard extends StatelessWidget {
     required this.onConfirm,
     required this.onCancel,
     this.onPlace,
+    this.onReadCalendar,
     this.now,
     super.key,
   });
@@ -25,6 +26,10 @@ class DeviceActionCard extends StatelessWidget {
   /// card has no way to be answered, so the screens always pass it.
   final void Function(ReminderDestination destination)? onPlace;
 
+  /// A calendar question's answer: look this once, or always. Without it the
+  /// card could only say no, so the screens always pass it.
+  final void Function({required bool always})? onReadCalendar;
+
   /// The person's own clock, for deciding whether the clock buttons apply.
   final DateTime Function()? now;
 
@@ -34,6 +39,9 @@ class DeviceActionCard extends StatelessWidget {
     final DeviceActionRequest request = pending.request;
     if (request.kind == DeviceActionKind.createReminder) {
       return _reminder(context, colors, request);
+    }
+    if (request.kind == DeviceActionKind.readCalendar) {
+      return _calendarRead(context, colors, request);
     }
     final bool isCall = request.kind == DeviceActionKind.call;
     final String title = isCall
@@ -152,6 +160,77 @@ class DeviceActionCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// A question about the schedule: may Pulse look at the calendar for these
+  /// days? Says plainly where the entries go, because that is the whole of what
+  /// the person is agreeing to.
+  Widget _calendarRead(
+    BuildContext context,
+    ColorScheme colors,
+    DeviceActionRequest request,
+  ) {
+    final DateTime? first = request.fromDate;
+    final DateTime? last = request.toDate;
+    final String days = first == null || last == null
+        ? ''
+        : (first == last
+            ? _day(first)
+            : '${_day(first)} to ${_day(last)}');
+    return Container(
+      key: const Key('device-action-card'),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'Look at your calendar?',
+            key: const Key('device-action-calendar-title'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(days, key: const Key('device-action-calendar-days')),
+          const SizedBox(height: 8),
+          const Text(
+            'The titles, times and places for these days go to Pulse\'s AI '
+            'model for this one answer. They are not stored.',
+            key: Key('device-action-calendar-note'),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: <Widget>[
+              TextButton(
+                key: const Key('device-action-cancel'),
+                onPressed: onCancel,
+                child: const Text('No'),
+              ),
+              OutlinedButton(
+                key: const Key('device-action-calendar-always'),
+                onPressed: () => onReadCalendar?.call(always: true),
+                child: const Text('Always allow'),
+              ),
+              FilledButton(
+                key: const Key('device-action-calendar-once'),
+                onPressed: () => onReadCalendar?.call(always: false),
+                child: const Text('Allow once'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _day(DateTime day) {
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${day.year}-${two(day.month)}-${two(day.day)}';
   }
 
   static String _moment(DateTime start) {
