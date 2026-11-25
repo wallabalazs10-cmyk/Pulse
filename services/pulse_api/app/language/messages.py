@@ -177,6 +177,40 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Where should I put {title}, {when}? In your calendar, or in the clock?",
         "hu": "Hová tegyem: {title}, {when}? Naptárba, vagy az órába?",
     },
+    # Reading the calendar: asked first when the person has not allowed it for
+    # good, said plainly when they have.
+    "reading_calendar": {
+        "en": "Checking your calendar ({when}).",
+        "hu": "Megnézem a naptárad ({when}).",
+    },
+    "asking_calendar_read": {
+        "en": "May I look at your calendar ({when})?",
+        "hu": "Megnézhetem a naptárad ({when})?",
+    },
+    "window_day": {
+        "en": "{weekday}, {month} {day}",
+        "hu": "{month} {day}., {weekday}",
+    },
+    "window_range": {
+        "en": "from {start} to {end}",
+        "hu": "{start} és {end} között",
+    },
+    "calendar_declined": {
+        "en": "All right, I won't look.",
+        "hu": "Rendben, nem nézem meg.",
+    },
+    "calendar_blocked": {
+        "en": "The phone did not allow reading the calendar. You can allow it in the phone's settings.",
+        "hu": "A telefon nem engedte a naptár olvasását. A telefon beállításaiban engedélyezheted.",
+    },
+    "calendar_unavailable": {
+        "en": "I can't reach the calendar on this phone.",
+        "hu": "Nem érem el a naptárat ezen a telefonon.",
+    },
+    "calendar_expired": {
+        "en": "That calendar request has expired. Ask again.",
+        "hu": "Ez a naptárkérés lejárt. Kérdezd meg újra.",
+    },
     "event_when": {
         "en": "{weekday}, {month} {day} at {time}",
         "hu": "{month} {day}., {weekday} {time}",

@@ -121,6 +121,15 @@ SET_ALARM_ACTION: Final = "set_alarm"
 #: out from the person's own clock (``ExecutionContext.local_time``).
 CREATE_EVENT_ACTION: Final = "create_event"
 CREATE_REMINDER_ACTION: Final = "create_reminder"
+
+#: Reading the person's calendar to answer a question about their schedule.
+#: Unlike every other device action this one comes *back*: the phone reads
+#: the entries for the asked window and sends them in a second request, which
+#: is answered from them and never stored. The window is two absolute local
+#: dates (inclusive) the extractor worked out from the person's own clock.
+READ_CALENDAR_ACTION: Final = "read_calendar"
+DEVICE_FROM_DATE_KIND: Final = "device.from_date"
+DEVICE_TO_DATE_KIND: Final = "device.to_date"
 DEVICE_TITLE_KIND: Final = "device.title"
 DEVICE_DATE_KIND: Final = "device.date"
 DEVICE_DURATION_KIND: Final = "device.duration_minutes"

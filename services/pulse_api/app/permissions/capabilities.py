@@ -82,7 +82,11 @@ CAPABILITY_PURPOSES: Final[dict[Capability, str]] = {
         "Remember things across conversations. Every memory can be inspected, edited and deleted."
     ),
     Capability.FILES: "Read files you explicitly share with Pulse.",
-    Capability.CALENDAR: "Read your calendar to answer questions about your schedule.",
+    Capability.CALENDAR: (
+        "Read your calendar to answer questions about your schedule. Only the "
+        "titles, times and places for the days you ask about are read, and "
+        "they are sent to the AI model for that one answer; they are not stored."
+    ),
     Capability.CONTACTS: "Recognise people you mention by name.",
     Capability.LOCATION: "Answer questions that depend on where you are.",
     Capability.NOTIFICATIONS: "Deliver reminders you have asked for.",

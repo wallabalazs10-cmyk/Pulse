@@ -30,9 +30,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Final
+from uuid import uuid4
 
 from app.brain import routing
 from app.brain.errors import (
@@ -63,6 +64,7 @@ from app.brain.intent import (
     DEVICE_CONTACT_KIND,
     DEVICE_DATE_KIND,
     DEVICE_DURATION_KIND,
+    DEVICE_FROM_DATE_KIND,
     DEVICE_HOUR_KIND,
     DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
@@ -72,7 +74,9 @@ from app.brain.intent import (
     DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
     DEVICE_TITLE_KIND,
+    DEVICE_TO_DATE_KIND,
     OPEN_APP_ACTION,
+    READ_CALENDAR_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
     SET_TIMER_ACTION,
@@ -622,6 +626,13 @@ class BrainOrchestrator:
         claim. The reply is deterministic: "opening" for an app, a question
         for anything that reaches another person.
         """
+        if request.action == READ_CALENDAR_ACTION:
+            async for event in self._request_calendar_read(
+                request, intent, context, machine, trace
+            ):
+                yield event
+            return
+
         machine.transition(BrainState.ACTION_CONFIRMATION)
         trace.record(
             machine.state,
@@ -647,6 +658,75 @@ class BrainOrchestrator:
         trace.record(machine.state, "ASSEMBLE_DEVICE_ACTION_RESPONSE")
         yield response_started(context.trace_id, response_mode=intent.response_mode.value)
         yield text_delta(context.trace_id, request.reply(context.language))
+        machine.transition(BrainState.COMPLETE)
+        yield response_completed(context.trace_id, state=machine.state.value)
+
+    async def _request_calendar_read(
+        self,
+        request: DeviceRequest,
+        intent: Intent,
+        context: ExecutionContext,
+        machine: StateMachine,
+        trace: DecisionTrace,
+    ) -> AsyncIterator[BrainEvent]:
+        """Ask the phone to read the calendar for one window, or say why not.
+
+        The calendar permission decides *how*, never whether the person is in
+        control: allowed for good, the phone reads straight away; never set,
+        the phone puts the question to the person first and reads nothing
+        until they say yes (the default, and fail-closed); denied or paused,
+        nothing is asked of the phone at all and the person is told how to
+        turn it on. Nothing from the calendar exists yet at this point -- the
+        entries come back in a second request, and are answered from there.
+        """
+        decision = await self._permissions.check(Capability.CALENDAR)
+        if not decision.allowed and decision.reason is not DecisionReason.NOT_GRANTED:
+            trace.record(
+                machine.state,
+                "PERMISSION_DENIED",
+                capability=Capability.CALENDAR.value,
+                reason=decision.reason.value,
+            )
+            machine.transition(BrainState.RESPONSE_GENERATION)
+            trace.record(machine.state, "PERMISSION_EXPLANATION")
+            yield response_started(context.trace_id, response_mode=intent.response_mode.value)
+            yield text_delta(
+                context.trace_id, _permission_message(frozenset({Capability.CALENDAR}))
+            )
+            machine.transition(BrainState.COMPLETE)
+            yield response_completed(
+                context.trace_id,
+                state=machine.state.value,
+                missing_permissions=[Capability.CALENDAR.value],
+            )
+            return
+
+        ask = not decision.allowed
+        asked = replace(
+            request,
+            arguments={**request.arguments, "query_id": uuid4().hex},
+            requires_confirmation=ask,
+        )
+        machine.transition(BrainState.ACTION_CONFIRMATION)
+        trace.record(
+            machine.state,
+            "CALENDAR_READ_ASKED_ON_DEVICE" if ask else "CALENDAR_READ_ALLOWED",
+            capability=Capability.CALENDAR.value,
+        )
+        machine.transition(BrainState.EXECUTION)
+        trace.record(machine.state, "DEVICE_ACTION_REQUESTED", action=asked.action)
+        yield device_action(
+            context.trace_id,
+            action=asked.action,
+            requires_confirmation=asked.requires_confirmation,
+            **asked.arguments,
+        )
+        machine.transition(BrainState.VERIFICATION)
+        trace.record(machine.state, "DEVICE_ACTION_VERIFIED_ON_DEVICE", action=asked.action)
+        machine.transition(BrainState.RESPONSE_GENERATION)
+        trace.record(machine.state, "ASSEMBLE_DEVICE_ACTION_RESPONSE")
+        yield response_started(context.trace_id, response_mode=intent.response_mode.value)
+        yield text_delta(context.trace_id, asked.reply(context.language))
         machine.transition(BrainState.COMPLETE)
         yield response_completed(context.trace_id, state=machine.state.value)
 
@@ -819,6 +899,14 @@ class DeviceRequest:
                 title=self.arguments["title"],
                 when=_spoken_moment(self.arguments["start"], language),
             )
+        if self.action == READ_CALENDAR_ACTION:
+            return message(
+                "asking_calendar_read" if self.requires_confirmation else "reading_calendar",
+                language,
+                when=_spoken_window(
+                    self.arguments["from_date"], self.arguments["to_date"], language
+                ),
+            )
         if self.action == SET_TIMER_ACTION:
             return message(
                 "setting_timer",
@@ -863,6 +951,8 @@ def _device_request(
         return _event_request(values, context.local_time if context is not None else None)
     if action == CREATE_REMINDER_ACTION:
         return _reminder_request(values, context.local_time if context is not None else None)
+    if action == READ_CALENDAR_ACTION:
+        return _calendar_request(values, context.local_time if context is not None else None)
     if action == START_INTERPRETER_ACTION:
         return _interpreter_request(values)
     if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
@@ -963,6 +1053,59 @@ def _reminder_request(values: dict[str, str], now: datetime | None) -> DeviceReq
         return None
     arguments = {"title": event.arguments["title"], "start": event.arguments["start"]}
     return DeviceRequest(CREATE_REMINDER_ACTION, arguments, requires_confirmation=True)
+
+
+#: How far a calendar question may reach, on the person's own clock. A week
+#: back and a quarter ahead cover "what did I have on Tuesday" and "am I free
+#: in January"; two weeks at most keeps what leaves the phone small.
+CALENDAR_WINDOW_MAX_DAYS: Final = 14
+CALENDAR_LOOKBACK_DAYS: Final = 7
+CALENDAR_LOOKAHEAD_DAYS: Final = 90
+
+
+def _calendar_request(values: dict[str, str], now: datetime | None) -> DeviceRequest | None:
+    """Reading the calendar for a window, or ``None`` when the window is unsound.
+
+    The phone is handed exactly this window, so it is checked again whatever
+    the extractor already did: two real dates, in order, at most two weeks
+    long, starting no more than a week ago nor more than a quarter ahead --
+    all on the person's *own* clock. With no local time there is no way to tell
+    what "tomorrow" meant, so there is no read.
+    """
+    if now is None:
+        return None
+    try:
+        first = date.fromisoformat(values.get(DEVICE_FROM_DATE_KIND, ""))
+        last = date.fromisoformat(values.get(DEVICE_TO_DATE_KIND, ""))
+    except ValueError:
+        return None
+    today = now.date()
+    if first > last or (last - first).days + 1 > CALENDAR_WINDOW_MAX_DAYS:
+        return None
+    if first < today - timedelta(days=CALENDAR_LOOKBACK_DAYS):
+        return None
+    if first > today + timedelta(days=CALENDAR_LOOKAHEAD_DAYS):
+        return None
+    arguments = {"from_date": first.isoformat(), "to_date": last.isoformat()}
+    return DeviceRequest(READ_CALENDAR_ACTION, arguments, requires_confirmation=False)
+
+
+def _spoken_window(first: str, last: str, language: str | None) -> str:
+    """A calendar window ("2026-11-24", "2026-11-26") as dates in words."""
+
+    def day(text: str) -> str:
+        moment = date.fromisoformat(text)
+        return message(
+            "window_day",
+            language,
+            weekday=message(f"weekday_{moment.weekday()}", language),
+            month=message(f"month_{moment.month}", language),
+            day=str(moment.day),
+        )
+
+    if first == last:
+        return day(first)
+    return message("window_range", language, start=day(first), end=day(last))
 
 
 def _spoken_moment(start: str, language: str | None) -> str:

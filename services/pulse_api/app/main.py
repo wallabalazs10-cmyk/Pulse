@@ -50,6 +50,7 @@ from app.auth.tokens import AccessTokenVerifier
 from app.common.config import SERVICE_NAME, SERVICE_VERSION, ConfigurationError, get_settings
 from app.common.database import Database, DatabaseNotConfiguredError
 from app.common.env_registry import missing_required
+from app.conversation.calendar_read import CalendarQueryRegistry
 from app.conversation.streams import StreamRegistry
 from app.embedding_gateway.gateway import build_embedding_gateway
 from app.knowledge.gateway import build_knowledge_gateway
@@ -158,6 +159,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Per process. A cancel arriving at another replica cannot find the
     # stream -- a known limit of the current single-instance deployment.
     app.state.stream_registry = StreamRegistry()
+    # Calendar reads the phone has been asked for and has not yet answered.
+    # Per process for the same reason, and held in memory only: it never holds
+    # the calendar itself, just which question is waiting for which answer.
+    app.state.calendar_queries = CalendarQueryRegistry()
 
     # Speech providers, chosen by configuration. An unconfigured provider
     # yields the null implementation, which raises rather than returning an

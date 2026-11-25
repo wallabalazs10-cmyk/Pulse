@@ -100,6 +100,7 @@ def get_conversation_service(request: Request) -> ConversationService:
         get_model_gateway(request),
         get_embedding_gateway(request),
         get_knowledge_gateway(request),
+        calendar_queries=getattr(request.app.state, "calendar_queries", None),
     )
 
 

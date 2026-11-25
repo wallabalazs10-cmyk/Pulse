@@ -28,9 +28,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -40,9 +40,10 @@ from app.brain.events import (
     EventType,
     error,
     response_completed,
+    response_started,
     text_delta,
 )
-from app.brain.intent import ExecutionContext, ResponseMode
+from app.brain.intent import READ_CALENDAR_ACTION, ExecutionContext, ResponseMode
 from app.brain.orchestrator import BrainOrchestrator, BrainPorts
 from app.brain.states import BrainState
 from app.common.database import AuthenticatedSession, Database
@@ -51,9 +52,14 @@ from app.context.resolver import (
     SessionScopedContextResolver,
 )
 from app.conversation.brain_port import BrainConversationPort
+from app.conversation.calendar_read import (
+    CalendarQueryRegistry,
+    build_request,
+    clean_entries,
+)
 from app.conversation.completion import TurnCompletion, assistant_turn_id_for
 from app.conversation.extraction import ModelIntentExtractor
-from app.conversation.generation import ModelResponseGenerator
+from app.conversation.generation import SYSTEM_PROMPT, ModelResponseGenerator
 from app.conversation.repository import (
     ASSISTANT_ROLE,
     USER_ROLE,
@@ -71,6 +77,7 @@ from app.memory.errors import MemoryNotFoundError, MemoryPermissionError
 from app.memory.indexing import schedule_index_after_commit
 from app.memory.service import MemoryService
 from app.model_gateway.gateway import ModelGateway
+from app.permissions.capabilities import Capability, DecisionReason
 from app.permissions.service import PermissionCenter
 from app.telemetry.logging import log_event
 from app.telemetry.metrics import (
@@ -105,6 +112,32 @@ class TurnRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class DeviceResult:
+    """What the phone found when the server asked it to read the calendar.
+
+    ``entries`` are the phone's own words about the person's schedule. They are
+    passed straight to one model call and never stored; see
+    :mod:`app.conversation.calendar_read`.
+    """
+
+    conversation_id: UUID
+    query_id: str
+    status: str
+    entries: tuple[Mapping[str, Any], ...] = ()
+    language: str | None = None
+    local_time: datetime | None = None
+
+
+#: What the person is told when the phone did not bring the calendar back.
+_CALENDAR_REFUSALS: dict[str, str] = {
+    "denied": "calendar_declined",
+    "cancelled": "calendar_declined",
+    "permission_required": "calendar_blocked",
+    "unavailable": "calendar_unavailable",
+}
+
+
+@dataclass(frozen=True, slots=True)
 class TurnResult:
     """A non-streaming turn outcome."""
 
@@ -119,6 +152,7 @@ class ConversationService:
     """Runs turns. Owns ordering, streaming lifecycle and persistence rules."""
 
     __slots__ = (
+        "_calendar_queries",
         "_database",
         "_embeddings",
         "_gateway",
@@ -134,7 +168,9 @@ class ConversationService:
         knowledge: KnowledgeGateway | None = None,
         *,
         history_window: int = HISTORY_WINDOW,
+        calendar_queries: CalendarQueryRegistry | None = None,
     ) -> None:
+        self._calendar_queries = calendar_queries
         self._database = database
         self._gateway = gateway
         self._embeddings = embeddings
@@ -270,6 +306,7 @@ class ConversationService:
             try:
                 async for event in brain.stream(request.text, context):
                     completion.observe(event)
+                    self._note_calendar_request(user_id, request.conversation_id, event)
 
                     if not first_token_recorded and event.type is EventType.TEXT_DELTA:
                         # Measured at the first token the user could actually
@@ -322,6 +359,100 @@ class ConversationService:
                 language=request.language,
                 turn_id=assistant_turn_id,
             )
+
+    def _note_calendar_request(
+        self, user_id: UUID, conversation_id: UUID, event: BrainEvent
+    ) -> None:
+        """Remember a calendar read the phone has just been asked to do.
+
+        The second request (:meth:`answer_device_result`) is accepted only for a
+        query registered here, once, for this person and this conversation.
+        """
+        if self._calendar_queries is None or event.type is not EventType.DEVICE_ACTION:
+            return
+        payload = event.payload
+        if payload.get("action") != READ_CALENDAR_ACTION:
+            return
+        try:
+            first = date.fromisoformat(str(payload["from_date"]))
+            last = date.fromisoformat(str(payload["to_date"]))
+            query_id = str(payload["query_id"])
+        except (KeyError, ValueError):
+            return
+        self._calendar_queries.register(user_id, query_id, conversation_id, first, last)
+
+    async def answer_device_result(
+        self, user_id: UUID, result: DeviceResult, *, request_id: UUID | None = None
+    ) -> AsyncIterator[BrainEvent]:
+        """Answer a calendar question from what the phone read -- the second leg.
+
+        **Nothing is persisted**: not the entries, not the answer. The history
+        keeps only the short line of the first leg. That is deliberate (the
+        person's schedule is not something Pulse keeps), and the cost is stated
+        rather than hidden: the answer is not in the transcript afterwards.
+
+        The query must be one this person was just given, for this conversation,
+        and is spent by being read -- a replay finds nothing. Whatever the phone
+        sends is validated again (:func:`clean_entries`); the permission is
+        checked again too, because the person may have changed it in between.
+        """
+        trace_id = str(request_id or uuid4())
+        language = result.language
+        pending = (
+            self._calendar_queries.take(user_id, result.query_id, result.conversation_id)
+            if self._calendar_queries is not None
+            else None
+        )
+        if pending is None:
+            yield error(
+                trace_id, ErrorCode.VALIDATION_ERROR, message("calendar_expired", language)
+            )
+            return
+
+        refusal = _CALENDAR_REFUSALS.get(result.status)
+        if refusal is None and result.status != "ok":
+            refusal = "calendar_unavailable"
+        if refusal is None:
+            decision: Any = await _SessionScopedPermissions(self._database, user_id).check(
+                Capability.CALENDAR
+            )
+            if not decision.allowed and decision.reason is not DecisionReason.NOT_GRANTED:
+                refusal = "calendar_blocked"
+        if refusal is not None:
+            log_event(logger, "calendar.not_answered", outcome=result.status)
+            yield response_started(trace_id, response_mode=ResponseMode.TEXT.value)
+            yield text_delta(trace_id, message(refusal, language))
+            yield response_completed(trace_id, state=BrainState.COMPLETE.value)
+            return
+
+        async with self._database.authenticated_session(user_id) as session:
+            turns = await ConversationRepository(session).list_recent_turns(
+                result.conversation_id, limit=self._history_window or 1
+            )
+            if language is None:
+                language = await _profile_language(session)
+        question = next((turn.content for turn in reversed(turns) if turn.role == USER_ROLE), None)
+        if question is None:
+            yield error(
+                trace_id, ErrorCode.VALIDATION_ERROR, message("calendar_expired", language)
+            )
+            return
+
+        entries = clean_entries(result.entries, pending.first_day, pending.last_day)
+        # A count and nothing else: titles and places never reach a log.
+        log_event(logger, "calendar.answering", count=len(entries))
+        model_request = build_request(
+            system_prompt=SYSTEM_PROMPT,
+            question=question,
+            entries=entries,
+            first_day=pending.first_day,
+            last_day=pending.last_day,
+            now=result.local_time,
+        )
+        async for event in self._gateway.stream_events(
+            model_request, trace_id, response_mode=ResponseMode.TEXT.value
+        ):
+            yield event
 
     async def _recover_reply(
         self,
@@ -517,6 +648,14 @@ async def _user_language(session: AuthenticatedSession, request: TurnRequest) ->
         return None
 
 
+async def _profile_language(session: AuthenticatedSession) -> str | None:
+    """The saved language preference, or ``None`` when it cannot be read."""
+    try:
+        return await LanguageService(session).get_preference()
+    except Exception:  # fallback by design: a missing preference is not an error
+        return None
+
+
 def _recovered_events(trace_id: str, reply: str) -> tuple[BrainEvent, ...]:
     """The three events a recovered reply is streamed as (D1 / D2')."""
     return (
@@ -655,6 +794,7 @@ __all__ = [
     "HISTORY_WINDOW",
     "SAVED_PREFIX",
     "ConversationService",
+    "DeviceResult",
     "TurnRequest",
     "TurnResult",
     "saved_reply",

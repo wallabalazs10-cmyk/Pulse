@@ -70,6 +70,10 @@ class UntrustedSource(StrEnum):
     """A file the person handed to Pulse (M14). Their file, but written by
     someone else: a contract, a forwarded PDF, a web page saved as Word."""
 
+    CALENDAR = "CALENDAR"
+    """The person's calendar entries, read on their phone for one answer. Their
+    calendar, but the titles are written by whoever sent the invitation."""
+
 
 class InjectionSignal(StrEnum):
     """What a scan found. Reported for telemetry, never used to block."""

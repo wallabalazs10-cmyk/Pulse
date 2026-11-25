@@ -22,6 +22,7 @@ carries a user id, and a structural test asserts none ever gains one.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -30,10 +31,11 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_conversation_service, get_current_user_id
 from app.api.sse import SSE_HEADERS, SSE_MEDIA_TYPE, encode_stream
+from app.conversation.calendar_read import MAX_ENTRIES
 from app.conversation.errors import ConversationNotFoundError
 from app.conversation.local_time import MAX_LOCAL_TIME_LENGTH, parse_local_time
 from app.conversation.repository import Conversation, Turn
-from app.conversation.service import ConversationService, TurnRequest
+from app.conversation.service import ConversationService, DeviceResult, TurnRequest
 from app.conversation.streams import StreamRegistry
 
 router = APIRouter(tags=["conversations"])
@@ -76,6 +78,30 @@ class CreateTurnRequest(BaseModel):
     unusable simply leaves the turn without a date to work from.
     """
     turn_id: UUID | None = None
+
+
+class CalendarEntryBody(BaseModel):
+    """One calendar entry as the phone read it: five fields, nothing else.
+
+    Lengths are bounded here as well as trimmed later, so an oversized body is
+    refused before it is read at all. Extra fields are ignored, never kept.
+    """
+
+    title: str = Field(default="", max_length=500)
+    start: str = Field(max_length=40)
+    end: str | None = Field(default=None, max_length=40)
+    all_day: bool = False
+    location: str = Field(default="", max_length=500)
+
+
+class DeviceResultRequest(BaseModel):
+    """What the phone found when asked to read the calendar (the second leg)."""
+
+    query_id: str = Field(min_length=1, max_length=64)
+    status: Literal["ok", "denied", "cancelled", "permission_required", "unavailable"]
+    entries: list[CalendarEntryBody] = Field(default_factory=list, max_length=MAX_ENTRIES)
+    language: str | None = Field(default=None, max_length=35)
+    local_time: str | None = Field(default=None, max_length=MAX_LOCAL_TIME_LENGTH)
 
 
 class TurnResultResponse(BaseModel):
@@ -271,6 +297,54 @@ async def stream_turn(
                 if cancelled.is_set():
                     # Stop emitting immediately. The generator's own cleanup
                     # runs on close, so no assistant turn is written.
+                    break
+                yield frame
+        finally:
+            registry.release(user_id, request_id)
+
+    return StreamingResponse(
+        events(),  # type: ignore[arg-type]
+        media_type=SSE_MEDIA_TYPE,
+        headers={**SSE_HEADERS, "X-Request-Id": str(request_id)},
+    )
+
+
+@router.post(
+    "/v1/conversations/{conversation_id}/device-results/stream",
+    summary="Answer from what the phone read, and stream the reply",
+    response_class=StreamingResponse,
+)
+async def stream_device_result(
+    conversation_id: UUID,
+    payload: DeviceResultRequest,
+    request: Request,
+    user_id: UUID = Depends(get_current_user_id),
+    service: ConversationService = Depends(get_conversation_service),
+) -> StreamingResponse:
+    """The second leg of a calendar question.
+
+    The body is the person's own schedule for the days they asked about. It is
+    used for one model call and then gone: nothing here writes it, logs it or
+    stores the answer. See :mod:`app.conversation.calendar_read`.
+    """
+    request_id = uuid4()
+    registry: StreamRegistry = request.app.state.stream_registry
+    cancelled = registry.register(user_id, request_id)
+
+    result = DeviceResult(
+        conversation_id=conversation_id,
+        query_id=payload.query_id,
+        status=payload.status,
+        entries=tuple(entry.model_dump() for entry in payload.entries),
+        language=payload.language,
+        local_time=parse_local_time(payload.local_time),
+    )
+
+    async def events() -> object:
+        try:
+            source = service.answer_device_result(user_id, result, request_id=request_id)
+            async for frame in encode_stream(source):
+                if cancelled.is_set():
                     break
                 yield frame
         finally:

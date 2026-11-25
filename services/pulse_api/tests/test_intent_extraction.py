@@ -640,3 +640,50 @@ async def test_malformed_and_recovered_answers_are_counted_without_their_content
     assert events[1][1].get("count") == 2
     for _, fields in events:
         assert set(fields) <= {"count", "level"}
+
+
+# ---------------------------------------------------------------------------
+# An app the model could not name
+# ---------------------------------------------------------------------------
+def _open_app(app: Any) -> Intent:
+    document = {
+        "request_types": ["ACTION", "CONVERSATION"],
+        "confidence": "HIGH",
+        "action": {"app": app},
+    }
+    return extraction_module._intent_from(document, default_intent("x"))
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "<UNKNOWN>",
+        "<unknown>",
+        "<anything at all>",
+        "unknown",
+        "UNKNOWN",
+        "None",
+        "null",
+        "N/A",
+        "n/a",
+        "[none]",
+        "(unknown)",
+        " ismeretlen ",
+        "nincs",
+        "undefined",
+    ],
+)
+def test_a_placeholder_is_not_an_app_to_open(placeholder: str) -> None:
+    """"I don't know" in the app field must ask which app, not open one called that."""
+    intent = _open_app(placeholder)
+
+    assert RequestType.ACTION not in intent.request_types
+    assert all(entity.kind != "device.app" for entity in intent.entities)
+
+
+@pytest.mark.parametrize("name", ["Maps", "Térkép", "Google Maps", "Notes", "Unknown Pleasures"])
+def test_a_real_app_name_still_opens(name: str) -> None:
+    intent = _open_app(name)
+
+    assert RequestType.ACTION in intent.request_types
+    assert Entity("device.app", name) in intent.entities

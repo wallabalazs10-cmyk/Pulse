@@ -39,6 +39,7 @@ from app.brain.intent import (
     DEVICE_CONTACT_KIND,
     DEVICE_DATE_KIND,
     DEVICE_DURATION_KIND,
+    DEVICE_FROM_DATE_KIND,
     DEVICE_HOUR_KIND,
     DEVICE_MINUTE_KIND,
     DEVICE_NUMBER_KIND,
@@ -48,7 +49,9 @@ from app.brain.intent import (
     DEVICE_SELF_LANGUAGE_KIND,
     DEVICE_TEXT_KIND,
     DEVICE_TITLE_KIND,
+    DEVICE_TO_DATE_KIND,
     OPEN_APP_ACTION,
+    READ_CALENDAR_ACTION,
     SEND_MESSAGE_ACTION,
     SET_ALARM_ACTION,
     SET_TIMER_ACTION,
@@ -113,6 +116,13 @@ MAX_MESSAGE_TEXT_LENGTH: Final = 1000
 #: Longest app name accepted from the model (the entity kind and the action
 #: name live in ``app.brain.intent``, where the orchestrator reads them).
 MAX_APP_NAME_LENGTH: Final = 80
+
+#: What the model writes in the app field when it has no app to name. It is
+#: an answer of "I don't know", not an app, and opening "<UNKNOWN>" would send
+#: the phone off after something that does not exist instead of asking which app.
+NO_APP_PLACEHOLDERS: Final[frozenset[str]] = frozenset(
+    {"unknown", "none", "null", "n/a", "na", "undefined", "ismeretlen", "nincs"}
+)
 
 #: Bounds for a timer or alarm. A timer is at most a day, which is also the most
 #: the Android clock accepts; a label is a few words.
@@ -255,6 +265,13 @@ EXTRACTION_PROMPT: Final = (
     "'Emlékeztető' (in English 'Reminder'), never empty. Fill event or "
     "clock, never both.\n"
     "Other requests to do things on the phone are CLARIFICATION for now.\n"
+    "SCHEDULE QUESTION -- asking what is in their own calendar, or whether "
+    "they are free at some time. For example: 'Mi van holnap a naptáramban?' / "
+    "'Ráérek pénteken délután?' / 'What is on my calendar next week?' Use "
+    "ACTION and fill only schedule.from_date and schedule.to_date, both "
+    "YYYY-MM-DD, worked out from the local time line: the first and the last "
+    "day to look at (the same day for a single day, at most 14 days). This "
+    "only reads the calendar, so leave event and clock out.\n"
     "SUMMARY -- asking Pulse to summarise, recap or report on what was "
     "discussed with it or what they told it, over some recent period. For "
     "example: 'Mi volt a mai beszélgetésünk lényege?' / 'Summarise my notes "
@@ -439,6 +456,22 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
                 "partner_language": {
                     "type": "string",
                     "description": "The other person's language, two letters ('en').",
+                },
+            },
+        },
+        "schedule": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": "Only for a schedule question: the days to look at.",
+            "required": ["from_date", "to_date"],
+            "properties": {
+                "from_date": {
+                    "type": "string",
+                    "description": "The first day to look at, YYYY-MM-DD.",
+                },
+                "to_date": {
+                    "type": "string",
+                    "description": "The last day to look at, YYYY-MM-DD.",
                 },
             },
         },
@@ -627,6 +660,7 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         event = _event_entities_from(
             document.get("event"), calendar_named=_names_the_calendar(fallback.goal)
         )
+        calendar = _calendar_entities_from(document.get("schedule"))
         interpreter = _interpreter_entities_from(document.get("interpreter"))
         app = _app_entity_from(document.get("action"))
         if clock and not (event and _names_the_calendar(fallback.goal)):
@@ -639,6 +673,10 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             # A day and a time is more specific than an app the model may also
             # have named ("calendar"); the event wins.
             entities = (*entities, *event)
+        elif calendar:
+            # A question about the schedule is a read of the calendar, a more
+            # specific reading than an app the model may also have named.
+            entities = (*entities, *calendar)
         elif interpreter:
             # "Start the interpreter" may also arrive as an app called
             # "interpreter"; the interpreter is the more specific reading.
@@ -685,7 +723,22 @@ def _app_entity_from(raw: object) -> Entity | None:
     app = " ".join(app.split())
     if not app or len(app) > MAX_APP_NAME_LENGTH:
         return None
+    if _is_placeholder(app):
+        return None
     return Entity(kind=DEVICE_APP_KIND, value=app)
+
+
+def _is_placeholder(name: str) -> bool:
+    """Whether ``name`` is a stand-in for "no app" rather than an app's name.
+
+    ``<UNKNOWN>``, ``[none]``, ``N/A`` and the like: anything wrapped in angle
+    brackets, or one of :data:`NO_APP_PLACEHOLDERS` once case and the
+    punctuation around it are set aside.
+    """
+    text = name.strip()
+    if text.startswith("<") and text.endswith(">"):
+        return True
+    return text.strip(" []()<>{}.,!?:;'\"-_/\\").casefold() in NO_APP_PLACEHOLDERS
 
 
 def _clock_entities_from(raw: object) -> tuple[Entity, ...]:
@@ -784,6 +837,39 @@ def _event_entities_from(raw: object, calendar_named: bool = False) -> tuple[Ent
     if place is not None:
         entities.append(Entity(kind=DEVICE_PLACE_KIND, value=place))
     return tuple(entities)
+
+
+def _calendar_date(raw: object) -> str | None:
+    """``raw`` as ``YYYY-MM-DD`` when it is exactly that and a real date."""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _calendar_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Entities for reading the calendar, or nothing when the window is unusable.
+
+    Two real calendar dates, the first not after the last. Whether the window
+    is sensible (not too long, not too far away) needs the person's own clock,
+    which the orchestrator has, so that is decided there.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    first = _calendar_date(raw.get("from_date"))
+    last = _calendar_date(raw.get("to_date"))
+    if first is None or last is None or first > last:
+        return ()
+    return (
+        Entity(kind=DEVICE_ACTION_KIND, value=READ_CALENDAR_ACTION),
+        Entity(kind=DEVICE_FROM_DATE_KIND, value=first),
+        Entity(kind=DEVICE_TO_DATE_KIND, value=last),
+    )
 
 
 def _calendar_date(raw: object) -> str | None:
