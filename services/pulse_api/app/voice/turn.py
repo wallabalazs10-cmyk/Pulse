@@ -29,19 +29,35 @@ hear.
 **Failure costs the turn its voice, not the conversation.** Synthesis that
 cannot run yields an error event after the text has already been delivered, so
 the answer survives a mute provider.
+
+**A calendar question has a second half.** When the Brain asks the phone to read
+its calendar, the phone's findings come back as a ``device_result`` control
+frame and :meth:`VoiceTurn.respond_to_device_result` answers them: the same
+single-use, nothing-stored path the typed transport uses, spoken like any reply.
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from typing import Any
 from uuid import UUID, uuid4
 
-from app.brain.events import BrainEvent, ErrorCode, audio_started, error
+from app.brain.events import (
+    BrainEvent,
+    ErrorCode,
+    EventType,
+    audio_started,
+    error,
+    response_completed,
+    text_delta,
+)
+from app.brain.states import BrainState
 from app.conversation.completion import TurnCompletion
 from app.conversation.local_time import LocalClock
-from app.conversation.service import ConversationService, TurnRequest
+from app.conversation.service import ConversationService, DeviceResult, TurnRequest
+from app.language.messages import message
 from app.voice.contracts import MAX_AUDIO_FRAME_BYTES, AudioChunk, AudioFormat
 from app.voice.errors import VoiceUnavailableError
 from app.voice.tts import TTSProvider
@@ -180,6 +196,77 @@ class VoiceTurn:
             async for item in audio:
                 yield item
 
+    async def respond_to_device_result(
+        self,
+        *,
+        query_id: str,
+        status: str,
+        entries: tuple[Mapping[str, Any], ...] = (),
+        language: str | None = None,
+        request_id: UUID | None = None,
+    ) -> AsyncGenerator[VoiceTurnItem, None]:
+        """Answer a calendar question from what the phone read, in text and audio.
+
+        The second half of a spoken calendar question. Nothing is stored here
+        either: the entries, like the answer, exist for this one reply, and the
+        service enforces the single-use, time-limited query.
+
+        An error the service reports (an expired query, say) is **spoken as a
+        plain line**, not sent as an ``error`` frame: the client ends the whole
+        voice session on an ``error`` frame, and an old question is no reason
+        to lose the session.
+
+        Never raises, like :meth:`respond`.
+        """
+        trace_id = str(request_id or uuid4())
+        spoken: list[str] = []
+
+        try:
+            conversation_id = self._conversation_id
+            stream: AsyncIterator[BrainEvent]
+            if conversation_id is None:
+                stream = _expired(trace_id, language)
+            else:
+                stream = self._conversations.answer_device_result(
+                    self._user_id,
+                    DeviceResult(
+                        conversation_id=conversation_id,
+                        query_id=query_id,
+                        status=status,
+                        entries=entries,
+                        language=language,
+                        local_time=self._local_clock.now() if self._local_clock else None,
+                    ),
+                    request_id=request_id,
+                )
+            async for event in stream:
+                trace_id = event.trace_id
+                if event.type is EventType.ERROR:
+                    line = str(event.payload.get("message") or "")
+                    if line:
+                        spoken.append(line)
+                        yield text_delta(trace_id, line)
+                    yield response_completed(trace_id, state=BrainState.COMPLETE.value)
+                    continue
+                if event.type is EventType.TEXT_DELTA:
+                    spoken.append(str(event.payload.get("text") or ""))
+                yield event
+        except Exception:
+            logger.exception("Voice calendar answer failed before a reply was produced.")
+            yield error(
+                trace_id,
+                ErrorCode.INTERNAL_ERROR,
+                "Something went wrong on my side.",
+            )
+            return
+
+        text = "".join(spoken).strip()
+        if not text:
+            return
+        async with contextlib.aclosing(self._speak(text, language, trace_id)) as audio:
+            async for item in audio:
+                yield item
+
     # ------------------------------------------------------------------
     async def _speak(
         self, text: str, language: str | None, trace_id: str
@@ -190,6 +277,11 @@ class VoiceTurn:
         ) as audio:
             async for item in audio:
                 yield item
+
+
+async def _expired(trace_id: str, language: str | None) -> AsyncGenerator[BrainEvent, None]:
+    """A calendar answer with no conversation to belong to: the question is gone."""
+    yield error(trace_id, ErrorCode.VALIDATION_ERROR, message("calendar_expired", language))
 
 
 async def speak(

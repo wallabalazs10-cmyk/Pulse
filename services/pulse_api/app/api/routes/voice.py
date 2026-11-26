@@ -12,7 +12,8 @@ WebSocket for bidirectional voice. The path is kept.
 Wire protocol:
 
     client → server   binary frames  = audio
-                      text frames    = {"type": "interrupt" | "close" | "config"}
+                      text frames    = {"type": "interrupt" | "close" | "config" |
+                                        "save" | "device_result"}
     server → client   text frames    = voice events and Brain events, JSON
                       binary frames  = synthesised reply audio
 
@@ -45,6 +46,17 @@ a ``voice_error`` whose reason is ``NOT_INTERPRETING``, ``NOTHING_TO_SAVE`` or
 ``SAVE_FAILED``. Asking again later adds what was said since to the same
 conversation.
 
+**A calendar question takes two requests**, here as on the typed transport. The
+first is the ordinary spoken turn, which ends with a ``device_action`` event of
+``read_calendar`` (``query_id``, ``from_date``, ``to_date``). The phone reads its
+calendar and answers on this socket with ``{"type": "device_result",
+"query_id": ..., "status": "ok" | "denied" | "cancelled" |
+"permission_required" | "unavailable", "entries": [...]}``. The reply goes out
+like any other turn -- ``session_state`` ``PROCESSING``, the text events, the
+audio, then ``LISTENING`` -- and nothing of it, the entries included, is kept.
+A result the server was not waiting for is answered with a spoken line saying
+the question has expired; one that arrives while the session is busy is dropped.
+
 Authentication happens right after the socket is accepted, not before it. The
 socket is upgraded first, then the caller is authenticated and checked for the
 microphone permission; a caller that fails either receives a structured
@@ -59,6 +71,7 @@ crash. An accepted socket can always say *why* it is closing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -77,6 +90,7 @@ from app.api.dependencies import (
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.tokens import extract_bearer_token
 from app.brain.events import BrainEvent
+from app.conversation.calendar_read import MAX_ENTRIES
 from app.conversation.errors import ConversationNotFoundError
 from app.conversation.local_time import LocalClock
 from app.permissions.capabilities import Capability
@@ -86,6 +100,7 @@ from app.voice.contracts import (
     AudioChunk,
     VoiceEvent,
     VoiceEventType,
+    VoiceState,
 )
 from app.voice.interpreter import (
     ExchangeLog,
@@ -388,6 +403,9 @@ async def _audio_frames(
         if action == "save":
             await _save(websocket, voice, modes)
             continue
+        if action == "device_result":
+            await _device_result(websocket, voice, modes, control)
+            continue
         if action == "interrupt":
             voice.interrupt()
             return
@@ -499,6 +517,65 @@ async def _save(websocket: WebSocket, voice: VoiceSession, modes: _Modes) -> Non
         saved=len(batch.exchanges),
         omitted=batch.omitted,
     )
+
+
+#: The longest ``query_id`` a result may carry. The server's own are 32 hex
+#: characters; anything longer is not one of them.
+_MAX_QUERY_ID_LENGTH = 64
+
+
+async def _device_result(
+    websocket: WebSocket, voice: VoiceSession, modes: _Modes, control: dict[str, Any]
+) -> None:
+    """Answer a calendar question from what the phone read -- the second half.
+
+    The reply is sent as an ordinary turn would be: the session moves to
+    ``PROCESSING``, the text and audio follow, and it returns to ``LISTENING``,
+    which is what lets the client play the answer and reopen the microphone.
+    Nothing here is stored; see :meth:`VoiceTurn.respond_to_device_result`.
+
+    Only while the session is ``LISTENING``: a result that arrives mid-answer is
+    dropped rather than interleaved with audio already going out.
+    """
+    query_id = control.get("query_id")
+    result_status = control.get("status")
+    raw_entries = control.get("entries")
+    if (
+        not isinstance(query_id, str)
+        or not 0 < len(query_id) <= _MAX_QUERY_ID_LENGTH
+        or not isinstance(result_status, str)
+    ):
+        return
+    if voice.state is not VoiceState.LISTENING:
+        logger.info("voice.calendar: result dropped -- session is %s", voice.state.value)
+        return
+    entries = (
+        tuple(item for item in raw_entries[:MAX_ENTRIES] if isinstance(item, dict))
+        if isinstance(raw_entries, list)
+        else ()
+    )
+    language, _ = voice.output_language()
+
+    voice.transition(VoiceState.PROCESSING)
+    await _send(websocket, voice.state_event())
+    try:
+        async with contextlib.aclosing(
+            modes.assistant.respond_to_device_result(
+                query_id=query_id,
+                status=result_status,
+                entries=entries,
+                language=language,
+            )
+        ) as answer:
+            async for item in answer:
+                if isinstance(item, AudioChunk) and voice.state is not VoiceState.SPEAKING:
+                    voice.transition(VoiceState.SPEAKING)
+                    await _send(websocket, voice.state_event())
+                await _send(websocket, item)
+    finally:
+        if voice.state in (VoiceState.PROCESSING, VoiceState.SPEAKING):
+            voice.transition(VoiceState.LISTENING)
+    await _send(websocket, voice.state_event())
 
 
 async def _voice_error(websocket: WebSocket, voice: VoiceSession, reason: str) -> None:

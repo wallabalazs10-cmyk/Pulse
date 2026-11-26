@@ -314,6 +314,31 @@ void main() {
       expect(declined, isTrue);
       expect(answers, hasLength(2));
     });
+
+    testWidgets('where "Always allow" cannot be saved it is not offered',
+        (WidgetTester tester) async {
+      final List<bool> answers = <bool>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeviceActionCard(
+              pending: PendingDeviceAction(request: request),
+              onConfirm: (ContactMatch? choice) {},
+              onCancel: () {},
+              onReadCalendar: ({required bool always}) => answers.add(always),
+              allowAlways: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byKey(const Key('device-action-calendar-always')), findsNothing);
+      expect(find.byKey(const Key('device-action-calendar-once')), findsOneWidget);
+      expect(find.byKey(const Key('device-action-cancel')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('device-action-calendar-once')));
+      expect(answers, <bool>[false]);
+    });
   });
 
   group('ConversationController', () {
@@ -593,8 +618,116 @@ void main() {
   });
 
   group('VoiceController', () {
-    test('a calendar question by voice shows no card and reads nothing yet', () async {
+    VoiceController voice(FakeSocket socket) => VoiceController(
+          microphone: FakeMicrophone(),
+          player: FakePlayer(),
+          socket: socket,
+          tokens: StaticAuthTokenProvider('test-access-token'),
+          url: Uri.parse('ws://127.0.0.1:8000/v1/voice/session'),
+          deviceActions: actions(),
+        );
+
+    Future<void> settle() async {
+      for (int i = 0; i < 8; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    void receiveAction(FakeSocket socket, {bool ask = false}) => socket.receive(
+          jsonEncode(<String, Object?>{
+            'type': 'device_action',
+            ...payload(ask: ask),
+          }),
+        );
+
+    void receiveState(FakeSocket socket, String state) => socket.receive(
+          jsonEncode(<String, Object?>{'type': 'session_state', 'state': state}),
+        );
+
+    List<Map<String, Object?>> results(FakeSocket socket) => socket.controls
+        .where((Map<String, Object?> m) => m['type'] == 'device_result')
+        .toList();
+
+    test('with no question to ask, it reads once the reply has been heard and answers on the socket',
+        () async {
       final List<MethodCall> calls = phone(okReply);
+      final FakeSocket socket = FakeSocket();
+      final VoiceController controller = voice(socket);
+      await controller.start();
+      await settle();
+
+      receiveAction(socket);
+      await settle();
+
+      // Held: the reply that announced the question is still being heard.
+      expect(calls, isEmpty);
+      expect(results(socket), isEmpty);
+      expect(controller.state.pendingAction, isNull);
+
+      receiveState(socket, 'LISTENING');
+      await settle();
+
+      expect(calls, hasLength(1));
+      final List<Map<String, Object?>> sent = results(socket);
+      expect(sent, hasLength(1));
+      expect(sent.single['query_id'], 'q-1');
+      expect(sent.single['status'], 'ok');
+      final List<Object?> entries = sent.single['entries']! as List<Object?>;
+      expect(entries, hasLength(2));
+      expect((entries.first! as Map<String, Object?>)['title'], 'Fogorvos');
+      expect(controller.state.errorMessage, isNull);
+      controller.dispose();
+    });
+
+    test('a question is asked first, and the phone reads only on yes', () async {
+      final List<MethodCall> calls = phone(okReply);
+      final FakeSocket socket = FakeSocket();
+      final VoiceController controller = voice(socket);
+      await controller.start();
+      await settle();
+
+      receiveAction(socket, ask: true);
+      receiveState(socket, 'LISTENING');
+      await settle();
+
+      expect(controller.state.pendingAction?.request.kind, DeviceActionKind.readCalendar);
+      expect(calls, isEmpty);
+      expect(results(socket), isEmpty);
+
+      await controller.allowPendingCalendar();
+      await settle();
+
+      expect(controller.state.pendingAction, isNull);
+      expect(calls, hasLength(1));
+      expect(results(socket).single['status'], 'ok');
+      controller.dispose();
+    });
+
+    test('saying no tells the server, which answers aloud, and reads nothing', () async {
+      final List<MethodCall> calls = phone(okReply);
+      final FakeSocket socket = FakeSocket();
+      final VoiceController controller = voice(socket);
+      await controller.start();
+      await settle();
+
+      receiveAction(socket, ask: true);
+      receiveState(socket, 'LISTENING');
+      await settle();
+
+      controller.cancelPendingAction();
+      await settle();
+
+      expect(controller.state.pendingAction, isNull);
+      expect(calls, isEmpty);
+      final List<Map<String, Object?>> sent = results(socket);
+      expect(sent, hasLength(1));
+      expect(sent.single['query_id'], 'q-1');
+      expect(sent.single['status'], 'denied');
+      expect(sent.single['entries'], isEmpty);
+      controller.dispose();
+    });
+
+    test('a phone with no calendar to offer says so rather than staying silent', () async {
       final FakeSocket socket = FakeSocket();
       final VoiceController controller = VoiceController(
         microphone: FakeMicrophone(),
@@ -602,26 +735,33 @@ void main() {
         socket: socket,
         tokens: StaticAuthTokenProvider('test-access-token'),
         url: Uri.parse('ws://127.0.0.1:8000/v1/voice/session'),
-        deviceActions: actions(),
       );
       await controller.start();
-      for (int i = 0; i < 3; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await settle();
 
-      socket.receive(
-        jsonEncode(<String, Object?>{
-          'type': 'device_action',
-          ...payload(ask: true),
-        }),
-      );
-      for (int i = 0; i < 3; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      receiveAction(socket);
+      receiveState(socket, 'LISTENING');
+      await settle();
 
-      expect(controller.state.pendingAction, isNull);
-      expect(controller.state.errorMessage, contains('text chat'));
-      expect(calls, isEmpty);
+      expect(results(socket).single['status'], 'unavailable');
+      controller.dispose();
+    });
+
+    test('nothing is sent for an answer the session no longer wants', () async {
+      phone(okReply);
+      final FakeSocket socket = FakeSocket();
+      final VoiceController controller = voice(socket);
+      await controller.start();
+      await settle();
+
+      receiveAction(socket, ask: true);
+      receiveState(socket, 'LISTENING');
+      await settle();
+      await controller.stop();
+      await controller.allowPendingCalendar();
+      await settle();
+
+      expect(results(socket), isEmpty);
       controller.dispose();
     });
   });

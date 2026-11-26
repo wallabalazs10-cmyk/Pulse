@@ -67,6 +67,15 @@ class VoiceController extends StateNotifier<VoiceState> {
   final BytesBuilder _reply = BytesBuilder();
   bool _disposed = false;
 
+  /// A calendar read the server asked for that needs no question: held until
+  /// the reply that announced it has finished playing, then run. Sending the
+  /// phone's findings earlier would have the answer's audio arrive while the
+  /// first reply is still being played.
+  DeviceActionRequest? _queuedCalendar;
+
+  /// Completes when the reply being played has finished playing.
+  Completer<void>? _playbackDone;
+
   /// Open a session: permission, then socket, then microphone.
   ///
   /// The order is the point. Permission is settled before anything connects,
@@ -169,6 +178,7 @@ class VoiceController extends StateNotifier<VoiceState> {
     await _frames?.cancel();
     _frames = null;
     _reply.clear();
+    _queuedCalendar = null;
     if (!_disposed && state.phase != VoicePhase.error) {
       state = state.copyWith(phase: VoicePhase.idle);
     }
@@ -251,12 +261,14 @@ class VoiceController extends StateNotifier<VoiceState> {
           break;
         }
         if (request.kind == DeviceActionKind.readCalendar) {
-          // The second request of a calendar question is not wired into the
-          // voice session yet: say so, rather than hold a card whose answer
-          // would go nowhere.
-          state = state.copyWith(
-            errorMessage: 'Calendar questions work in the text chat for now.',
-          );
+          if (request.requiresConfirmation) {
+            // Asked first: held on the screen until the person answers.
+            state = state.copyWith(
+              pendingAction: PendingDeviceAction(request: request),
+            );
+          } else {
+            _queuedCalendar = request;
+          }
           break;
         }
         if (request.requiresConfirmation) {
@@ -319,22 +331,37 @@ class VoiceController extends StateNotifier<VoiceState> {
   /// microphone opened now would record Pulse talking.
   Future<void> _speakThenListen() async {
     final Uint8List audio = _reply.takeBytes();
-    if (audio.isNotEmpty) {
-      state = state.copyWith(phase: VoicePhase.speaking);
-      try {
-        await _player.play(audio);
-      } catch (error) {
-        // The answer is already on screen as text, so a mute reply is a
-        // degraded turn rather than a failed one. The kind of failure is
-        // named, never its message.
-        state = state.copyWith(
-          errorMessage:
-              'I answered, but I could not play it aloud (${error.runtimeType}).',
-        );
+    final Completer<void> played = Completer<void>();
+    _playbackDone = played;
+    try {
+      if (audio.isNotEmpty) {
+        state = state.copyWith(phase: VoicePhase.speaking);
+        try {
+          await _player.play(audio);
+        } catch (error) {
+          // The answer is already on screen as text, so a mute reply is a
+          // degraded turn rather than a failed one. The kind of failure is
+          // named, never its message.
+          state = state.copyWith(
+            errorMessage:
+                'I answered, but I could not play it aloud (${error.runtimeType}).',
+          );
+        }
+      }
+    } finally {
+      if (!played.isCompleted) {
+        played.complete();
       }
     }
     if (_disposed || !state.isActive) {
       return;
+    }
+    final DeviceActionRequest? calendar = _queuedCalendar;
+    _queuedCalendar = null;
+    if (calendar != null) {
+      // The reply that announced the calendar question has been heard; now the
+      // phone reads the calendar and the server answers on this same socket.
+      unawaited(_readCalendar(calendar));
     }
     state = state.copyWith(phase: VoicePhase.listening);
     await _openMicrophone();
@@ -462,11 +489,83 @@ class VoiceController extends StateNotifier<VoiceState> {
     );
   }
 
-  /// The person declined the pending call or message.
+  /// The person declined the pending call, message or calendar read.
   void cancelPendingAction() {
-    if (state.pendingAction != null) {
-      state = state.copyWith(clearPendingAction: true);
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null) {
+      return;
     }
+    state = state.copyWith(clearPendingAction: true);
+    if (pending.request.kind == DeviceActionKind.readCalendar) {
+      // The server is waiting for this question's answer: tell it no, so it
+      // says so aloud instead of leaving the person with silence.
+      unawaited(_sendCalendarResult(pending.request, 'denied'));
+    }
+  }
+
+  /// The person allowed the pending calendar read, once. "Always allow" is
+  /// offered in the text chat, which can save it; the voice session cannot.
+  Future<void> allowPendingCalendar() async {
+    final PendingDeviceAction? pending = state.pendingAction;
+    if (pending == null || pending.request.kind != DeviceActionKind.readCalendar) {
+      return;
+    }
+    state = state.copyWith(clearPendingAction: true);
+    await _readCalendar(pending.request);
+  }
+
+  /// Reads the calendar on the phone for the window the server asked about and
+  /// sends what it found back over the voice socket.
+  Future<void> _readCalendar(DeviceActionRequest request) async {
+    final DateTime? first = request.fromDate;
+    final DateTime? last = request.toDate;
+    if (first == null || last == null) {
+      return;
+    }
+    final DeviceActions? actions = _deviceActions;
+    final CalendarLookup lookup = actions == null
+        ? const CalendarLookup(CalendarLookupStatus.unavailable)
+        : await actions.readCalendar(first, last);
+    if (_disposed) {
+      return;
+    }
+    await _sendCalendarResult(
+      request,
+      switch (lookup.status) {
+        CalendarLookupStatus.ok => 'ok',
+        CalendarLookupStatus.permissionRequired => 'permission_required',
+        CalendarLookupStatus.unavailable => 'unavailable',
+      },
+      lookup.entries,
+    );
+  }
+
+  /// The second request of a calendar question, as a control frame: what the
+  /// phone found, or that it found nothing. The server answers it as a turn --
+  /// text and audio -- and stores neither the entries nor the answer.
+  Future<void> _sendCalendarResult(
+    DeviceActionRequest request,
+    String status, [
+    List<CalendarEntry> entries = const <CalendarEntry>[],
+  ]) async {
+    final String? queryId = request.queryId;
+    if (queryId == null) {
+      return;
+    }
+    // Never while the previous reply is still playing: the answer's audio
+    // would arrive on top of it.
+    await _playbackDone?.future;
+    if (_disposed || !state.isActive) {
+      return;
+    }
+    _socket.sendControl(<String, Object?>{
+      'type': 'device_result',
+      'query_id': queryId,
+      'status': status,
+      'entries': <Map<String, Object?>>[
+        for (final CalendarEntry entry in entries) entry.toJson(),
+      ],
+    });
   }
 
   /// Open the app the Brain asked for (M12.2). The spoken reply already says

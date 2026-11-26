@@ -115,6 +115,11 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
                 onCancel: controller.cancelPendingAction,
                 onPlace: (ReminderDestination destination) =>
                     unawaited(controller.placePendingReminder(destination)),
+                // Voice can offer "Allow once" only: it has no way to save
+                // "Always allow", which the text chat does.
+                allowAlways: false,
+                onReadCalendar: ({required bool always}) =>
+                    unawaited(controller.allowPendingCalendar()),
               ),
             if (state.errorMessage != null)
               _Message(

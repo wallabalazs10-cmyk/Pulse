@@ -14,6 +14,7 @@ class DeviceActionCard extends StatelessWidget {
     required this.onCancel,
     this.onPlace,
     this.onReadCalendar,
+    this.allowAlways = true,
     this.now,
     super.key,
   });
@@ -29,6 +30,10 @@ class DeviceActionCard extends StatelessWidget {
   /// A calendar question's answer: look this once, or always. Without it the
   /// card could only say no, so the screens always pass it.
   final void Function({required bool always})? onReadCalendar;
+
+  /// Whether the calendar card offers "Always allow". The voice session cannot
+  /// save that choice, so it offers only "Allow once" and "No".
+  final bool allowAlways;
 
   /// The person's own clock, for deciding whether the clock buttons apply.
   final DateTime Function()? now;
@@ -211,11 +216,12 @@ class DeviceActionCard extends StatelessWidget {
                 onPressed: onCancel,
                 child: const Text('No'),
               ),
-              OutlinedButton(
-                key: const Key('device-action-calendar-always'),
-                onPressed: () => onReadCalendar?.call(always: true),
-                child: const Text('Always allow'),
-              ),
+              if (allowAlways)
+                OutlinedButton(
+                  key: const Key('device-action-calendar-always'),
+                  onPressed: () => onReadCalendar?.call(always: true),
+                  child: const Text('Always allow'),
+                ),
               FilledButton(
                 key: const Key('device-action-calendar-once'),
                 onPressed: () => onReadCalendar?.call(always: false),
