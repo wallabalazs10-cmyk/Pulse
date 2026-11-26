@@ -553,7 +553,8 @@ async def test_a_reminder_asks_the_phone_to_put_the_question_and_waits_for_the_a
         "requires_confirmation": True,
     }
     assert result.user_message == (
-        "Hová tegyem: fogorvos, november 24., kedd 15:00? Naptárba, vagy az órába?"
+        "Hová tegyem: fogorvos, november 24., kedd 15:00? "
+        "Naptárba, az órába, vagy Pulse-emlékeztetőnek?"
     )
 
 
@@ -562,7 +563,7 @@ async def test_the_question_is_in_the_persons_language() -> None:
 
     assert result.user_message == (
         "Where should I put dentist, Tuesday, November 24 at 15:00? "
-        "In your calendar, or in the clock?"
+        "In your calendar, in the clock, or as a Pulse reminder?"
     )
 
 

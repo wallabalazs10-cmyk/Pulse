@@ -155,6 +155,11 @@ class DeviceActionCard extends StatelessWidget {
                   onPressed: () => onPlace?.call(ReminderDestination.alarm),
                   child: const Text('Alarm'),
                 ),
+              OutlinedButton(
+                key: const Key('device-action-place-pulse'),
+                onPressed: () => onPlace?.call(ReminderDestination.pulse),
+                child: const Text('Pulse'),
+              ),
               FilledButton(
                 key: const Key('device-action-place-calendar'),
                 onPressed: () => onPlace?.call(ReminderDestination.calendar),

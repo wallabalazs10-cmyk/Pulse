@@ -1,0 +1,22 @@
+<!-- Receivers for Pulse's own reminders (Step 3), inserted into the generated
+     manifest's <application> element by scripts/bootstrap_client.sh.
+
+     Same contract as android_manifest_services.xml: the android/ folder is
+     generated and not committed, so this file is the reviewable source of
+     truth. The whole fragment is inserted once, before </application>, when
+     the reminder receiver is not already declared. -->
+        <!-- Rings one reminder: shows its notification. Not exported; only the
+             alarm Pulse itself set can reach it. -->
+        <receiver
+            android:name=".reminders.ReminderReceiver"
+            android:exported="false" />
+        <!-- Alarms are forgotten on a restart and on an app update; this puts
+             the waiting reminders back. -->
+        <receiver
+            android:name=".reminders.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>

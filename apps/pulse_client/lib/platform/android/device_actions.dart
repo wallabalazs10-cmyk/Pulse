@@ -328,6 +328,19 @@ class CalendarEntry {
 /// Why a calendar read produced what it did.
 enum CalendarLookupStatus { ok, permissionRequired, unavailable }
 
+/// How Pulse's own reminder fared on the phone.
+enum ReminderScheduleStatus { ok, permissionRequired, unavailable }
+
+/// The answer to [DeviceActions.scheduleReminder]. [exact] is false when the
+/// phone only allowed an approximate alarm, which can be a few minutes late.
+@immutable
+class ReminderSchedule {
+  const ReminderSchedule(this.status, {this.exact = false});
+
+  final ReminderScheduleStatus status;
+  final bool exact;
+}
+
 @immutable
 class CalendarLookup {
   const CalendarLookup(this.status, [this.entries = const <CalendarEntry>[]]);
@@ -364,6 +377,7 @@ class DeviceActions {
   static const String setAlarmMethod = 'setAlarm';
   static const String createEventMethod = 'createEvent';
   static const String readCalendarMethod = 'readCalendar';
+  static const String scheduleReminderMethod = 'scheduleReminder';
 
   /// The most entries one read hands back; the phone and the server agree.
   static const int maxCalendarEntries = 50;
@@ -513,6 +527,37 @@ class DeviceActions {
         return const CalendarLookup(CalendarLookupStatus.permissionRequired);
       default:
         return const CalendarLookup(CalendarLookupStatus.unavailable);
+    }
+  }
+
+  /// Sets Pulse's own reminder: the phone keeps it and shows a notification of
+  /// its own at [start]. Nothing about it goes to the server.
+  ///
+  /// Asks the person for the notification permission when Android makes it a
+  /// runtime one and it is not yet held, and waits for their answer. Where
+  /// there is no reminder channel the answer is "unavailable", never an
+  /// exception.
+  Future<ReminderSchedule> scheduleReminder(String title, DateTime start) async {
+    if (!_supported) {
+      return const ReminderSchedule(ReminderScheduleStatus.unavailable);
+    }
+    final Map<Object?, Object?>? reply = await _invoke<Map<Object?, Object?>>(
+      scheduleReminderMethod,
+      <String, String>{
+        'title': title,
+        'at': '${start.millisecondsSinceEpoch}',
+      },
+    );
+    switch (reply?['status']) {
+      case 'ok':
+        return ReminderSchedule(
+          ReminderScheduleStatus.ok,
+          exact: reply?['exact'] == true,
+        );
+      case 'permission_required':
+        return const ReminderSchedule(ReminderScheduleStatus.permissionRequired);
+      default:
+        return const ReminderSchedule(ReminderScheduleStatus.unavailable);
     }
   }
 

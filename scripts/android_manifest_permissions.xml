@@ -24,3 +24,12 @@
      for the days asked about. Asked at runtime, only after the person has said
      yes to that question; nothing is written to the calendar. -->
 <uses-permission android:name="android.permission.READ_CALENDAR" />
+<!-- Step 3: Pulse's own reminders. POST_NOTIFICATIONS is a runtime permission on
+     Android 13 and later, asked the first time a reminder is set;
+     RECEIVE_BOOT_COMPLETED puts the waiting reminders back after a restart;
+     SCHEDULE_EXACT_ALARM lets a reminder ring on the minute where the phone
+     allows it -- where it does not, the reminder is approximate and nothing is
+     asked of the person. -->
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

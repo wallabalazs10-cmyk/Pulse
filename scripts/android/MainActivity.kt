@@ -68,6 +68,18 @@
 //                         120 characters. An all-day entry's begin and end are
 //                         UTC midnights, as the calendar stores them; Dart
 //                         turns them into dates.
+//
+// And one that sets Pulse's own reminder (Step 3), unlike the clock and the
+// calendar above: the phone keeps it and rings it itself, and nothing about it
+// is sent to the server. See reminders/ReminderScheduler.kt.
+//
+//   scheduleReminder(title,  {status: "ok", exact: Boolean}, or {status:
+//                    at)     "permission_required" when the person said no to
+//                            the notification dialog (Android 13+, asked here
+//                            the first time), or {status: "unavailable"}. `at`
+//                            is milliseconds since the epoch. exact is false
+//                            when the phone only allowed an approximate alarm,
+//                            which can be a few minutes late.
 package com.example.pulse_client
 
 import android.Manifest
@@ -75,12 +87,14 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import com.example.pulse_client.reminders.ReminderScheduler
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
@@ -92,6 +106,10 @@ class MainActivity : FlutterActivity() {
     // the Dart call to answer once the person has chosen.
     private var pendingCalendarWindow: Pair<Long, Long>? = null
     private var pendingCalendarResult: MethodChannel.Result? = null
+
+    // A reminder waiting on the notification dialog (Android 13+): what to set
+    // and the Dart call to answer once the person has chosen.
+    private var pendingReminder: Triple<String, Long, MethodChannel.Result>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,6 +175,11 @@ class MainActivity : FlutterActivity() {
                     METHOD_READ_CALENDAR -> readCalendar(
                         call.argument<String>("begin")?.toLongOrNull(),
                         call.argument<String>("end")?.toLongOrNull(),
+                        result
+                    )
+                    METHOD_SCHEDULE_REMINDER -> scheduleReminder(
+                        call.argument<String>("title"),
+                        call.argument<String>("at")?.toLongOrNull(),
                         result
                     )
                     else -> result.notImplemented()
@@ -277,12 +300,47 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), REQUEST_READ_CALENDAR)
     }
 
+    /**
+     * Set Pulse's own reminder and answer [result], asking for the notification
+     * permission first where Android makes it a runtime one (13 and later): a
+     * reminder that could never be shown is not set. The answer to the dialog
+     * arrives in [onRequestPermissionsResult], which finishes the call.
+     */
+    private fun scheduleReminder(title: String?, at: Long?, result: MethodChannel.Result) {
+        if (title == null || at == null) {
+            result.success(mapOf("status" to "unavailable"))
+            return
+        }
+        val needsDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (!needsDialog) {
+            result.success(ReminderScheduler.schedule(this, title, at))
+            return
+        }
+        // A reminder already waiting on the dialog is answered "no" rather than
+        // left hanging: a Dart call must be answered exactly once.
+        pendingReminder?.third?.success(mapOf("status" to "permission_required"))
+        pendingReminder = Triple(title, at, result)
+        requestPermissions(arrayOf(POST_NOTIFICATIONS), REQUEST_POST_NOTIFICATIONS)
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_POST_NOTIFICATIONS) {
+            val waiting = pendingReminder ?: return
+            pendingReminder = null
+            val allowed = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (allowed) {
+                waiting.third.success(ReminderScheduler.schedule(this, waiting.first, waiting.second))
+            } else {
+                waiting.third.success(mapOf("status" to "permission_required"))
+            }
+            return
+        }
         if (requestCode != REQUEST_READ_CALENDAR) return
         val result = pendingCalendarResult ?: return
         val window = pendingCalendarWindow
@@ -398,10 +456,16 @@ class MainActivity : FlutterActivity() {
         const val METHOD_SET_ALARM = "setAlarm"
         const val METHOD_CREATE_EVENT = "createEvent"
         const val METHOD_READ_CALENDAR = "readCalendar"
+        const val METHOD_SCHEDULE_REMINDER = "scheduleReminder"
         const val MAX_TIMER_SECONDS = 86400
         const val REQUEST_READ_CONTACTS = 4101
         const val MAX_CONTACT_MATCHES = 8
         const val REQUEST_READ_CALENDAR = 4102
+        const val REQUEST_POST_NOTIFICATIONS = 4103
+
+        // Spelled out so the file compiles whatever compileSdk the generated
+        // project has; the permission itself exists from Android 13.
+        const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
         const val MAX_CALENDAR_ENTRIES = 50
         const val MAX_CALENDAR_TEXT = 120
 

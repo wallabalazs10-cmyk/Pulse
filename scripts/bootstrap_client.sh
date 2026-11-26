@@ -212,6 +212,56 @@ apply_android_assistant
 echo "==> Applying Android package visibility"
 apply_android_queries
 
+# Pulse's own reminders (Step 3): the Kotlin scheduler and its two receivers
+# live as templates under scripts/android/reminders/. They are copied on every
+# bootstrap, and the <receiver> declarations are inserted into the manifest
+# once. This is a step of its own rather than part of apply_android_assistant,
+# which returns early when the assistant services are already declared.
+apply_android_reminders() {
+  local manifest="android/app/src/main/AndroidManifest.xml"
+  local fragment="$ROOT/scripts/android_manifest_reminders.xml"
+  local templates="$ROOT/scripts/android/reminders"
+  local kotlin="android/app/src/main/kotlin/com/example/pulse_client"
+
+  if [ ! -f "$manifest" ]; then
+    echo "Expected $manifest after flutter create; not found." >&2
+    return 1
+  fi
+  if [ ! -d "$templates" ] || [ ! -f "$fragment" ]; then
+    echo "Missing reminder templates under $templates or $fragment." >&2
+    return 1
+  fi
+
+  mkdir -p "$kotlin/reminders"
+  cp "$templates/"*.kt "$kotlin/reminders/"
+  echo "    copied: reminder scheduler and receivers"
+
+  if grep -q 'reminders.ReminderReceiver' "$manifest"; then
+    echo "    already declared: reminder receivers"
+    return 0
+  fi
+  # Same insertion as apply_android_assistant: comments and blank lines of the
+  # fragment are dropped, the elements go in verbatim before </application>.
+  awk -v fragment="$fragment" '
+    /<\/application>/ && !inserted {
+      while ((getline line < fragment) > 0) {
+        if (incomment) { if (line ~ /-->/) incomment = 0; continue }
+        if (line ~ /<!--/) { if (line !~ /-->/) incomment = 1; continue }
+        if (line ~ /^[[:space:]]*$/) continue
+        print line
+      }
+      close(fragment)
+      inserted = 1
+    }
+    { print }
+  ' "$manifest" > "$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+  echo "    added: reminder receivers"
+}
+
+echo "==> Applying Android reminders"
+apply_android_reminders
+
 # Deep link for the e-mail confirmation link (sign-up). The intent-filter and
 # the Flutter deep-link switch go inside MainActivity's <activity>, once.
 apply_android_deeplink() {

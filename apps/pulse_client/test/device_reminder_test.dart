@@ -283,7 +283,7 @@ void main() {
       ]);
     });
 
-    testWidgets('beyond a day only the calendar and cancel are left',
+    testWidgets('beyond a day the clock buttons are gone and the calendar stays',
         (WidgetTester tester) async {
       await show(tester, now: DateTime(2026, 11, 22, 17, 43));
 

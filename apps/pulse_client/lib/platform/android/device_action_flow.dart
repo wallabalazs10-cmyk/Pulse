@@ -20,8 +20,9 @@ class PendingDeviceAction {
       PendingDeviceAction(request: request, matches: matches);
 }
 
-/// Where a reminder can go: the three places the person may name.
-enum ReminderDestination { calendar, timer, alarm }
+/// Where a reminder can go: the places the person may name. [pulse] is
+/// Pulse's own notification, which the phone keeps and rings itself.
+enum ReminderDestination { calendar, timer, alarm, pulse }
 
 /// What came of a confirmed request.
 ///
@@ -63,6 +64,9 @@ class DeviceActionFlow {
   /// The furthest ahead a timer or an alarm can reach: the clock app knows a
   /// time of day and a length, not a date.
   static const Duration clockReach = Duration(hours: 24);
+
+  /// The furthest ahead Pulse's own reminder can be set.
+  static const Duration pulseReach = Duration(days: 365);
 
   /// Whether a reminder at [start] fits the phone's clock (a timer or an
   /// alarm) as well as its calendar.
@@ -127,6 +131,37 @@ class DeviceActionFlow {
             : const DeviceActionResult.failed(
                 "I could not set that in the phone's clock app.",
               );
+      case ReminderDestination.pulse:
+        final DateTime moment = (now ?? DateTime.now)();
+        if (!start.isAfter(moment)) {
+          return const DeviceActionResult.failed(
+            'That time has already passed.',
+          );
+        }
+        if (start.difference(moment) > pulseReach) {
+          return const DeviceActionResult.failed(
+            'I can set a reminder up to a year ahead.',
+          );
+        }
+        final ReminderSchedule schedule =
+            await actions.scheduleReminder(title, start);
+        switch (schedule.status) {
+          case ReminderScheduleStatus.ok:
+            return DeviceActionResult.done(
+              schedule.exact
+                  ? 'I will remind you.'
+                  : 'I will remind you. It may come a few minutes late.',
+            );
+          case ReminderScheduleStatus.permissionRequired:
+            return const DeviceActionResult.failed(
+              'I need to be allowed to show notifications to remind you. '
+              'You can allow it in the phone\'s settings.',
+            );
+          case ReminderScheduleStatus.unavailable:
+            return const DeviceActionResult.failed(
+              'I could not set that reminder.',
+            );
+        }
       case ReminderDestination.alarm:
         final DateTime moment = (now ?? DateTime.now)();
         if (!reachesClock(start, moment)) {

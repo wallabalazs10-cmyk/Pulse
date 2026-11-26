@@ -174,8 +174,14 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
     },
     # A plain reminder: where it goes is the person's to say, so Pulse asks.
     "asking_reminder_place": {
-        "en": "Where should I put {title}, {when}? In your calendar, or in the clock?",
-        "hu": "Hová tegyem: {title}, {when}? Naptárba, vagy az órába?",
+        "en": (
+            "Where should I put {title}, {when}? In your calendar, in the clock, "
+            "or as a Pulse reminder?"
+        ),
+        "hu": (
+            "Hová tegyem: {title}, {when}? Naptárba, az órába, vagy "
+            "Pulse-emlékeztetőnek?"
+        ),
     },
     # Reading the calendar: asked first when the person has not allowed it for
     # good, said plainly when they have.
