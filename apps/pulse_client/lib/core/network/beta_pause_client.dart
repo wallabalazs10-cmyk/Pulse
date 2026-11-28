@@ -7,13 +7,22 @@ import '../errors/app_exception.dart';
 /// The code the server puts in the body of a 503 while the beta is paused.
 const String betaPausedCode = 'SERVICE_PAUSED';
 
-/// Wraps an HTTP client so a paused beta is recognised in one place.
+/// The code of a 429 when the day's allowance is used up. It arrives inside
+/// `detail`, the way every other refusal from a route does.
+const String dailyLimitCode = 'DAILY_LIMIT_REACHED';
+
+/// The code of a 429 from the request rate limiter. It arrives at the top level.
+const String rateLimitedCode = 'RATE_LIMITED';
+
+/// Wraps an HTTP client so the server's refusals that explain themselves are
+/// recognised in one place.
 ///
-/// While the server's stop switch is on, every call answers 503 with
-/// `{"error": "SERVICE_PAUSED"}`. Without this each of the many call sites would
-/// show "status 503" instead. Here the answer becomes a [BetaPausedException]
-/// carrying a sentence for the person, and every other response, 503 included,
-/// passes through untouched.
+/// Three answers are turned into an exception carrying a sentence for the
+/// person: a 503 while the beta is paused ([BetaPausedException]), a 429 when
+/// the day's allowance is used up ([DailyLimitException]) and a 429 from the
+/// rate limiter ([RateLimitedException]). Without this each of the many call
+/// sites would show "status 503" or "status 429". Every other response, a 503
+/// or 429 with another body included, passes through untouched.
 class BetaPauseAwareClient extends http.BaseClient {
   BetaPauseAwareClient(this._inner);
 
@@ -22,15 +31,17 @@ class BetaPauseAwareClient extends http.BaseClient {
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final http.StreamedResponse response = await _inner.send(request);
-    if (response.statusCode != 503) {
+    if (response.statusCode != 503 && response.statusCode != 429) {
       return response;
     }
 
-    // A 503 is rare and small, so reading it whole is cheap. It is then handed
-    // on again, so an ordinary 503 still reaches its caller as it was.
+    // These answers are rare and small, so reading them whole is cheap. The
+    // body is then handed on again, so an ordinary one still reaches its caller
+    // as it was.
     final List<int> bytes = await response.stream.toBytes();
-    if (_isBetaPaused(bytes)) {
-      throw const BetaPausedException();
+    final AppException? refusal = _explain(response.statusCode, bytes);
+    if (refusal != null) {
+      throw refusal;
     }
     return http.StreamedResponse(
       Stream<List<int>>.value(bytes),
@@ -48,12 +59,32 @@ class BetaPauseAwareClient extends http.BaseClient {
   void close() => _inner.close();
 }
 
-bool _isBetaPaused(List<int> body) {
+Object? _decode(List<int> body) {
   try {
-    final Object? decoded = jsonDecode(utf8.decode(body));
-    return decoded is Map<String, dynamic> && decoded['error'] == betaPausedCode;
+    return jsonDecode(utf8.decode(body));
   } catch (_) {
     // Not JSON, so not ours.
-    return false;
+    return null;
   }
+}
+
+AppException? _explain(int statusCode, List<int> body) {
+  final Object? decoded = _decode(body);
+  if (decoded is! Map<String, dynamic>) {
+    return null;
+  }
+
+  if (statusCode == 503) {
+    return decoded['error'] == betaPausedCode ? const BetaPausedException() : null;
+  }
+
+  // 429
+  if (decoded['error'] == rateLimitedCode) {
+    return const RateLimitedException();
+  }
+  final Object? detail = decoded['detail'];
+  if (detail is Map<String, dynamic> && detail['error'] == dailyLimitCode) {
+    return const DailyLimitException();
+  }
+  return null;
 }

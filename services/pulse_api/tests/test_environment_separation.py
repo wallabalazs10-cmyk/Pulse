@@ -55,6 +55,7 @@ PLACEHOLDER_VALUES = frozenset(
         "1536",
         "1",
         "10",
+        "100",
         "600",
         "30",
         "authenticated",

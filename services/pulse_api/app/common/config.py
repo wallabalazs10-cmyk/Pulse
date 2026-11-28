@@ -143,6 +143,12 @@ class Settings(BaseSettings):
     # restarts the service, so it takes effect in a minute or two.
     beta_paused: bool = False
 
+    # --- Daily usage allowance (beta) -------------------------------------
+    # Actions per person per UTC day: a message or spoken utterance, and a file
+    # read or asked about. 0 switches that allowance off. Read at start-up.
+    usage_daily_turns: int = Field(default=100, ge=0)
+    usage_daily_documents: int = Field(default=10, ge=0)
+
     # ------------------------------------------------------------------
     # Derived properties
     # ------------------------------------------------------------------

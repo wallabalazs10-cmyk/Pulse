@@ -97,6 +97,7 @@ from app.conversation.errors import ConversationNotFoundError
 from app.conversation.local_time import LocalClock
 from app.permissions.capabilities import Capability
 from app.permissions.service import PermissionCenter
+from app.usage.limits import UsageLimiter, UserUsage
 from app.voice.contracts import (
     MAX_AUDIO_FRAME_BYTES,
     AudioChunk,
@@ -252,11 +253,13 @@ async def voice_session(websocket: WebSocket) -> None:
     # The phone says what time it is where it is, once, when it connects; the
     # clock keeps that moving so "tomorrow" means the right day however long the
     # session runs. An unusable report leaves the turns without a local time.
+    usage = UsageLimiter(database, get_settings()).for_user(user_id)
     turn = VoiceTurn(
         conversations,
         tts,
         user_id,
         local_clock=LocalClock.from_report(websocket.query_params.get("local_time")),
+        usage=usage,
     )
     voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
     modes = _Modes(
@@ -266,6 +269,7 @@ async def voice_session(websocket: WebSocket) -> None:
         user_id=user_id,
         saver=getattr(websocket.app.state, "transcript_saver", None)
         or DatabaseTranscriptSaver(database),
+        usage=usage,
     )
     # The recogniser is told what to expect only when it connects, and the
     # interpreter's own settings arrive after that. So the client names the two
@@ -358,6 +362,8 @@ class _Modes:
     """The languages named in the connection address, until a mode is chosen."""
     log: ExchangeLog = field(default_factory=ExchangeLog)
     """Outlives the interpreter: switching modes and back loses nothing."""
+    usage: UserUsage | None = None
+    """The caller's daily allowance; shared by both halves of a session."""
 
 
 #: The fields of a ``config`` frame that belong to interpreter mode.
@@ -476,6 +482,7 @@ async def _configure(
             settings,
             session_id=str(voice.session_id),
             log=modes.log,
+            usage=modes.usage,
         )
         voice.use_turn(modes.interpreter)
     else:

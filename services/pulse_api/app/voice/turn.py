@@ -51,6 +51,7 @@ from app.brain.events import (
     audio_started,
     error,
     response_completed,
+    response_started,
     text_delta,
 )
 from app.brain.states import BrainState
@@ -58,6 +59,7 @@ from app.conversation.completion import TurnCompletion
 from app.conversation.local_time import LocalClock
 from app.conversation.service import ConversationService, DeviceResult, TurnRequest
 from app.language.messages import message
+from app.usage.limits import UsageKind, UserUsage
 from app.voice.contracts import MAX_AUDIO_FRAME_BYTES, AudioChunk, AudioFormat
 from app.voice.errors import VoiceUnavailableError
 from app.voice.tts import TTSProvider
@@ -84,6 +86,7 @@ class VoiceTurn:
         "_conversations",
         "_local_clock",
         "_tts",
+        "_usage",
         "_user_id",
     )
 
@@ -96,8 +99,10 @@ class VoiceTurn:
         conversation_id: UUID | None = None,
         audio_format: AudioFormat | None = None,
         local_clock: LocalClock | None = None,
+        usage: UserUsage | None = None,
     ) -> None:
         self._local_clock = local_clock
+        self._usage = usage
         self._conversations = conversations
         self._tts = tts
         self._user_id = user_id
@@ -151,6 +156,21 @@ class VoiceTurn:
         """
         trace_id = str(request_id or uuid4())
         completion = TurnCompletion()
+
+        if self._usage is not None:
+            decision = await self._usage.consume(UsageKind.TURN)
+            if not decision.allowed:
+                # Said, not sent as an ``error`` frame: the client ends the whole
+                # voice session on one of those, and an used-up day is no reason
+                # to drop the connection.
+                line = message("daily_limit_reached", language)
+                yield response_started(trace_id, response_mode="TEXT")
+                yield text_delta(trace_id, line)
+                yield response_completed(trace_id, state=BrainState.COMPLETE.value)
+                async with contextlib.aclosing(self._speak(line, language, trace_id)) as audio:
+                    async for item in audio:
+                        yield item
+                return
 
         try:
             conversation_id = await self._ensure_conversation()

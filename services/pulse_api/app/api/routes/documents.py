@@ -37,6 +37,7 @@ from app.api.dependencies import (
     get_database,
     get_embedding_gateway,
     get_model_gateway,
+    require_usage,
 )
 from app.api.sse import SSE_HEADERS, SSE_MEDIA_TYPE, encode_stream
 from app.common.database import AuthenticatedSession, Database
@@ -70,6 +71,7 @@ from app.model_gateway.gateway import ModelGateway
 from app.permissions.capabilities import Capability
 from app.permissions.guard import requires
 from app.telemetry.logging import log_event
+from app.usage.limits import UsageKind
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +200,7 @@ def _stream(
     "/v1/documents/ask",
     summary="Answer a question about a file, without keeping it",
     response_class=StreamingResponse,
+    dependencies=[Depends(require_usage(UsageKind.DOCUMENT))],
 )
 async def ask_about_upload(
     request: Request,
@@ -236,6 +239,7 @@ async def ask_about_upload(
     response_model=RememberedResponse,
     status_code=201,
     summary="Read a file and remember it",
+    dependencies=[Depends(require_usage(UsageKind.DOCUMENT))],
 )
 async def remember_document(
     request: Request,
@@ -300,6 +304,7 @@ async def list_documents(
     "/v1/documents/{document_id}/ask",
     summary="Answer a question about a remembered document",
     response_class=StreamingResponse,
+    dependencies=[Depends(require_usage(UsageKind.DOCUMENT))],
 )
 async def ask_about_remembered(
     document_id: UUID,

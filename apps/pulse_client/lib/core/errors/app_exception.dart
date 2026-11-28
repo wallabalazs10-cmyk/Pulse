@@ -27,6 +27,21 @@ class BetaPausedException extends ApiUnavailableException {
       : super('Pulse is paused for now. Please try again later.');
 }
 
+/// The day's allowance is used up: nothing is wrong, it renews tomorrow.
+///
+/// An [ApiUnavailableException] for the same reason as [BetaPausedException]:
+/// existing handlers show its [message], which says what is going on.
+class DailyLimitException extends ApiUnavailableException {
+  const DailyLimitException()
+      : super("You have reached today's limit. Try again tomorrow.");
+}
+
+/// The server is asking the phone to slow down for a moment.
+class RateLimitedException extends ApiUnavailableException {
+  const RateLimitedException()
+      : super('Too many requests. Try again in a moment.');
+}
+
 /// A capability the user has not granted, or has paused.
 ///
 /// Distinct from every other failure because the correct UI is different:

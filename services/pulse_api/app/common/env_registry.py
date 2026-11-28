@@ -497,6 +497,28 @@ REGISTRY: tuple[EnvVar, ...] = (
         required_in=NOT_REQUIRED_YET,
         owner_task="BETA",
     ),
+    EnvVar(
+        name="USAGE_DAILY_TURNS",
+        scope=Scope.SERVER_ONLY,
+        secret=False,
+        description=(
+            "Messages and spoken utterances one person may use per UTC day "
+            "(beta). 0 means no limit. Defaults to 100."
+        ),
+        required_in=NOT_REQUIRED_YET,
+        owner_task="BETA",
+    ),
+    EnvVar(
+        name="USAGE_DAILY_DOCUMENTS",
+        scope=Scope.SERVER_ONLY,
+        secret=False,
+        description=(
+            "Files one person may have read or asked about per UTC day (beta). "
+            "0 means no limit. Defaults to 10."
+        ),
+        required_in=NOT_REQUIRED_YET,
+        owner_task="BETA",
+    ),
     # --- Client (build-time, --dart-define) -------------------------------
     EnvVar(
         name="PULSE_ENV",

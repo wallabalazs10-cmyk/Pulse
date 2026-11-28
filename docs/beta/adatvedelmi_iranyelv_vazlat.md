@@ -17,6 +17,7 @@ Adatkezelő: [KITÖLTENDŐ: cég/név, cím, e-mail]. Kapcsolat adatvédelmi ké
 | Pulse-emlékeztetők (szöveg, időpont) | amikor Pulse saját értesítést kérsz tőle, a telefon időzíti és megjeleníti | **csak a telefonon** marad, a szerverre nem kerül [ELLENŐRIZENDŐ] |
 | Névjegyek (név alapján szám keresése) | hívás vagy üzenet indításához | a telefonon keresünk; a névjegyeid nem kerülnek tárolásra [ELLENŐRIZENDŐ: nem megy-e a szerverre a név] |
 | Működési mérések (válaszidő, hibák) | a szolgáltatás javítása | csak számok, szöveg nélkül [ELLENŐRIZENDŐ: naplózási idő] |
+| Napi használati számláló | a béta költségének korlátozása: naponta legfeljebb meghatározott számú üzenet és dokumentum | csak két szám (üzenetek, dokumentumok) naponta és felhasználónként, tartalom nélkül; a fiókkal együtt törlődik |
 
 ## 3. Kik dolgozzák fel az adatot (adatfeldolgozók)
 A szolgáltatás működtetéséhez külső szolgáltatókat használunk. [ELLENŐRIZENDŐ: a végleges lista és az adatfeldolgozói szerződések]

@@ -213,6 +213,10 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "I can't reach the calendar on this phone.",
         "hu": "Nem érem el a naptárat ezen a telefonon.",
     },
+    "daily_limit_reached": {
+        "en": "You have reached today's limit. Try again tomorrow.",
+        "hu": "Elérted a mai korlátot. Próbáld újra holnap.",
+    },
     "calendar_expired": {
         "en": "That calendar request has expired. Ask again.",
         "hu": "Ez a naptárkérés lejárt. Kérdezd meg újra.",

@@ -44,6 +44,7 @@ from app.brain.events import BrainEvent, ErrorCode, error
 from app.conversation.completion import TurnCompletion
 from app.language.messages import message
 from app.model_gateway.contracts import Message, ModelRequest
+from app.usage.limits import UsageKind, UserUsage
 from app.security.injection import UntrustedSource, wrap
 from app.voice import languages
 from app.voice.contracts import AudioFormat, VoiceEvent, VoiceEventType
@@ -225,7 +226,15 @@ def _speakable(value: object) -> str | None:
 class InterpreterTurn:
     """Translates each finished utterance into the other person's language."""
 
-    __slots__ = ("_audio_format", "_gateway", "_log", "_session_id", "_settings", "_tts")
+    __slots__ = (
+        "_audio_format",
+        "_gateway",
+        "_log",
+        "_session_id",
+        "_settings",
+        "_tts",
+        "_usage",
+    )
 
     def __init__(
         self,
@@ -236,7 +245,9 @@ class InterpreterTurn:
         session_id: str,
         audio_format: AudioFormat | None = None,
         log: ExchangeLog | None = None,
+        usage: UserUsage | None = None,
     ) -> None:
+        self._usage = usage
         self._log = log if log is not None else ExchangeLog()
         self._gateway = gateway
         self._tts = tts
@@ -273,6 +284,16 @@ class InterpreterTurn:
         completion = TurnCompletion()
         own = self._settings.self_language
         source = languages.normalise(source_language)
+
+        if self._usage is not None:
+            decision = await self._usage.consume(UsageKind.TURN)
+            if not decision.allowed:
+                yield error(
+                    trace_id,
+                    ErrorCode.VALIDATION_ERROR,
+                    message("daily_limit_reached", own),
+                )
+                return
 
         try:
             if source == own:

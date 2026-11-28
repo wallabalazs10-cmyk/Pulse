@@ -16,6 +16,8 @@ import 'package:pulse_client/core/network/pulse_api_client.dart';
 /// sentence for the person, in one place, and leaves every other response --
 /// an ordinary 503 included -- exactly as it was.
 void main() {
+  limitTests();
+
   const AppConfig config = AppConfig(
     environment: AppEnvironment.development,
     apiBaseUrl: 'http://localhost:8000',
@@ -138,6 +140,120 @@ void main() {
         throwsA(
           isA<ApiUnavailableException>()
               .having((e) => e is BetaPausedException, 'paused', isFalse),
+        ),
+      );
+    });
+  });
+}
+
+/// The two 429 answers that explain themselves: the day's allowance used up,
+/// and the rate limiter asking for a moment.
+void limitTests() {
+  const AppConfig config = AppConfig(
+    environment: AppEnvironment.development,
+    apiBaseUrl: 'http://localhost:8000',
+  );
+  final String dailyBody = jsonEncode(<String, Object>{
+    'detail': <String, String>{
+      'error': 'DAILY_LIMIT_REACHED',
+      'message': "You have reached today's limit. Try again tomorrow.",
+      'kind': 'turn',
+    },
+  });
+  final String rateBody = jsonEncode(<String, String>{
+    'error': 'RATE_LIMITED',
+    'message': 'Too many requests. Try again shortly.',
+  });
+
+  group('BetaPauseAwareClient and the 429 answers', () {
+    test('a used-up day becomes DailyLimitException', () async {
+      final BetaPauseAwareClient client = BetaPauseAwareClient(
+        MockClient((_) async => http.Response(dailyBody, 429)),
+      );
+
+      await expectLater(
+        client.post(Uri.parse('http://localhost:8000/v1/documents/ask')),
+        throwsA(
+          isA<DailyLimitException>().having(
+            (DailyLimitException e) => e.message,
+            'message',
+            "You have reached today's limit. Try again tomorrow.",
+          ),
+        ),
+      );
+    });
+
+    test('the rate limiter becomes RateLimitedException', () async {
+      final BetaPauseAwareClient client = BetaPauseAwareClient(
+        MockClient((_) async => http.Response(rateBody, 429)),
+      );
+
+      await expectLater(
+        client.get(Uri.parse('http://localhost:8000/v1/memories')),
+        throwsA(isA<RateLimitedException>()),
+      );
+    });
+
+    test('both are still ApiUnavailableException for existing handlers', () {
+      expect(const DailyLimitException(), isA<ApiUnavailableException>());
+      expect(const RateLimitedException(), isA<ApiUnavailableException>());
+    });
+
+    test('any other 429 passes through with its body', () async {
+      final BetaPauseAwareClient client = BetaPauseAwareClient(
+        MockClient((_) async => http.Response('slow down', 429)),
+      );
+
+      final http.Response response =
+          await client.get(Uri.parse('http://localhost:8000/x'));
+
+      expect(response.statusCode, 429);
+      expect(response.body, 'slow down');
+    });
+
+    test('a 429 carrying another code passes through', () async {
+      final String other = jsonEncode(<String, Object>{
+        'detail': <String, String>{'error': 'SOMETHING_ELSE'},
+      });
+      final BetaPauseAwareClient client = BetaPauseAwareClient(
+        MockClient((_) async => http.Response(other, 429)),
+      );
+
+      final http.Response response =
+          await client.get(Uri.parse('http://localhost:8000/x'));
+
+      expect(response.statusCode, 429);
+      expect(response.body, other);
+    });
+
+    test('the paused code on a 429 is not treated as paused', () async {
+      final String paused = jsonEncode(<String, String>{'error': 'SERVICE_PAUSED'});
+      final BetaPauseAwareClient client = BetaPauseAwareClient(
+        MockClient((_) async => http.Response(paused, 429)),
+      );
+
+      final http.Response response =
+          await client.get(Uri.parse('http://localhost:8000/x'));
+
+      expect(response.statusCode, 429);
+    });
+  });
+
+  group('PulseApiClient when the day is used up', () {
+    test('shows the sentence, not "status 429"', () async {
+      final PulseApiClient client = PulseApiClient(
+        config: config,
+        httpClient: MockClient((_) async => http.Response(dailyBody, 429)),
+      );
+
+      await expectLater(
+        client.fetchHealth(),
+        throwsA(
+          isA<DailyLimitException>().having(
+            (DailyLimitException e) => e.message,
+            'message',
+            contains('limit'),
+          ),
         ),
       );
     });

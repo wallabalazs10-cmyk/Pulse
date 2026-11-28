@@ -1,0 +1,1 @@
+"""Daily usage allowance (beta)."""

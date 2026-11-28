@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import get_conversation_service, get_current_user_id
+from app.api.dependencies import get_conversation_service, get_current_user_id, require_usage
 from app.api.sse import SSE_HEADERS, SSE_MEDIA_TYPE, encode_stream
 from app.conversation.calendar_read import MAX_ENTRIES
 from app.conversation.errors import ConversationNotFoundError
@@ -37,6 +37,7 @@ from app.conversation.local_time import MAX_LOCAL_TIME_LENGTH, parse_local_time
 from app.conversation.repository import Conversation, Turn
 from app.conversation.service import ConversationService, DeviceResult, TurnRequest
 from app.conversation.streams import StreamRegistry
+from app.usage.limits import UsageKind
 
 router = APIRouter(tags=["conversations"])
 
@@ -215,6 +216,7 @@ async def list_turns(
     "/v1/conversations/{conversation_id}/turns",
     response_model=TurnResultResponse,
     summary="Send a message and wait for the full reply",
+    dependencies=[Depends(require_usage(UsageKind.TURN))],
 )
 async def create_turn(
     conversation_id: UUID,
@@ -265,6 +267,7 @@ async def create_turn(
     "/v1/conversations/{conversation_id}/turns/stream",
     summary="Send a message and stream the reply",
     response_class=StreamingResponse,
+    dependencies=[Depends(require_usage(UsageKind.TURN))],
 )
 async def stream_turn(
     conversation_id: UUID,

@@ -26,7 +26,12 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
 ## Amit a kódban még meg kell csinálni a béta előtt (laptoppal)
 - Éles hitelesítés (a mostani teszthitelesítés helyett).
 - Adatexport és -törlés a felhasználónak.
-- Használati korlátok és költségkorlát felhasználónként (a dokumentumfeltöltés korlátját még nem ellenőriztük).
+- ~~Használati korlátok felhasználónként.~~ Kész a telefonos kipróbálásra és az éles adatbázis-migrációra várva.
+  - Alapérték: 100 üzenet (a hangbeszélgetés minden megszólalása egy üzenet) és 10 dokumentum naponta, UTC éjfélkor újraindul.
+  - Állítás: Railway → Variables → `USAGE_DAILY_TURNS` és `USAGE_DAILY_DOCUMENTS` (0 = nincs korlát), a szolgáltatás újraindul.
+  - Előfeltétel: a `20261128000100_usage_daily.sql` migráció lefut a Supabase-projekten. Addig a korlát nem működik, de a kérések átmennek.
+  - Ha a számláló hibázik, a kérés átmegy és naplózódik (nem zárja ki a tesztelőket).
+- Valódi pénzbeli költségplafon a szolgáltatóknál (Anthropic Console, ElevenLabs, OpenAI): kézzel, a szolgáltatók felületén állítandó be havi limitként, ez a biztonsági háló. A napi korlát darabot számol, nem pénzt.
 - ~~Szerver oldali kapcsoló, amivel a béta leállítható.~~ Kész (a telefonos kipróbálásra vár).
   - Bekapcsolás: Railway → a `pulse_api` szolgáltatás → Variables → `BETA_PAUSED` = `true`. A szolgáltatás újraindul, 1–2 perc múlva minden kérés 503-at kap (kivéve a `/health`), a hang is megszakad, az app pedig kiírja: „Pulse is paused for now. Please try again later.”
   - Visszakapcsolás: `BETA_PAUSED` = `false` (vagy a változó törlése), megint újraindul.

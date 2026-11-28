@@ -10,6 +10,7 @@ environment** — corrections land as new migrations, never as edits.
 | `20260818000300_rls_policies.sql` | RLS enabled and forced, policies, grants |
 | `20260818000400_content_lifecycle.sql` | Orphaned-content cleanup trigger |
 | `20260818000500_supabase_auth_link.sql` | `profiles.id` → `auth.users(id)`, guarded, Supabase-only |
+| `20261128000100_usage_daily.sql` | Beta daily allowance: `usage_daily` (a count per person, UTC day and kind), RLS, no delete |
 
 Apply:
 

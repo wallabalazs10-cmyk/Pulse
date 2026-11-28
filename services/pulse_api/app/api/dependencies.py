@@ -21,7 +21,7 @@ device revocation before the access token expires depend on it as well.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -40,6 +40,12 @@ from app.conversation.service import ConversationService
 from app.embedding_gateway.gateway import EmbeddingGateway
 from app.knowledge.gateway import KnowledgeGateway
 from app.model_gateway.gateway import ModelGateway
+from app.usage.limits import (
+    DAILY_LIMIT_CODE,
+    DAILY_LIMIT_MESSAGE,
+    UsageKind,
+    UsageLimiter,
+)
 
 #: Header carrying the device registered by POST /v1/auth/session.
 DEVICE_HEADER = "X-Pulse-Device-Id"
@@ -62,6 +68,43 @@ def get_database(request: Request) -> Database:
     if database is None:
         raise RuntimeError("Database is not initialised. It is created during application startup.")
     return database
+
+
+def get_usage_limiter(request: Request) -> UsageLimiter:
+    """The daily allowance, over whatever database the application has.
+
+    Not ``get_database``: that raises when there is no pool, and a missing pool
+    must mean "no allowance to count against", not a failed request. The limiter
+    lets a request through when it cannot count.
+    """
+    return UsageLimiter(getattr(request.app.state, "database", None), get_settings())
+
+
+def require_usage(kind: UsageKind) -> Callable[..., Awaitable[None]]:
+    """A route dependency that spends one action of the caller's day.
+
+    Refuses with 429 ``DAILY_LIMIT_REACHED`` and a ``Retry-After`` to the next
+    UTC midnight once the day's allowance is used up. It runs before the handler,
+    so a refused request does none of the work.
+    """
+
+    async def dependency(
+        user_id: Annotated[UUID, Depends(get_current_user_id)],
+        limiter: Annotated[UsageLimiter, Depends(get_usage_limiter)],
+    ) -> None:
+        decision = await limiter.consume(user_id, kind)
+        if not decision.allowed:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={
+                    "error": DAILY_LIMIT_CODE,
+                    "message": DAILY_LIMIT_MESSAGE,
+                    "kind": kind.value,
+                },
+                headers={"Retry-After": str(decision.retry_after_seconds)},
+            )
+
+    return dependency
 
 
 def get_model_gateway(request: Request) -> ModelGateway:
