@@ -19,6 +19,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.common.config import get_settings
 from app.security.rate_limit import categorise, limiter
 from app.telemetry.context import bind, release
 from app.telemetry.logging import log_event
@@ -37,6 +38,23 @@ REQUEST_ID_HEADER = "X-Request-Id"
 #: Longest inbound request id accepted. Bounded because it reaches a log line.
 MAX_INBOUND_ID_LENGTH = 64
 
+#: Machine-readable code and the sentence a person sees while the beta is
+#: paused. The client recognises the code and shows its own wording.
+#:
+#: Deliberately not the name of the environment variable (``BETA_PAUSED``): the
+#: repository forbids any server-only variable name from appearing in client
+#: sources, and the client has to know this code.
+BETA_PAUSED_CODE = "SERVICE_PAUSED"
+BETA_PAUSED_MESSAGE = "Pulse is paused for now. Please try again later."
+
+#: Seconds suggested in ``Retry-After``. The switch is flipped by a restart, so
+#: asking again within the minute would only find the same answer.
+BETA_PAUSED_RETRY_SECONDS = 300
+
+#: Paths that keep answering while the beta is paused, so the platform health
+#: probe does not take the service down for being paused.
+BETA_PAUSE_EXEMPT_PATHS = frozenset({"/health"})
+
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Correlates, times and counts every request."""
@@ -53,6 +71,27 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         # rather than a URL containing a real memory id. Logging the latter
         # would put identifiers in a field the allow-list cannot inspect.
         route = _route_template(request)
+
+        if get_settings().beta_paused and request.url.path not in BETA_PAUSE_EXEMPT_PATHS:
+            # Before the limiter and before any handler: a paused beta does no
+            # work for the caller, not even a database round trip.
+            log_event(
+                logger,
+                "request.beta_paused",
+                level=logging.INFO,
+                method=request.method,
+                path=route,
+            )
+            metrics.increment("http_beta_paused", path=route)
+            release(tokens)
+            return JSONResponse(
+                status_code=503,
+                content={"error": BETA_PAUSED_CODE, "message": BETA_PAUSED_MESSAGE},
+                headers={
+                    "Retry-After": str(BETA_PAUSED_RETRY_SECONDS),
+                    REQUEST_ID_HEADER: request_id,
+                },
+            )
 
         decision = limiter.check(_identity(request), categorise(route))
         if not decision.allowed:

@@ -7,9 +7,17 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
 3. **Csomagnév és aláírás**: végleges csomagnév (nem változtatható később), feltöltési kulcs biztonságos őrzése (a kulcsot sosem a repóba).
 4. **Kiadási build**: `flutter build appbundle --release` (a Play AAB-t kér, nem APK-t) a produkciós beállításokkal, nem a staging-gel.
 5. **Adatvédelmi tájékoztató** közzététele nyilvános URL-en (lásd `adatvedelmi_iranyelv_vazlat.md`); az URL kell a Play-ben.
-6. **Adatbiztonsági űrlap** (Data safety) kitöltése: milyen adat, kinek megy tovább, titkosított-e, törölhető-e.
+6. **Adatbiztonsági űrlap** (Data safety) kitöltése: milyen adat, kinek megy tovább, titkosított-e, törölhető-e. A naptárnál: a naptárbejegyzések egyetlen válaszhoz mennek a nyelvi modellnek, tárolás nélkül; a Pulse-emlékeztetők a telefonon maradnak. [ELLENŐRIZENDŐ: hogyan kell a Play kategóriái szerint megadni az ilyen átmeneti feldolgozást; jogásszal/az aktuális Play-szabállyal egyeztetve]
 7. **Tartalmi besorolás** és célközönség kitöltése.
-8. **Engedélyek indoklása**: a mikrofon, névjegyek, telefon, értesítések, „asszisztens” szerep használatát a Play külön kérdezheti; minden engedélynek írott indoklása legyen.
+8. **Engedélyek indoklása**: a mikrofon, névjegyek, telefon, értesítések, „asszisztens” szerep használatát a Play külön kérdezheti; minden engedélynek írott indoklása legyen. A jelenlegi lista és az indoklás alapja:
+   - `RECORD_AUDIO`: hangparancs és tolmácsmód, csak ha te indítod.
+   - `READ_CONTACTS`: „hívd fel Anyát” – a név feloldása számra, futásidőben kérjük.
+   - `READ_CALENDAR`: „mi van holnap a naptáramban?” – csak a kérdezett napok bejegyzései (cím, idő, hely), egyetlen válaszhoz, tárolás nélkül; futásidőben kérjük, miután igent mondtál a kérdésre.
+   - `SET_ALARM`: időzítő és ébresztő a telefon órájában.
+   - `POST_NOTIFICATIONS` (Android 13+): Pulse saját emlékeztetői; futásidőben kérjük, az első emlékeztetőnél.
+   - `SCHEDULE_EXACT_ALARM`: pontos időben szóló emlékeztető, ha a telefon engedi; ha nem, közelítő időzítés és nem kérünk többet. [ELLENŐRIZENDŐ: a Play ehhez külön nyilatkozatot kérhet; a kiadáskor nézd meg a Console aktuális feltételét]
+   - `RECEIVE_BOOT_COMPLETED`: újraindítás után visszaállítja a függő emlékeztetőket.
+   - `INTERNET`: a szerverrel való kapcsolat.
 9. **Zárt tesztsáv** létrehozása, a tesztelők e-mail-listája vagy Google-csoport. ✋ (Megjegyzés: új személyes fiókoknál a Play előírhat minimális tesztelői létszámot és időtartamot a produkcióba lépéshez; a pontos feltételt a kiadáskor a Console mutatja, azt ellenőrizd.)
 10. **Visszajelzés-gyűjtés**: egy rövid űrlap (lásd `beta_utmutato.md`) és egy hibabejelentési csatorna.
 11. **Hibajelentés**: összeomlás-gyűjtés (Play Console vitals vagy külső eszköz) bekapcsolása, és az előtte átnézett adatvédelmi hatás.
@@ -19,4 +27,7 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
 - Éles hitelesítés (a mostani teszthitelesítés helyett).
 - Adatexport és -törlés a felhasználónak.
 - Használati korlátok és költségkorlát felhasználónként (a dokumentumfeltöltés korlátját még nem ellenőriztük).
-- Szerver oldali kapcsoló, amivel a béta leállítható.
+- ~~Szerver oldali kapcsoló, amivel a béta leállítható.~~ Kész (a telefonos kipróbálásra vár).
+  - Bekapcsolás: Railway → a `pulse_api` szolgáltatás → Variables → `BETA_PAUSED` = `true`. A szolgáltatás újraindul, 1–2 perc múlva minden kérés 503-at kap (kivéve a `/health`), a hang is megszakad, az app pedig kiírja: „Pulse is paused for now. Please try again later.”
+  - Visszakapcsolás: `BETA_PAUSED` = `false` (vagy a változó törlése), megint újraindul.
+  - Korlát: a már futó hangbeszélgetés a végéig tart, csak az új kapcsolatokat állítja meg.

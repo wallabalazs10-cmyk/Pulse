@@ -136,6 +136,13 @@ class Settings(BaseSettings):
     feature_actions: bool = False
     feature_auto_memory: bool = False
 
+    # --- Beta stop switch -------------------------------------------------
+    # When true every request except /health is refused with 503 and the voice
+    # socket is closed on arrival, so a beta can be stopped without shipping
+    # a new build. Off by default. Read at start-up: changing the variable
+    # restarts the service, so it takes effect in a minute or two.
+    beta_paused: bool = False
+
     # ------------------------------------------------------------------
     # Derived properties
     # ------------------------------------------------------------------

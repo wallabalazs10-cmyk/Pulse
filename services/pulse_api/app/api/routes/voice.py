@@ -87,9 +87,11 @@ from app.api.dependencies import (
     get_model_gateway,
     get_token_verifier,
 )
+from app.api.middleware import BETA_PAUSED_CODE, BETA_PAUSED_MESSAGE
 from app.auth.errors import InvalidCredentialsError, SigningKeyUnavailableError
 from app.auth.tokens import extract_bearer_token
 from app.brain.events import BrainEvent
+from app.common.config import get_settings
 from app.conversation.calendar_read import MAX_ENTRIES
 from app.conversation.errors import ConversationNotFoundError
 from app.conversation.local_time import LocalClock
@@ -129,6 +131,8 @@ logger = logging.getLogger("pulse-api")
 CLOSE_UNAUTHENTICATED = status.WS_1008_POLICY_VIOLATION
 CLOSE_PERMISSION_DENIED = status.WS_1008_POLICY_VIOLATION
 CLOSE_UNAVAILABLE = status.WS_1011_INTERNAL_ERROR
+#: 1013, "try again later": the beta is paused, nothing is wrong with the caller.
+CLOSE_BETA_PAUSED = status.WS_1013_TRY_AGAIN_LATER
 
 
 def encode_event(event: VoiceEvent) -> str:
@@ -177,6 +181,18 @@ async def voice_session(websocket: WebSocket) -> None:
     """
     logger.info("voice.handshake: connection received")
     await websocket.accept()
+
+    if get_settings().beta_paused:
+        # Before the token is even looked at: a paused beta does no work for
+        # anyone. The middleware cannot do this, it never sees a WebSocket.
+        logger.info("voice.handshake: rejected -- beta is paused")
+        await _reject(
+            websocket,
+            close_code=CLOSE_BETA_PAUSED,
+            code=BETA_PAUSED_CODE,
+            message=BETA_PAUSED_MESSAGE,
+        )
+        return
 
     try:
         user_id = await _resolve_identity(websocket)

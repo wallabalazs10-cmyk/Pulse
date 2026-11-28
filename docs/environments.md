@@ -93,6 +93,7 @@ it. Names follow Repository & Implementation Blueprint §20.
 | `FEATURE_VISION` | | — | TASK 02 |
 | `FEATURE_ACTIONS` | | — | TASK 02 |
 | `FEATURE_AUTO_MEMORY` | | — | TASK 02 |
+| `BETA_PAUSED` | | — | BETA |
 
 `—` in *Required in* means the owning task has not landed yet. That task flips
 `required_in` in the registry when it does. Marking a variable as required

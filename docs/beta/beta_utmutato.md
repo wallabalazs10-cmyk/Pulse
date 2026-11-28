@@ -5,7 +5,7 @@ Köszönjük, hogy segítesz! A béta célja, hogy lássuk, mikor hasznos a Puls
 ## Mit tegyél
 1. Telepítsd az alkalmazást a meghívó linkről, és lépj be az e-mail-címeddel.
 2. Használd a mindennapokban **legalább 10 napig**: kérdezz, jegyeztess meg dolgokat, adj hangparancsot.
-3. Próbáld ki ezeket legalább egyszer: hangparancs (alkalmazás megnyitása), emlékeztető, valaki felhívása vagy üzenet küldése (ezeket Pulse előbb megerősítteti veled), dokumentum beolvastatása.
+3. Próbáld ki ezeket legalább egyszer: hangparancs (alkalmazás megnyitása), emlékeztető (a naptárba, az órába vagy Pulse saját értesítéseként), kérdés a naptárodról („mi van holnap a naptáramban?”; ehhez előbb engedélyt kér), valaki felhívása vagy üzenet küldése (ezeket Pulse előbb megerősítteti veled), dokumentum beolvastatása.
 4. Ha valami nem a várt módon működik, jelezd (lásd lent).
 
 ## Mit gyűjtünk

@@ -15,6 +15,7 @@ import '../auth/auth_token_provider.dart';
 import '../config/app_config.dart';
 import '../errors/app_exception.dart';
 import '../time/local_time.dart';
+import 'beta_pause_client.dart';
 import 'health_status.dart';
 
 /// Transport client for the Pulse API.
@@ -31,7 +32,7 @@ class PulseApiClient {
     DateTime Function()? now,
   })  : _config = config,
         _tokens = tokens,
-        _httpClient = httpClient ?? http.Client(),
+        _httpClient = BetaPauseAwareClient(httpClient ?? http.Client()),
         _deviceLanguage = deviceLanguage ??
             (() => PlatformDispatcher.instance.locale.languageCode),
         _now = now ?? DateTime.now;
@@ -183,6 +184,8 @@ class PulseApiClient {
     late final http.StreamedResponse response;
     try {
       response = await _httpClient.send(request).timeout(_timeout);
+    } on AppException {
+      rethrow;
     } on TimeoutException {
       throw const ApiUnavailableException('Pulse API did not respond in time.');
     } catch (error) {
@@ -555,6 +558,8 @@ class PulseApiClient {
     late final http.StreamedResponse response;
     try {
       response = await _httpClient.send(request).timeout(_uploadTimeout);
+    } on AppException {
+      rethrow;
     } on TimeoutException {
       throw const ApiUnavailableException('Pulse API did not respond in time.');
     } catch (error) {

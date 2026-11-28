@@ -16,6 +16,17 @@ class ApiUnavailableException extends AppException {
   const ApiUnavailableException(super.message);
 }
 
+/// The server's beta stop switch is on: nothing is wrong with the phone or the
+/// account, the test is paused for everyone.
+///
+/// An [ApiUnavailableException] so every place that already handles an
+/// unreachable server handles this too, with a sentence that says what is
+/// actually going on instead of "status 503".
+class BetaPausedException extends ApiUnavailableException {
+  const BetaPausedException()
+      : super('Pulse is paused for now. Please try again later.');
+}
+
 /// A capability the user has not granted, or has paused.
 ///
 /// Distinct from every other failure because the correct UI is different:

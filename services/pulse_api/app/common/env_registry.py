@@ -485,6 +485,18 @@ REGISTRY: tuple[EnvVar, ...] = (
         required_in=NOT_REQUIRED_YET,
         owner_task="TASK 02",
     ),
+    EnvVar(
+        name="BETA_PAUSED",
+        scope=Scope.SERVER_ONLY,
+        secret=False,
+        description=(
+            "Beta stop switch. When true every request except /health is "
+            "refused with 503 SERVICE_PAUSED and voice sessions are closed. "
+            "Defaults to false."
+        ),
+        required_in=NOT_REQUIRED_YET,
+        owner_task="BETA",
+    ),
     # --- Client (build-time, --dart-define) -------------------------------
     EnvVar(
         name="PULSE_ENV",
