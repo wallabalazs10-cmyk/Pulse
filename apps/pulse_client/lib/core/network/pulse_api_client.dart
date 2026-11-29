@@ -55,6 +55,10 @@ class PulseApiClient {
   /// byte of the answer comes back, so this is longer than [_timeout].
   static const Duration _uploadTimeout = Duration(seconds: 90);
 
+  /// A copy of a person's whole history is built from several tables and can
+  /// be large, so it gets longer than an ordinary call.
+  static const Duration _exportTimeout = Duration(seconds: 60);
+
   /// Fetches service health. Used by the Task 01 shell to prove connectivity.
   Future<HealthStatus> fetchHealth() async {
     final Uri uri = Uri.parse('${_config.apiBaseUrl}/health');
@@ -295,6 +299,34 @@ class PulseApiClient {
   /// Deletes every memory.
   Future<int> deleteAllMemories() async {
     final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/memories');
+    final Map<String, dynamic> body =
+        await _sendObject('DELETE', uri, null, expected: 200);
+    return body['deleted'] as int? ?? 0;
+  }
+
+  /// A copy of everything Pulse holds about the person: the server's JSON file,
+  /// as bytes so it is saved exactly as sent.
+  Future<Uint8List> exportData() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/privacy/export');
+    try {
+      final http.Response response = await _httpClient
+          .get(uri, headers: await _headers())
+          .timeout(_exportTimeout);
+      _guard(response.statusCode, response.body);
+      return response.bodyBytes;
+    } on AppException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiUnavailableException('Pulse API did not respond in time.');
+    } catch (error) {
+      throw ApiUnavailableException('Could not reach the Pulse API: $error');
+    }
+  }
+
+  /// Deletes every conversation the person has. Returns how many.
+  Future<int> deleteConversations() async {
+    final Uri uri =
+        Uri.parse('${_config.apiBaseUrl}/v1/privacy/conversations');
     final Map<String, dynamic> body =
         await _sendObject('DELETE', uri, null, expected: 200);
     return body['deleted'] as int? ?? 0;

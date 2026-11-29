@@ -1,0 +1,183 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/auth/auth_controller.dart';
+import '../conversation/conversation_controller.dart';
+import '../memory/memory_controller.dart';
+import 'settings_controller.dart';
+
+/// Settings: the person's data and their session.
+///
+/// Reached from the menu on the conversation screen. Nothing here changes how
+/// Pulse behaves; it is where a person takes their data with them, deletes it,
+/// or signs out.
+class SettingsScreen extends ConsumerStatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  Future<bool> _confirm({
+    required String title,
+    required String body,
+    required String keepLabel,
+    required String actionLabel,
+  }) async {
+    final bool? answer = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(keepLabel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(actionLabel),
+          ),
+        ],
+      ),
+    );
+    return answer == true && mounted;
+  }
+
+  /// Shows what the controller reported: its sentence, or why it failed.
+  void _report(String? message) {
+    final String? shown =
+        message ?? ref.read(settingsControllerProvider).errorMessage;
+    if (shown == null || !mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(shown)));
+    ref.read(settingsControllerProvider.notifier).clearError();
+  }
+
+  Future<void> _export() async {
+    _report(await ref.read(settingsControllerProvider.notifier).exportData());
+  }
+
+  Future<void> _deleteConversations() async {
+    final bool go = await _confirm(
+      title: 'Delete all conversations?',
+      body: 'Every conversation and everything said in it is removed. '
+          "This can't be undone. Your memories are not affected.",
+      keepLabel: 'Keep them',
+      actionLabel: 'Delete conversations',
+    );
+    if (!go) {
+      return;
+    }
+    final String? message = await ref
+        .read(settingsControllerProvider.notifier)
+        .deleteConversations();
+    if (message != null) {
+      // The open chat still holds the deleted conversation; start clean.
+      ref.invalidate(conversationControllerProvider);
+    }
+    _report(message);
+  }
+
+  Future<void> _deleteMemories() async {
+    final bool go = await _confirm(
+      title: 'Delete every memory?',
+      body: "Pulse forgets everything it remembered about you. "
+          "This can't be undone.",
+      keepLabel: 'Keep them',
+      actionLabel: 'Delete memories',
+    );
+    if (!go) {
+      return;
+    }
+    final String? message =
+        await ref.read(settingsControllerProvider.notifier).deleteMemories();
+    if (message != null) {
+      ref.invalidate(memoryCenterControllerProvider);
+    }
+    _report(message);
+  }
+
+  Future<void> _signOut() async {
+    final bool go = await _confirm(
+      title: 'Sign out?',
+      body: "You'll need to sign in again to use Pulse.",
+      keepLabel: 'Stay signed in',
+      actionLabel: 'Sign out',
+    );
+    if (!go) {
+      return;
+    }
+    // The gate at the root swaps this whole screen for the sign-in screen once
+    // the session ends, so nothing needs to be popped here.
+    await ref.read(authControllerProvider.notifier).signOut();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final SettingsState state = ref.watch(settingsControllerProvider);
+    final bool idle = !state.isBusy;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: SafeArea(
+        child: ListView(
+          children: <Widget>[
+            if (state.isBusy) const LinearProgressIndicator(),
+            const _SectionHeader('Your data'),
+            ListTile(
+              key: const Key('settings-export'),
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Export my data'),
+              subtitle: const Text(
+                'A copy of your conversations, memories and permissions.',
+              ),
+              enabled: idle,
+              onTap: _export,
+            ),
+            ListTile(
+              key: const Key('settings-delete-conversations'),
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Delete all conversations'),
+              enabled: idle,
+              onTap: _deleteConversations,
+            ),
+            ListTile(
+              key: const Key('settings-delete-memories'),
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: const Text('Delete all memories'),
+              enabled: idle,
+              onTap: _deleteMemories,
+            ),
+            const Divider(),
+            const _SectionHeader('Account'),
+            ListTile(
+              key: const Key('settings-sign-out'),
+              leading: const Icon(Icons.logout),
+              title: const Text('Sign out'),
+              enabled: idle,
+              onTap: _signOut,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      );
+}

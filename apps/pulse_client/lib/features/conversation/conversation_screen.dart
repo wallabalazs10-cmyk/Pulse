@@ -96,6 +96,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
                 value: AppRoutes.memories,
                 child: Text('Memories'),
               ),
+              PopupMenuItem<String>(
+                value: AppRoutes.settings,
+                child: Text('Settings'),
+              ),
             ],
           ),
         ],

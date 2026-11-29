@@ -7,6 +7,7 @@ import '../features/interpreter/interpreter_launch.dart';
 import '../features/interpreter/interpreter_screen.dart';
 import '../features/memory/memory_center_screen.dart';
 import '../features/permissions/permission_center_screen.dart';
+import '../features/settings/settings_screen.dart';
 import '../features/voice/voice_screen.dart';
 
 /// Route table.
@@ -23,6 +24,7 @@ abstract final class AppRoutes {
   static const String voice = '/voice';
   static const String interpreter = '/interpreter';
   static const String documents = '/documents';
+  static const String settings = '/settings';
 
   static Map<String, WidgetBuilder> routes() => <String, WidgetBuilder>{
         home: (BuildContext context) => const ConversationScreen(),
@@ -40,6 +42,7 @@ abstract final class AppRoutes {
           );
         },
         documents: (BuildContext context) => const DocumentsScreen(),
+        settings: (BuildContext context) => const SettingsScreen(),
         voice: (BuildContext context) => VoiceScreen(
               autoStart: ModalRoute.of(context)?.settings.arguments ==
                   VoiceScreen.assistArgument,

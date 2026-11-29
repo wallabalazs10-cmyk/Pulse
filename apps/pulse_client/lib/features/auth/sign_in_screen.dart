@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../conversation/conversation_controller.dart';
+import '../documents/document_controller.dart';
+import '../memory/memory_controller.dart';
+import '../permissions/permission_controller.dart';
 
 /// Sign-in. Deliberately the smallest thing that works.
 ///
@@ -141,6 +145,20 @@ class AuthGate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AuthState state = ref.watch(authControllerProvider);
+
+    // Whoever signs in next must not meet the last person's conversation,
+    // memories or documents. These controllers outlive their screens, so when
+    // the session ends, however it ends, they are dropped and rebuilt empty.
+    ref.listen<AuthState>(authControllerProvider,
+        (AuthState? previous, AuthState next) {
+      if (previous?.phase == AuthPhase.signedIn &&
+          next.phase != AuthPhase.signedIn) {
+        ref.invalidate(conversationControllerProvider);
+        ref.invalidate(documentsControllerProvider);
+        ref.invalidate(memoryCenterControllerProvider);
+        ref.invalidate(permissionCenterControllerProvider);
+      }
+    });
 
     return switch (state.phase) {
       AuthPhase.unknown => const Scaffold(
