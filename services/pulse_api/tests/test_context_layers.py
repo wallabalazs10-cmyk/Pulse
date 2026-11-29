@@ -692,3 +692,36 @@ def test_empty_gathering_still_produces_the_unchanged_prompt() -> None:
     from app.conversation.generation import _build_system_prompt
 
     assert _build_system_prompt(GatheredInformation()) == SYSTEM_PROMPT
+
+
+def test_the_persons_local_date_is_added_to_the_prompt() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.conversation.generation import _build_system_prompt
+
+    local = datetime(2026, 11, 29, 12, 57, tzinfo=timezone(timedelta(hours=1)))
+    prompt = _build_system_prompt(GatheredInformation(), local)
+
+    assert prompt.startswith(SYSTEM_PROMPT)
+    assert "Sunday, 2026-11-29 (UTC+01:00)" in prompt
+    # The clock is left out on purpose: the prompt is cached and a time would
+    # change it every minute.
+    assert "12:57" not in prompt
+
+
+def test_the_local_date_comes_before_gathered_material() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from app.conversation.generation import _build_system_prompt
+
+    local = datetime(2026, 11, 29, 23, 30, tzinfo=timezone(timedelta(hours=-5)))
+    prompt = _build_system_prompt(GatheredInformation(memories=("likes tea",)), local)
+
+    assert prompt.index("local date") < prompt.index("likes tea")
+    assert "Sunday, 2026-11-29 (UTC-05:00)" in prompt
+
+
+def test_without_a_local_time_the_prompt_is_unchanged() -> None:
+    from app.conversation.generation import _build_system_prompt
+
+    assert _build_system_prompt(GatheredInformation(), None) == SYSTEM_PROMPT

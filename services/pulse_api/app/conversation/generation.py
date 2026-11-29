@@ -12,6 +12,8 @@ Provider logic stays where it belongs. This translates Pulse's own types into a
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from datetime import datetime
+from typing import Final
 
 from app.brain.events import BrainEvent
 from app.brain.intent import ExecutionContext, Intent
@@ -27,6 +29,10 @@ SYSTEM_PROMPT = (
     "Say plainly when you do not know something rather than guessing. "
     "Never claim to have done something you have not done."
 )
+
+#: English weekday names. Spelled out here rather than taken from ``strftime``,
+#: which follows the server's locale.
+_WEEKDAYS: Final = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 #: Headings for material the Brain gathered. They label sections rather than
 #: instructing the model about them: the material arrives already fenced by
@@ -76,7 +82,7 @@ class ModelResponseGenerator:
         """
         request = ModelRequest(
             messages=self._build_messages(intent),
-            system=_build_system_prompt(information),
+            system=_build_system_prompt(information, context.local_time),
             max_tokens=self._max_tokens,
         )
         async for event in self._gateway.stream_events(
@@ -96,7 +102,28 @@ class ModelResponseGenerator:
         return tuple(messages)
 
 
-def _build_system_prompt(information: GatheredInformation) -> str:
+def _local_date_line(local_time: datetime | None) -> str | None:
+    """The person's own date, or ``None`` when their phone did not report one.
+
+    Date and weekday only, never the clock. This prompt is cached, and a time
+    would change it every minute; a date changes it once a day. The offset says
+    which day that is for the person, since the server runs in UTC.
+    """
+    if local_time is None:
+        return None
+    offset = local_time.utcoffset()
+    minutes = int(offset.total_seconds() // 60) if offset is not None else 0
+    sign = "-" if minutes < 0 else "+"
+    hours, rest = divmod(abs(minutes), 60)
+    return (
+        f"The person's local date: {_WEEKDAYS[local_time.weekday()]}, "
+        f"{local_time:%Y-%m-%d} (UTC{sign}{hours:02d}:{rest:02d})."
+    )
+
+
+def _build_system_prompt(
+    information: GatheredInformation, local_time: datetime | None = None
+) -> str:
     """Pulse's framing, plus whatever the Brain actually gathered.
 
     Gathered material goes in the system prompt rather than the transcript so
@@ -117,6 +144,7 @@ def _build_system_prompt(information: GatheredInformation) -> str:
     can.
     """
     sections: list[str] = []
+    date_line = _local_date_line(local_time)
 
     summary = (information.context_summary or "").strip()
     if summary:
@@ -133,13 +161,14 @@ def _build_system_prompt(information: GatheredInformation) -> str:
             sections.append(f"{heading}\n{body}")
 
     if not sections:
-        return SYSTEM_PROMPT
+        return SYSTEM_PROMPT if date_line is None else f"{SYSTEM_PROMPT}\n\n{date_line}"
 
     if information.unavailable:
         names = ", ".join(sorted(str(name) for name in information.unavailable))
         sections.append(_UNAVAILABLE_NOTE.format(names=names))
 
-    return "\n\n".join([SYSTEM_PROMPT, *sections])
+    head = [SYSTEM_PROMPT] if date_line is None else [SYSTEM_PROMPT, date_line]
+    return "\n\n".join([*head, *sections])
 
 
 __all__ = ["SYSTEM_PROMPT", "ModelResponseGenerator"]
