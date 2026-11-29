@@ -8,7 +8,12 @@ import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
 
 /// What the settings screen is busy with.
-enum SettingsAction { exporting, deletingConversations, deletingMemories }
+enum SettingsAction {
+  exporting,
+  deletingConversations,
+  deletingMemories,
+  deletingAccount,
+}
 
 class SettingsState {
   const SettingsState({this.running, this.errorMessage});
@@ -64,6 +69,17 @@ class SettingsController extends StateNotifier<SettingsState> {
         return deleted == 1
             ? 'Deleted 1 memory.'
             : 'Deleted $deleted memories.';
+      });
+
+  /// Deletes the account and everything it owns.
+  ///
+  /// Returns the sentence to show once the server confirmed it, or null on
+  /// failure (then [SettingsState.errorMessage] says why). The account is never
+  /// reported deleted before the server said so.
+  Future<String?> deleteAccount() =>
+      _run(SettingsAction.deletingAccount, () async {
+        await _client.deleteAccount();
+        return 'Your account was deleted.';
       });
 
   void clearError() {

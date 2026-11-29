@@ -323,6 +323,12 @@ class PulseApiClient {
     }
   }
 
+  /// Deletes the person's account and everything it owns. Permanent.
+  Future<void> deleteAccount() async {
+    final Uri uri = Uri.parse('${_config.apiBaseUrl}/v1/privacy/account');
+    await _send('DELETE', uri, expected: 204);
+  }
+
   /// Deletes every conversation the person has. Returns how many.
   Future<int> deleteConversations() async {
     final Uri uri =

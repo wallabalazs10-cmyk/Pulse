@@ -2,6 +2,7 @@
 
     GET    /v1/privacy/export          everything Pulse holds, as one JSON file
     DELETE /v1/privacy/conversations   delete every conversation
+    DELETE /v1/privacy/account         delete the account and everything it owns
 
 Memories already have ``DELETE /v1/memories``. Both belong to the signed-in
 person only: ownership comes from the token and the database enforces it.
@@ -9,7 +10,7 @@ person only: ownership comes from the token and the database enforces it.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -52,6 +53,18 @@ async def delete_conversations(
 ) -> ConversationsDeletedResponse:
     deleted = await PrivacyService(session).delete_conversations()
     return ConversationsDeletedResponse(deleted=deleted)
+
+
+@router.delete(
+    "/account",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete your account and all your data",
+)
+async def delete_account(
+    session: AuthenticatedSession = Depends(get_authenticated_session),
+) -> Response:
+    await PrivacyService(session).delete_account()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 __all__ = ["router"]

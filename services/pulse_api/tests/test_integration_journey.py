@@ -301,4 +301,6 @@ def test_every_request_path_uses_the_authenticated_headers() -> None:
     # Plus the three document requests that build their own request object
     # (ask about a file, remember a document, ask about a document); the
     # other document calls go through the get/generic paths above.
-    assert source.count("await _headers()") == 7
+    # Plus the data export, which builds its own get because a whole history
+    # needs a longer timeout than an ordinary call.
+    assert source.count("await _headers()") == 8

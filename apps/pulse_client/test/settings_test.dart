@@ -114,6 +114,16 @@ void main() {
       expect(harness.calls, <String>['GET /v1/privacy/export']);
     });
 
+    test('deleting the account asks the server and expects no content', () async {
+      final _Harness harness = _Harness(<String, (int, List<int>)>{
+        'DELETE /v1/privacy/account': (204, <int>[]),
+      });
+
+      await harness.client().deleteAccount();
+
+      expect(harness.calls, <String>['DELETE /v1/privacy/account']);
+    });
+
     test('deleting conversations reports how many went', () async {
       final _Harness harness = _Harness(<String, (int, List<int>)>{
         'DELETE /v1/privacy/conversations':
@@ -179,6 +189,26 @@ void main() {
       expect(await controller.deleteMemories(), 'Deleted 5 memories.');
     });
 
+    test('a failed account deletion is an error, never "deleted"', () async {
+      final _Harness harness = _Harness(<String, (int, List<int>)>{
+        'DELETE /v1/privacy/account': (503, utf8.encode('{}')),
+      });
+      final SettingsController controller = _controller(harness, _Saver());
+
+      expect(await controller.deleteAccount(), isNull);
+      expect(controller.state.errorMessage, isNotNull);
+    });
+
+    test('a confirmed account deletion says so', () async {
+      final _Harness harness = _Harness(<String, (int, List<int>)>{
+        'DELETE /v1/privacy/account': (204, <int>[]),
+      });
+      final SettingsController controller = _controller(harness, _Saver());
+
+      expect(await controller.deleteAccount(), 'Your account was deleted.');
+      expect(controller.state.errorMessage, isNull);
+    });
+
     test('a failed deletion is an error, never "deleted"', () async {
       final _Harness harness = _Harness(<String, (int, List<int>)>{
         'DELETE /v1/privacy/conversations': (503, utf8.encode('{}')),
@@ -242,6 +272,32 @@ void main() {
       expect(harness.calls, <String>['GET /v1/privacy/export']);
       expect(saver.fileName, 'pulse-export-2026-11-29.json');
       expect(find.text('Your data was saved.'), findsOneWidget);
+    });
+
+    testWidgets('the account is deleted only after two confirmations', (
+      WidgetTester tester,
+    ) async {
+      final _Harness harness = _Harness(<String, (int, List<int>)>{
+        'DELETE /v1/privacy/account': (204, <int>[]),
+      });
+      await tester.pumpWidget(_app(harness, _Saver()));
+      await tester.ensureVisible(find.byKey(const Key('settings-delete-account')));
+
+      await tester.tap(find.byKey(const Key('settings-delete-account')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Delete your account?'), findsOneWidget);
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Nothing has gone to the server yet: there is a second question.
+      expect(harness.calls, isEmpty);
+      expect(find.text('Delete everything, for good?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+
+      expect(harness.calls, isEmpty);
     });
 
     testWidgets('signing out asks first', (WidgetTester tester) async {

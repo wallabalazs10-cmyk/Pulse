@@ -11,6 +11,7 @@ environment** — corrections land as new migrations, never as edits.
 | `20260818000400_content_lifecycle.sql` | Orphaned-content cleanup trigger |
 | `20260818000500_supabase_auth_link.sql` | `profiles.id` → `auth.users(id)`, guarded, Supabase-only |
 | `20261128000100_usage_daily.sql` | Beta daily allowance: `usage_daily` (a count per person, UTC day and kind), RLS, no delete |
+| `20261129000100_delete_own_account.sql` | Beta account deletion: `pulse_auth.delete_own_account()` (security definer, no argument; deletes the caller's profile cascade and sign-in) |
 
 Apply:
 

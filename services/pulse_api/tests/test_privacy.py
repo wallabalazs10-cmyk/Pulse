@@ -186,3 +186,24 @@ def test_the_privacy_routes_refuse_a_caller_with_no_token() -> None:
     with TestClient(create_app()) as anonymous:
         assert anonymous.get("/v1/privacy/export").status_code in (401, 403)
         assert anonymous.delete("/v1/privacy/conversations").status_code in (401, 403)
+        assert anonymous.delete("/v1/privacy/account").status_code in (401, 403)
+
+
+# ---------------------------------------------------------------------------
+# Account deletion
+# ---------------------------------------------------------------------------
+async def test_deleting_the_account_calls_only_the_own_account_function() -> None:
+    session = FakeSession()
+
+    await PrivacyService(session).delete_account()  # type: ignore[arg-type]
+
+    # One statement, no id: the database deletes whoever the session is.
+    assert session.queries == ["select pulse_auth.delete_own_account()"]
+    assert session.arguments == [()]
+
+
+def test_the_account_route_answers_with_no_content(client: TestClient) -> None:
+    response = client.delete("/v1/privacy/account")
+
+    assert response.status_code == 204
+    assert response.content == b""

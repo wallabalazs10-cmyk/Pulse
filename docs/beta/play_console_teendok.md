@@ -25,7 +25,10 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
 
 ## Amit a kódban még meg kell csinálni a béta előtt (laptoppal)
 - Éles hitelesítés (a mostani teszthitelesítés helyett).
-- Adatexport és -törlés a felhasználónak.
+- ~~Adatexport és -törlés a felhasználónak.~~ Kész a telefonos kipróbálásra és az éles adatbázis-migrációra várva (a Beállítások képernyőn: export, beszélgetések és emlékek törlése, kijelentkezés, fiók törlése).
+  - Előfeltétel a fiók törléséhez: a `20261129000100_delete_own_account.sql` migráció lefut a Supabase-projekten. Enélkül a „Delete my account" hibát ad.
+  - ✋ A Google Play a fiók törléséhez az appon belüli út mellett egy nyilvános weboldalt is kér (leírás, hogyan kérhető a fiók és az adatok törlése). Ezt külön el kell készíteni és a Play Console adatbiztonsági űrlapján megadni.
+  - Nyitott: a feltöltött dokumentumok emlékként tárolódnak, ezért az export és a törlés őket is érinti; a telefonon beütemezett Pulse-emlékeztetők viszont a telefonon maradnak a fiók törlése után.
 - ~~Használati korlátok felhasználónként.~~ Kész a telefonos kipróbálásra és az éles adatbázis-migrációra várva.
   - Alapérték: 100 üzenet (a hangbeszélgetés minden megszólalása egy üzenet) és 10 dokumentum naponta, UTC éjfélkor újraindul.
   - Állítás: Railway → Variables → `USAGE_DAILY_TURNS` és `USAGE_DAILY_DOCUMENTS` (0 = nincs korlát), a szolgáltatás újraindul.

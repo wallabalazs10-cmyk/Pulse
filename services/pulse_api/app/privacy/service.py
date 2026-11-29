@@ -18,8 +18,9 @@ only an empty tombstone remains), and anything other people's sessions hold.
 its turns, and the content rows behind them go with the turn (the lifecycle
 trigger from migration 20260818000400), so nothing unreachable is left. Memories
 already have their own "delete all" route and are not duplicated here. Deleting
-the *account* needs the authentication provider's admin interface and is a
-separate decision.
+the *account* is one call to ``pulse_auth.delete_own_account()``: the database
+removes the profile (and, through ON DELETE CASCADE, everything the person
+owns) and then the sign-in, using only the identity of the caller's own session.
 """
 
 from __future__ import annotations
@@ -92,6 +93,14 @@ class PrivacyService:
         """Delete every conversation the caller has. Returns how many."""
         status = await self._session.execute("delete from conversations")
         return _affected(status)
+
+    async def delete_account(self) -> None:
+        """Delete the caller's account and everything it owns. Cannot be undone.
+
+        Takes no id: the function deletes whoever the session is authenticated as,
+        so there is no way to ask it to delete someone else.
+        """
+        await self._session.execute("select pulse_auth.delete_own_account()")
 
 
 def _affected(status: str) -> int:

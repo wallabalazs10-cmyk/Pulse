@@ -115,6 +115,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await ref.read(authControllerProvider.notifier).signOut();
   }
 
+  Future<void> _deleteAccount() async {
+    final bool first = await _confirm(
+      title: 'Delete your account?',
+      body: 'Your account and everything Pulse holds about you is deleted: '
+          'conversations, memories and sign-in. '
+          "This can't be undone.",
+      keepLabel: 'Keep my account',
+      actionLabel: 'Continue',
+    );
+    if (!first) {
+      return;
+    }
+    final bool second = await _confirm(
+      title: 'Delete everything, for good?',
+      body: "There's no way to get it back, and you'll be signed out.",
+      keepLabel: 'Cancel',
+      actionLabel: 'Delete my account',
+    );
+    if (!second) {
+      return;
+    }
+    final String? message =
+        await ref.read(settingsControllerProvider.notifier).deleteAccount();
+    if (message == null) {
+      _report(null);
+      return;
+    }
+    // The account is gone; end the session here. Telling the sign-in service
+    // may fail because the user no longer exists there, and that is fine: the
+    // local session is cleared either way and the gate shows the sign-in.
+    try {
+      await ref.read(authControllerProvider.notifier).signOut();
+    } catch (_) {
+      // Nothing to recover: the person is already deleted.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final SettingsState state = ref.watch(settingsControllerProvider);
@@ -159,6 +196,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               title: const Text('Sign out'),
               enabled: idle,
               onTap: _signOut,
+            ),
+            ListTile(
+              key: const Key('settings-delete-account'),
+              leading: Icon(
+                Icons.person_remove_outlined,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              title: Text(
+                'Delete my account',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+              subtitle: const Text(
+                'Permanently deletes your account and all your data.',
+              ),
+              enabled: idle,
+              onTap: _deleteAccount,
             ),
           ],
         ),
