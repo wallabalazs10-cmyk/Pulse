@@ -4,7 +4,7 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
 
 1. ✋ **Fejlesztői fiók** létrehozása a Play Console-on (egyszeri regisztrációs díj; személyes vagy szervezeti fiók – a szervezeti más ellenőrzést kér).
 2. **Védjegy-ellenőrzés a „Pulse” névre** a kiadás előtt (EUIPO / magyar SZTNH adatbázis, Play Store névütközés). Ez a legolcsóbb időszak a névváltásra. A „Pulse” nagyon gyakori név, ezért ez valós kockázat.
-3. **Csomagnév és aláírás**: végleges csomagnév (nem változtatható később), feltöltési kulcs biztonságos őrzése (a kulcsot sosem a repóba).
+3. **Csomagnév és aláírás**: a végleges csomagnév `hu.pulseapp.pulse` (az `applicationId` beállítva; nem változtatható a Play első feltöltése után). Feltöltési kulcs: a `.jks` fájl és a jelszavai a repón kívül, a `android/key.properties` fájl hivatkozik rájuk (git-ignorált). A `build.gradle.kts` ebből ír alá; ha a fájl hiányzik, a debug kulcsot használja, ami a Playnek nem jó. ✋ A kulcs létrehozása és biztonságos mentése (jelszókezelő + második másolat) a te dolgod.
 4. **Kiadási build**: `flutter build appbundle --release` (a Play AAB-t kér, nem APK-t) a produkciós beállításokkal, nem a staging-gel.
 5. **Adatvédelmi tájékoztató** közzététele nyilvános URL-en (lásd `adatvedelmi_iranyelv_vazlat.md`); az URL kell a Play-ben.
 6. **Adatbiztonsági űrlap** (Data safety) kitöltése: milyen adat, kinek megy tovább, titkosított-e, törölhető-e. A naptárnál: a naptárbejegyzések egyetlen válaszhoz mennek a nyelvi modellnek, tárolás nélkül; a Pulse-emlékeztetők a telefonon maradnak. [ELLENŐRIZENDŐ: hogyan kell a Play kategóriái szerint megadni az ilyen átmeneti feldolgozást; jogásszal/az aktuális Play-szabállyal egyeztetve]
@@ -20,7 +20,7 @@ Sorrend szerint. A ✋ jelű lépéseket neked kell megcsinálnod (fiók, fizet�
    - `INTERNET`: a szerverrel való kapcsolat.
 9. **Zárt tesztsáv** létrehozása, a tesztelők e-mail-listája vagy Google-csoport. ✋ (Megjegyzés: új személyes fiókoknál a Play előírhat minimális tesztelői létszámot és időtartamot a produkcióba lépéshez; a pontos feltételt a kiadáskor a Console mutatja, azt ellenőrizd.)
 10. **Visszajelzés-gyűjtés**: egy rövid űrlap (lásd `beta_utmutato.md`) és egy hibabejelentési csatorna.
-11. **Hibajelentés**: összeomlás-gyűjtés (Play Console vitals vagy külső eszköz) bekapcsolása, és az előtte átnézett adatvédelmi hatás.
+11. **Hibajelentés**: döntés: összeomlás-gyűjtésre a Play Console beépített Android vitals felülete szolgál, külön összeomlás-jelentő (pl. Sentry) nincs az appban, ezért nem megy külső szolgáltatónak adat és az adatvédelmi tájékoztató sem bővül. Újraértékelés, ha a béta alatt a Play statisztikája kevés a hibák megtalálásához.
 12. **Visszavonási terv**: ha valami súlyos hiba derül ki, hogyan állítod le a tesztet (sáv leállítása, szerver oldali kapcsoló).
 
 ## Amit a kódban még meg kell csinálni a béta előtt (laptoppal)

@@ -360,6 +360,12 @@ apply_android_gradle
 echo "==> Applying debug network policy"
 bash "$ROOT/scripts/android_debug_network_policy.sh"
 
+# Release identity: the Play Store application id, the app's name and signing
+# with the upload key from android/key.properties (kept outside the repository).
+# Its own script so it can be re-applied to an existing android/ folder.
+echo "==> Applying Android release identity"
+bash "$ROOT/scripts/android_release_identity.sh"
+
 echo "==> Fetching packages"
 flutter pub get
 

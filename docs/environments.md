@@ -188,6 +188,28 @@ this class of mistake actually happens.
 flutter build apk --dart-define-from-file=config/staging.json
 ```
 
+**Release identity and signing.** The generated `android/` folder is recreated by
+`scripts/bootstrap_client.sh`, so what a store build needs is applied by
+`scripts/android_release_identity.sh` (called from the bootstrap, idempotent):
+the application id `hu.pulseapp.pulse`, the app name `Pulse`, and release signing
+with the upload key. The key is **never** in the repository: `android/key.properties`
+(git-ignored) names the `.jks` file and holds its passwords.
+
+```
+storePassword=...
+keyPassword=...
+keyAlias=upload
+storeFile=C:/path/outside/the/repo/pulse-upload.jks
+```
+
+Without `key.properties` the release build is signed with the debug key, which is
+enough for a phone and refused by the Play Store. The Play Store build is an app
+bundle:
+
+```bash
+flutter build appbundle --dart-define-from-file=config/production.json
+```
+
 ---
 
 ## 5. Development cannot accidentally point at production
