@@ -8,7 +8,17 @@ import '../network/pulse_api_client.dart';
 import 'auth_redirect.dart';
 
 /// Where the user is in the sign-in flow.
-enum AuthPhase { unknown, signedOut, signingIn, signedIn, failed }
+enum AuthPhase {
+  unknown,
+  signedOut,
+  signingIn,
+  signedIn,
+
+  /// The person followed the password-reset link: signed in by the link, but
+  /// here to choose a new password, so the app waits behind that screen.
+  recovering,
+  failed,
+}
 
 class AuthState {
   const AuthState({
@@ -77,10 +87,18 @@ class AuthController extends StateNotifier<AuthState> {
   /// and once the person is already signed in, so a token refresh or a repeat
   /// event never registers the device twice.
   Future<void> handleAuthEvent(AuthChangeEvent event, Session? session) async {
+    if (event == AuthChangeEvent.passwordRecovery && session != null) {
+      // Wins over whatever the link's own sign-in event started: the person is
+      // here to choose a password, not to land in the app.
+      state = AuthState(phase: AuthPhase.recovering, userId: session.user.id);
+      return;
+    }
     if (event != AuthChangeEvent.signedIn || session == null) {
       return;
     }
-    if (state.phase == AuthPhase.signingIn || state.phase == AuthPhase.signedIn) {
+    if (state.phase == AuthPhase.signingIn ||
+        state.phase == AuthPhase.signedIn ||
+        state.phase == AuthPhase.recovering) {
       return;
     }
     state = state.copyWith(phase: AuthPhase.signingIn, clearError: true);
@@ -150,12 +168,71 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  /// Asks the sign-in service to e-mail a password-reset link.
+  ///
+  /// Returns null when the request went through, or a sentence to show. The
+  /// service answers the same whether or not the address has an account, so
+  /// this never tells anyone who is registered.
+  Future<String?> requestPasswordReset(String email) async {
+    final String address = email.trim();
+    if (address.isEmpty) {
+      return 'Enter your email address.';
+    }
+    try {
+      await _auth.resetPasswordForEmail(address, redirectTo: authRedirectUrl);
+      return null;
+    } on AuthException catch (error) {
+      return error.message;
+    } catch (_) {
+      return 'Could not send the email right now.';
+    }
+  }
+
+  /// Sets the new password and signs the person in. Only meaningful in the
+  /// [AuthPhase.recovering] phase; anywhere else it does nothing.
+  Future<void> setNewPassword(String password) async {
+    if (state.phase != AuthPhase.recovering) {
+      return;
+    }
+    state = state.copyWith(clearError: true);
+    try {
+      await _auth.updateUser(UserAttributes(password: password));
+      final String userId = state.userId ?? _auth.currentUser?.id ?? '';
+      await _establishSession(userId, afterRecovery: true);
+    } on AuthException catch (error) {
+      state = state.copyWith(errorMessage: error.message);
+    } catch (_) {
+      state = state.copyWith(
+        errorMessage: 'Could not change the password right now.',
+      );
+    }
+  }
+
   /// Registers the device and ensures the profile exists.
-  Future<void> _establishSession(String userId) async {
+  ///
+  /// While the person is choosing a new password the phase stays
+  /// [AuthPhase.recovering]: a slow registration that finishes late must not
+  /// carry them into the app past the screen they came for. [afterRecovery] is
+  /// how the password change itself ends that phase.
+  Future<void> _establishSession(
+    String userId, {
+    bool afterRecovery = false,
+  }) async {
     try {
       await _client.establishSession();
-      state = state.copyWith(phase: AuthPhase.signedIn, userId: userId);
+      if (state.phase == AuthPhase.recovering && !afterRecovery) {
+        return;
+      }
+      state = state.copyWith(
+        phase: AuthPhase.signedIn,
+        userId: userId,
+        clearError: true,
+      );
     } catch (_) {
+      if (state.phase == AuthPhase.recovering && !afterRecovery) {
+        // Keep the session: the person is mid-way through changing a password.
+        return;
+      }
       // Authenticated but not usable. Signed out deliberately rather than left
       // in a half-state that would fail confusingly on the first real request.
       await _auth.signOut();
