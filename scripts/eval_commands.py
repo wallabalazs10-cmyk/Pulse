@@ -63,7 +63,11 @@ class RunStopped(Exception):
 
 
 async def run(
-    cases: list[Case], concurrency: int, repeat: int = 1, tally: "UsageTally | None" = None
+    cases: list[Case],
+    concurrency: int,
+    repeat: int = 1,
+    tally: "UsageTally | None" = None,
+    car_mode: bool = False,
 ) -> tuple[list[Verdict], int]:
     gateway = build_gateway(get_settings())
     extractor = ModelIntentExtractor(gateway)
@@ -72,7 +76,9 @@ async def run(
 
     async def one(case: Case) -> Verdict:
         nonlocal fallbacks
-        context = ExecutionContext(request_id=uuid4(), user_id=uuid4(), local_time=EVAL_NOW)
+        context = ExecutionContext(
+            request_id=uuid4(), user_id=uuid4(), local_time=EVAL_NOW, car_mode=car_mode
+        )
         async with gate:
             if tally is not None and tally.stop_reason:
                 raise RunStopped(tally.stop_reason)
@@ -223,7 +229,12 @@ def unstable(verdicts: list[Verdict]) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Score Pulse's understanding of the command set.")
     parser.add_argument("--cases", type=Path, default=REPO / "evals" / "voice_commands.jsonl")
-    parser.add_argument("--lang", choices=["hu", "en", "mixed"], help="only this language")
+    parser.add_argument("--lang", help="only this language (hu, en, mixed, de, fr, ...)")
+    parser.add_argument(
+        "--car-mode",
+        action="store_true",
+        help="ask as the in-car voice assistant: the car's cabin controls are allowed",
+    )
     parser.add_argument("--limit", type=int, help="only the first N sentences")
     parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument(
@@ -254,7 +265,7 @@ def main() -> int:
     try:
         repeat = max(1, args.repeat)
         verdicts, fallbacks = asyncio.run(
-            run(cases, max(1, args.concurrency), repeat, tally)
+            run(cases, max(1, args.concurrency), repeat, tally, car_mode=args.car_mode)
         )
     except RunStopped as stopped:
         print(f"\nA futtatás leállt, nincs értékelés. {stopped}", file=sys.stderr)

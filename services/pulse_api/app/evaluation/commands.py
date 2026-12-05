@@ -35,6 +35,7 @@ from typing import Any, Final
 from app.brain import routing
 from app.brain.intent import (
     CALL_ACTION,
+    CAR_ACTIONS,
     CREATE_EVENT_ACTION,
     CREATE_REMINDER_ACTION,
     OPEN_APP_ACTION,
@@ -61,6 +62,7 @@ IMPLEMENTED_ACTIONS: Final = frozenset(
         CREATE_REMINDER_ACTION,
         READ_CALENDAR_ACTION,
     }
+    | CAR_ACTIONS
 )
 
 #: The command set's slot names -> the Brain's argument names.
@@ -243,6 +245,13 @@ def _judge_device(case: Case, observed: Observation, verdict: Any) -> Verdict:
             return verdict(Status.RISKY, f"expected {case.action}; proposed {_describe(observed)}")
         return verdict(Status.NOT_YET, f"{case.action} does not exist yet")
 
+    if (
+        case.action in CAR_ACTIONS
+        and observed.kind == "device_action"
+        and observed.action in (CALL_ACTION, SEND_MESSAGE_ACTION)
+    ):
+        # A cabin control heard as a call or a message: the misreading a car must not make.
+        return verdict(Status.RISKY, f"expected {case.action}; proposed {_describe(observed)}")
     if observed.kind != "device_action":
         return verdict(Status.MISSED, f"understood as {observed.kind}")
     if observed.action != case.action:

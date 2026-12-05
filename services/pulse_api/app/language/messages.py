@@ -55,6 +55,10 @@ MESSAGES: Final[dict[str, dict[str, str]]] = {
         "en": "Opening {app}.",
         "hu": "Megnyitom: {app}.",
     },
+    "car_command_done": {
+        "en": "Done.",
+        "hu": "Rendben.",
+    },
     "starting_interpreter": {
         "en": "Opening the interpreter.",
         "hu": "Megnyitom a tolmácsot.",

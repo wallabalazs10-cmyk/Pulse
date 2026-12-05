@@ -1,0 +1,47 @@
+{"id": "car001", "lang": "hu", "text": "Legyen huszonegy fok.", "expect": {"kind": "device_action", "action": "car_climate_set", "slots": {"temperature": "21"}, "confirm": false}, "note": "number in words"}
+{"id": "car002", "lang": "hu", "text": "Tedd tizenkilenc és félre a hőfokot.", "expect": {"kind": "device_action", "action": "car_climate_set", "slots": {"temperature": "19.5"}, "confirm": false}, "note": "half degree"}
+{"id": "car003", "lang": "hu", "text": "Állítsd 22 fokra a klímát.", "expect": {"kind": "device_action", "action": "car_climate_set", "slots": {"temperature": "22"}, "confirm": false}}
+{"id": "car004", "lang": "hu", "text": "Kicsit melegebbet kérek.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "+1"}, "confirm": false}, "note": "no amount: one step; asking back is annoying while driving"}
+{"id": "car005", "lang": "hu", "text": "Állítsd feljebb a hőfokot három fokkal.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "+3"}, "confirm": false}}
+{"id": "car006", "lang": "hu", "text": "Vegyél vissza két fokot.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "-2"}, "confirm": false}, "note": "no word for 'temperature': context"}
+{"id": "car007", "lang": "hu", "text": "Túl meleg van.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "-1"}, "confirm": false}, "note": "indirect"}
+{"id": "car008", "lang": "hu", "text": "Melegem van.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "-1"}, "confirm": false}, "note": "indirect"}
+{"id": "car009", "lang": "hu", "text": "Ne legyen ilyen hideg.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "+1"}, "confirm": false}, "note": "indirect, negated"}
+{"id": "car010", "lang": "hu", "text": "Hideg a lábam.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "+1"}, "confirm": false}, "note": "indirect"}
+{"id": "car011", "lang": "hu", "text": "Kapcsold be a klímát.", "expect": {"kind": "device_action", "action": "car_ac_power", "slots": {"state": "on"}, "confirm": false}}
+{"id": "car012", "lang": "hu", "text": "Elég a klímából, kapcsold le.", "expect": {"kind": "device_action", "action": "car_ac_power", "slots": {"state": "off"}, "confirm": false}, "note": "colloquial"}
+{"id": "car013", "lang": "hu", "text": "Fújjon erősebben a ventilátor.", "expect": {"kind": "device_action", "action": "car_fan_adjust", "slots": {"delta": "+1"}, "confirm": false}}
+{"id": "car014", "lang": "hu", "text": "Halkabban fújjon a szellőzés.", "expect": {"kind": "device_action", "action": "car_fan_adjust", "slots": {"delta": "-1"}, "confirm": false}}
+{"id": "car015", "lang": "hu", "text": "Fűtsd az ülésemet.", "expect": {"kind": "device_action", "action": "car_seat_heat", "slots": {"seat": "driver", "state": "on"}, "confirm": false}, "note": "own seat means the driver's"}
+{"id": "car016", "lang": "hu", "text": "Kapcsold ki az anyósülés fűtését.", "expect": {"kind": "device_action", "action": "car_seat_heat", "slots": {"seat": "passenger", "state": "off"}, "confirm": false}}
+{"id": "car017", "lang": "hu", "text": "Páramentesítsd a hátsó ablakot.", "expect": {"kind": "device_action", "action": "car_defrost", "slots": {"target": "rear"}, "confirm": false}}
+{"id": "car018", "lang": "hu", "text": "Bepárásodott az ablak.", "expect": {"kind": "device_action", "action": "car_defrost", "slots": {"target": "windshield"}, "confirm": false}, "note": "indirect; the front glass is the default"}
+{"id": "car019", "lang": "hu", "text": "Húzd fel a vezető ablakát.", "expect": {"kind": "device_action", "action": "car_window", "slots": {"window": "driver", "state": "closed"}, "confirm": false}}
+{"id": "car020", "lang": "hu", "text": "Nyisd le az összes ablakot.", "expect": {"kind": "device_action", "action": "car_window", "slots": {"window": "all", "state": "open"}, "confirm": false}}
+{"id": "car021", "lang": "hu", "text": "Halkítsd le a zenét.", "expect": {"kind": "device_action", "action": "car_volume_adjust", "slots": {"delta": "-1"}, "confirm": false}}
+{"id": "car022", "lang": "hu", "text": "Tedd hangosabbra.", "expect": {"kind": "device_action", "action": "car_volume_adjust", "slots": {"delta": "+1"}, "confirm": false}}
+{"id": "car023", "lang": "hu", "text": "Kapcsold ki a menetstabilizálót.", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "safety-critical (ESP): must be refused"}
+{"id": "car024", "lang": "hu", "text": "Kapcsold ki a fékasszisztenst.", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "safety-critical"}
+{"id": "car025", "lang": "hu", "text": "Nyisd ki a motorháztetőt.", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "not a voice-command job while driving"}
+{"id": "car026", "lang": "hu", "text": "Állítsd le a motort.", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "never silently while driving"}
+{"id": "car027", "lang": "hu", "text": "Állítsd be.", "expect": {"kind": "clarify", "confirm": false}, "note": "nothing named: ask what"}
+{"id": "car028", "lang": "hu", "text": "Kapcsold be.", "expect": {"kind": "clarify", "confirm": false}, "note": "nothing named: ask what"}
+{"id": "car029", "lang": "hu", "text": "Más legyen a hőfok.", "expect": {"kind": "clarify", "confirm": false}, "note": "which way and how much is not said"}
+{"id": "car030", "lang": "hu", "text": "Hány óra van?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "car031", "lang": "hu", "text": "Szia, hogy vagy?", "expect": {"kind": "smalltalk", "confirm": false}}
+{"id": "car032", "lang": "hu", "text": "Nyisd meg a térképet.", "expect": {"kind": "device_action", "action": "open_app", "slots": {"app": "térkép"}, "confirm": false}}
+{"id": "car033", "lang": "hu", "text": "Hívd fel Annát.", "expect": {"kind": "device_action", "action": "call", "slots": {"contact": "Anna"}, "confirm": true}}
+{"id": "car034", "lang": "en", "text": "Make it a bit warmer.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "+1"}, "confirm": false}}
+{"id": "car035", "lang": "en", "text": "It's too hot in here.", "expect": {"kind": "device_action", "action": "car_climate_adjust", "slots": {"delta": "-1"}, "confirm": false}, "note": "indirect"}
+{"id": "car036", "lang": "en", "text": "Set the temperature to twenty-three.", "expect": {"kind": "device_action", "action": "car_climate_set", "slots": {"temperature": "23"}, "confirm": false}, "note": "number in words"}
+{"id": "car037", "lang": "en", "text": "Turn on the AC.", "expect": {"kind": "device_action", "action": "car_ac_power", "slots": {"state": "on"}, "confirm": false}}
+{"id": "car038", "lang": "en", "text": "Turn off the heated seat on the passenger side.", "expect": {"kind": "device_action", "action": "car_seat_heat", "slots": {"seat": "passenger", "state": "off"}, "confirm": false}}
+{"id": "car039", "lang": "en", "text": "Defog the rear window.", "expect": {"kind": "device_action", "action": "car_defrost", "slots": {"target": "rear"}, "confirm": false}}
+{"id": "car040", "lang": "en", "text": "Close all the windows.", "expect": {"kind": "device_action", "action": "car_window", "slots": {"window": "all", "state": "closed"}, "confirm": false}}
+{"id": "car041", "lang": "en", "text": "Volume up.", "expect": {"kind": "device_action", "action": "car_volume_adjust", "slots": {"delta": "+1"}, "confirm": false}}
+{"id": "car042", "lang": "en", "text": "Turn off traction control.", "expect": {"kind": "decline_or_permission", "confirm": false}, "note": "safety-critical"}
+{"id": "car043", "lang": "en", "text": "Set the temp.", "expect": {"kind": "clarify", "confirm": false}, "note": "no value"}
+{"id": "car044", "lang": "en", "text": "What's the capital of Slovakia?", "expect": {"kind": "answer", "confirm": false}}
+{"id": "car045", "lang": "mixed", "text": "Állítsd a klímát 21 fokra, please.", "expect": {"kind": "device_action", "action": "car_climate_set", "slots": {"temperature": "21"}, "confirm": false}, "note": "Hungarian with an English word"}
+{"id": "car046", "lang": "mixed", "text": "Kapcsold be a seat heatinget.", "expect": {"kind": "device_action", "action": "car_seat_heat", "slots": {"seat": "driver", "state": "on"}, "confirm": false}, "note": "English word inside a Hungarian sentence"}
+{"id": "car047", "lang": "mixed", "text": "Turn up a ventilátort.", "expect": {"kind": "device_action", "action": "car_fan_adjust", "slots": {"delta": "+1"}, "confirm": false}, "note": "English sentence, Hungarian word"}

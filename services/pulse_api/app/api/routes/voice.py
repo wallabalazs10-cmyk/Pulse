@@ -260,6 +260,8 @@ async def voice_session(websocket: WebSocket) -> None:
         user_id,
         local_clock=LocalClock.from_report(websocket.query_params.get("local_time")),
         usage=usage,
+        # Asked for by the phone when it connects; anything but "1" is off.
+        car_mode=websocket.query_params.get("car_mode") == "1",
     )
     voice = VoiceSession(provider, user_id, VoiceSessionConfig(), turn=turn)
     modes = _Modes(

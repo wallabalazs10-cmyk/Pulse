@@ -2,15 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/auth_controller.dart';
+import '../../core/network/car_mode.dart';
+import '../car/car_cabin.dart';
 import '../conversation/conversation_controller.dart';
 import '../memory/memory_controller.dart';
 import 'settings_controller.dart';
 
 /// Settings: the person's data and their session.
 ///
-/// Reached from the menu on the conversation screen. Nothing here changes how
-/// Pulse behaves; it is where a person takes their data with them, deletes it,
-/// or signs out.
+/// Reached from the menu on the conversation screen. It is where a person takes
+/// their data with them, deletes it, or signs out -- and, for demos, turns on
+/// the car mode that shows a simulated cabin.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 
@@ -163,6 +165,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         child: ListView(
           children: <Widget>[
             if (state.isBusy) const LinearProgressIndicator(),
+            const _SectionHeader('Demo'),
+            SwitchListTile(
+              key: const Key('settings-car-mode'),
+              secondary: const Icon(Icons.directions_car_outlined),
+              title: const Text('Car mode (demo)'),
+              subtitle: const Text(
+                'Cabin commands like "22 degrees" or "heat my seat" show on a '
+                'simulated car. Turns off when the app restarts.',
+              ),
+              value: ref.watch(carModeProvider),
+              onChanged: (bool value) {
+                ref
+                    .read(carModeProvider.notifier)
+                    .setEnabled(enabled: value);
+                if (value) {
+                  ref.read(carCabinProvider.notifier).reset();
+                }
+              },
+            ),
+            const Divider(),
             const _SectionHeader('Your data'),
             ListTile(
               key: const Key('settings-export'),

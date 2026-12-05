@@ -12,9 +12,11 @@ import '../../core/audio/record_microphone.dart';
 import '../../core/audio/voice_audio.dart';
 import '../../core/audio/web_socket_voice_socket.dart';
 import '../../core/auth/auth_token_provider.dart';
+import '../../core/network/car_mode.dart';
 import '../../core/network/providers.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../car/car_cabin.dart';
 import '../interpreter/interpreter_launch.dart';
 import 'voice_state.dart';
 
@@ -44,12 +46,14 @@ class VoiceController extends StateNotifier<VoiceState> {
     required Uri url,
     String? conversationId,
     DeviceActions? deviceActions,
+    bool Function(String action, Map<String, String> arguments)? onCarControl,
   })  : _microphone = microphone,
         _player = player,
         _socket = socket,
         _tokens = tokens,
         _url = url,
         _deviceActions = deviceActions,
+        _onCarControl = onCarControl,
         super(VoiceState(conversationId: conversationId));
 
   final MicrophoneCapture _microphone;
@@ -61,6 +65,11 @@ class VoiceController extends StateNotifier<VoiceState> {
   /// Performs what the Brain asks of the phone (M12.2); null where the
   /// platform has nothing to offer.
   final DeviceActions? _deviceActions;
+
+  /// Applies a car's cabin control (car mode); null when there is no cabin to
+  /// show, in which case the request is dropped.
+  final bool Function(String action, Map<String, String> arguments)?
+      _onCarControl;
 
   StreamSubscription<Object>? _frames;
   StreamSubscription<Uint8List>? _audio;
@@ -283,6 +292,8 @@ class VoiceController extends StateNotifier<VoiceState> {
           unawaited(_runClock(request));
         } else if (request.kind == DeviceActionKind.createEvent) {
           unawaited(_runEvent(request));
+        } else if (request.kind == DeviceActionKind.carControl) {
+          _onCarControl?.call(request.carAction ?? '', request.carArguments);
         } else if (request.kind == DeviceActionKind.startInterpreter) {
           unawaited(_handOverToInterpreter(request));
         }
@@ -673,7 +684,12 @@ final AutoDisposeStateNotifierProvider<VoiceController, VoiceState>
     player: AudioPlayersSpeechPlayer(),
     socket: WebSocketVoiceSocket(),
     tokens: ref.watch(authTokenProvider),
-    url: voiceSocketUrl(ref.watch(appConfigProvider).apiBaseUrl),
+    url: carModeUrl(
+      voiceSocketUrl(ref.watch(appConfigProvider).apiBaseUrl),
+      enabled: ref.read(carModeProvider),
+    ),
     deviceActions: ref.watch(deviceActionsProvider),
+    onCarControl: (String action, Map<String, String> arguments) =>
+        ref.read(carCabinProvider.notifier).apply(action, arguments),
   ),
 );

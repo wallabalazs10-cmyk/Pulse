@@ -171,6 +171,19 @@ Uint8List wavFromPcm16(
   return out;
 }
 
+/// [url] with `car_mode=1` added when car mode is [enabled], else unchanged.
+///
+/// The phone says so once, when the voice session connects; the server reads
+/// every spoken turn of that session as one to a car's cabin controls.
+Uri carModeUrl(Uri url, {required bool enabled}) => enabled
+    ? url.replace(
+        queryParameters: <String, String>{
+          ...url.queryParameters,
+          'car_mode': '1',
+        },
+      )
+    : url;
+
 /// The voice socket's URL, derived from the API base URL.
 ///
 /// One configured host, not two: a separate `voiceBaseUrl` would be a second

@@ -121,6 +121,10 @@ class Database:
             dsn=dsn.get_secret_value(),
             min_size=min_size,
             max_size=max_size,
+            # Transaction-mode poolers (Supavisor, PgBouncer) hand each statement
+            # to a different server connection, so asyncpg's prepared-statement
+            # cache raises "prepared statement ... already exists". No cache.
+            statement_cache_size=0,
         )
 
     async def disconnect(self) -> None:

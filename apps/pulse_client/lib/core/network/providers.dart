@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../auth/auth_token_provider.dart';
 import '../auth/supabase_auth_token_provider.dart';
 import '../config/app_config.dart';
+import 'car_mode.dart';
 import 'health_status.dart';
 import 'pulse_api_client.dart';
 
@@ -38,6 +39,7 @@ final Provider<PulseApiClient> pulseApiClientProvider =
         PulseApiClient(
       config: ref.watch(appConfigProvider),
       tokens: ref.watch(authTokenProvider),
+      carMode: () => ref.read(carModeProvider),
     );
     ref.onDispose(client.dispose);
     return client;

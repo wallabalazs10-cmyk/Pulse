@@ -26,18 +26,29 @@ refusing to answer because classification failed is a large one.
 
 from __future__ import annotations
 
+import copy
 import logging
 from datetime import date, datetime
 from typing import Any, Final
 
 from app.brain.intent import (
     CALL_ACTION,
+    CAR_ACTIONS,
+    CAR_AC_POWER_ACTION,
+    CAR_CLIMATE_ADJUST_ACTION,
+    CAR_CLIMATE_SET_ACTION,
+    CAR_DEFROST_ACTION,
+    CAR_FAN_ADJUST_ACTION,
+    CAR_SEAT_HEAT_ACTION,
+    CAR_VOLUME_ADJUST_ACTION,
+    CAR_WINDOW_ACTION,
     CREATE_EVENT_ACTION,
     CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
     DEVICE_DATE_KIND,
+    DEVICE_DELTA_KIND,
     DEVICE_DURATION_KIND,
     DEVICE_FROM_DATE_KIND,
     DEVICE_HOUR_KIND,
@@ -46,10 +57,15 @@ from app.brain.intent import (
     DEVICE_PARTNER_LANGUAGE_KIND,
     DEVICE_PLACE_KIND,
     DEVICE_SECONDS_KIND,
+    DEVICE_SEAT_KIND,
     DEVICE_SELF_LANGUAGE_KIND,
+    DEVICE_STATE_KIND,
+    DEVICE_TARGET_KIND,
+    DEVICE_TEMPERATURE_KIND,
     DEVICE_TEXT_KIND,
     DEVICE_TITLE_KIND,
     DEVICE_TO_DATE_KIND,
+    DEVICE_WINDOW_KIND,
     OPEN_APP_ACTION,
     READ_CALENDAR_ACTION,
     SEND_MESSAGE_ACTION,
@@ -515,6 +531,87 @@ INTENT_SCHEMA: Final[dict[str, Any]] = {
     "required": ["request_types", "confidence"],
 }
 
+#: Added to the classification instructions in car mode, and only then. It
+#: widens ACTION to the cabin controls and says how to read the words that are
+#: ambiguous in a car (a seat or a bank, to turn on or to call).
+CAR_PROMPT_ADDENDUM: Final = (
+    "\n\nCAR MODE. The person is driving and speaks to the car's voice assistant. "
+    "ACTION also covers the car's cabin controls: fill vehicle, and leave action, "
+    "clock and event out. vehicle.kind is one of: car_climate_set (an exact "
+    "temperature: vehicle.temperature in degrees Celsius as plain digits, '22' or "
+    "'19.5'); car_climate_adjust (warmer or cooler: vehicle.delta, a signed whole "
+    "number of degrees: '+1' for warmer and '-1' for cooler when no amount was said, "
+    "'+2' for two degrees warmer); car_fan_adjust (the fan stronger or weaker: "
+    "vehicle.delta '+1' or '-1'); car_seat_heat (vehicle.seat 'driver' or "
+    "'passenger', 'driver' when the person says their own seat or names none, and "
+    "vehicle.state 'on' or 'off'); car_defrost (vehicle.target 'windshield', or "
+    "'rear' for the rear window; a fogged or misted glass with no other word is the "
+    "windshield); car_window (vehicle.window 'driver', 'passenger', 'rear' or 'all', "
+    "and vehicle.state 'open' or 'closed'); car_volume_adjust (the audio louder or "
+    "quieter: vehicle.delta '+1' or '-1'); car_ac_power (the air conditioning: "
+    "vehicle.state 'on' or 'off'). Anything about the sound, volume, music or radio "
+    "is car_volume_adjust, never the climate or the fan, in every language ('Sesi "
+    "kıs' / 'Sesi aç' in Turkish, 'Mach leiser' in German). Read what the person "
+    "means, not only what they literally say: 'I am cold' / 'Fázom' means warmer "
+    "('+1'), 'It is too hot' means cooler ('-1'). A request with no amount is one "
+    "step; asking back while driving is worse than one step. Fill every vehicle "
+    "field and write an empty string for a field that does not apply. A word that "
+    "can mean a car part or an institution or a person (Portuguese 'banco' is a seat "
+    "or a bank, 'liga' is turn on or call) is the car part when the request is about "
+    "the cabin; use COMMUNICATION only when someone is clearly named to call or "
+    "message. Safety systems (airbags, stability control or ESP, traction control, "
+    "brake assist, the engine, the bonnet or hood, steering) are never a vehicle "
+    "action: leave vehicle out, and the request is CONVERSATION. A request that "
+    "names no control ('Állítsd be.' / 'Set it.') is CLARIFICATION."
+)
+
+#: The car's cabin controls as the provider must return them (car mode only).
+#: Every field is required, because strict mode allows only 24 optional
+#: parameters in the whole schema: what does not apply is written as "" and
+#: ``_vehicle_entities_from`` forwards only the fields the kind uses.
+_VEHICLE_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "description": "Only in car mode, for ACTION: a control of the car's cabin.",
+    "required": ["kind", "temperature", "delta", "seat", "window", "target", "state"],
+    "properties": {
+        "kind": {"type": "string", "enum": sorted(CAR_ACTIONS)},
+        "temperature": {
+            "type": "string",
+            "description": "For car_climate_set: degrees Celsius as digits, else an empty string.",
+        },
+        "delta": {
+            "type": "string",
+            "description": (
+                "For the adjust kinds: a signed whole number such as '+1' or '-2', "
+                "else an empty string."
+            ),
+        },
+        "seat": {"type": "string", "enum": ["driver", "passenger", ""]},
+        "window": {"type": "string", "enum": ["driver", "passenger", "rear", "all", ""]},
+        "target": {"type": "string", "enum": ["windshield", "rear", ""]},
+        "state": {"type": "string", "enum": ["on", "off", "open", "closed", ""]},
+    },
+}
+
+def _car_schema() -> dict[str, Any]:
+    """The schema in car mode: the ordinary one plus the vehicle object.
+
+    The ordinary schema already uses all 24 optional parameters strict mode
+    allows, so the vehicle object is paid for by making ``kind`` required inside
+    ``clock`` and ``communication`` -- an object that is given always has one --
+    which leaves one optional parameter free. Built as a copy: the ordinary schema
+    is untouched.
+    """
+    schema = copy.deepcopy(INTENT_SCHEMA)
+    schema["properties"]["vehicle"] = copy.deepcopy(_VEHICLE_SCHEMA)
+    for name in ("clock", "communication"):
+        schema["properties"][name]["required"] = ["kind"]
+    return schema
+
+
+INTENT_SCHEMA_CAR: Final[dict[str, Any]] = _car_schema()
+
 #: Tokens allowed for the extraction itself. The classification needs very
 #: few; the budget exists for a memory title and summary in the person's own
 #: words, and a larger one would only buy latency.
@@ -558,16 +655,19 @@ class ModelIntentExtractor:
         if not text.strip():
             return fallback
 
+        system = EXTRACTION_PROMPT + CAR_PROMPT_ADDENDUM if context.car_mode else EXTRACTION_PROMPT
         request = ModelRequest(
             messages=(Message(role="user", content=_with_local_time(text, context.local_time)),),
-            system=EXTRACTION_PROMPT,
+            system=system,
             max_tokens=self._max_tokens,
             requires_structured_output=True,
         )
 
         for attempt in range(1, MAX_EXTRACTION_ATTEMPTS + 1):
             try:
-                document = await self._gateway.structured_output(request, INTENT_SCHEMA)
+                document = await self._gateway.structured_output(
+                    request, INTENT_SCHEMA_CAR if context.car_mode else INTENT_SCHEMA
+                )
             except ModelUnavailableError as error:
                 log_event(
                     logger,
@@ -585,7 +685,7 @@ class ModelIntentExtractor:
             if classification is not None:
                 if attempt > 1:
                     log_event(logger, "intent.extraction_recovered", count=attempt)
-                return _intent_from(classification, fallback)
+                return _intent_from(classification, fallback, car_mode=context.car_mode)
             # The model answered, but not in the shape asked for. Which attempt
             # it was is the only thing logged; the answer itself never is.
             log_event(
@@ -636,7 +736,7 @@ def _classification_from(document: object) -> dict[str, Any] | None:
     return wrapped[0] if len(wrapped) == 1 else None
 
 
-def _intent_from(document: object, fallback: Intent) -> Intent:
+def _intent_from(document: object, fallback: Intent, *, car_mode: bool = False) -> Intent:
     """Build an Intent from untrusted provider output.
 
     Anything unrecognised is dropped rather than interpreted. A document that
@@ -648,6 +748,7 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
 
     request_types = _request_types_from(document.get("request_types"))
     entities: tuple[Entity, ...] = ()
+    vehicle: tuple[Entity, ...] = ()
     if RequestType.MEMORY_UPDATE in request_types:
         entities = _memory_entities_from(document.get("memory"))
         if not entities:
@@ -663,7 +764,14 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         calendar = _calendar_entities_from(document.get("schedule"))
         interpreter = _interpreter_entities_from(document.get("interpreter"))
         app = _app_entity_from(document.get("action"))
-        if clock and not (event and _names_the_calendar(fallback.goal)):
+        # Cabin controls exist only in car mode: outside it the field is not in the
+        # schema, and a document that carries one anyway is ignored here.
+        vehicle = _vehicle_entities_from(document.get("vehicle")) if car_mode else ()
+        if vehicle:
+            # In a car a cabin control is the most specific reading, more than an
+            # app, a timer or an event the model may also have filled in.
+            entities = (*entities, *vehicle)
+        elif clock and not (event and _names_the_calendar(fallback.goal)):
             # A timer or alarm is more specific than an app name the model may
             # also have filled in; the clock wins, and the two never both ride.
             # The exception is a person who said "calendar": they chose where it
@@ -687,6 +795,10 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
             request_types = tuple(t for t in request_types if t is not RequestType.ACTION)
         else:
             entities = (*entities, app)
+    if vehicle and RequestType.COMMUNICATION in request_types:
+        # One request, one meaning: a cabin control wins over a call the model also
+        # proposed ("Liga o aquecimento do meu banco" is not a call to the bank).
+        request_types = tuple(t for t in request_types if t is not RequestType.COMMUNICATION)
     if RequestType.COMMUNICATION in request_types:
         communication = _communication_entities_from(document.get("communication"))
         if _names_only_a_pronoun(document.get("communication")):
@@ -711,6 +823,39 @@ def _intent_from(document: object, fallback: Intent) -> Intent:
         entities=entities,
         confidence=_confidence_from(document.get("confidence")),
     )
+
+
+#: Which vehicle fields each car action uses, and the entity kind each travels as.
+#: The values are checked where the request is built (the orchestrator), not here.
+_VEHICLE_FIELDS: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+    CAR_CLIMATE_SET_ACTION: (("temperature", DEVICE_TEMPERATURE_KIND),),
+    CAR_CLIMATE_ADJUST_ACTION: (("delta", DEVICE_DELTA_KIND),),
+    CAR_FAN_ADJUST_ACTION: (("delta", DEVICE_DELTA_KIND),),
+    CAR_VOLUME_ADJUST_ACTION: (("delta", DEVICE_DELTA_KIND),),
+    CAR_SEAT_HEAT_ACTION: (("seat", DEVICE_SEAT_KIND), ("state", DEVICE_STATE_KIND)),
+    CAR_DEFROST_ACTION: (("target", DEVICE_TARGET_KIND),),
+    CAR_WINDOW_ACTION: (("window", DEVICE_WINDOW_KIND), ("state", DEVICE_STATE_KIND)),
+    CAR_AC_POWER_ACTION: (("state", DEVICE_STATE_KIND),),
+}
+
+
+def _vehicle_entities_from(raw: object) -> tuple[Entity, ...]:
+    """Cabin-control entities (car mode), or nothing for an unknown kind.
+
+    Only the fields the kind uses are forwarded, and only when they carry a
+    value; whether the values are usable is decided where the request is built.
+    """
+    if not isinstance(raw, dict):
+        return ()
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind not in CAR_ACTIONS:
+        return ()
+    entities = [Entity(kind=DEVICE_ACTION_KIND, value=kind)]
+    for field_name, entity_kind in _VEHICLE_FIELDS[kind]:
+        value = raw.get(field_name)
+        if isinstance(value, str) and value.strip():
+            entities.append(Entity(kind=entity_kind, value=value.strip()))
+    return tuple(entities)
 
 
 def _app_entity_from(raw: object) -> Entity | None:

@@ -109,6 +109,8 @@ class TurnRequest:
     """Client-supplied id. Makes the write idempotent under replay."""
     local_time: datetime | None = None
     """The person's own clock with its UTC offset, already validated (or ``None``)."""
+    car_mode: bool = False
+    """Read this request as one to the car's cabin controls (see ``ExecutionContext``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,6 +297,7 @@ class ConversationService:
                 language=language,
                 local_time=request.local_time,
                 turn_id=user_turn.id,
+                car_mode=request.car_mode,
             )
             window = history if self._history_window else []
 

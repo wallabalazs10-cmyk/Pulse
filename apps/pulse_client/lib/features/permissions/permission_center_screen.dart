@@ -92,7 +92,8 @@ class _PermissionCenterScreenState
                 ),
               PermissionPhase.failed => const _Message(
                   title: "Couldn't load your permissions",
-                  body: 'This is a connection problem. Nothing has changed.',
+                  body: 'Pulse could not load them right now. Nothing has changed, so '
+                      'try again in a moment.',
                 ),
               PermissionPhase.ready => _PermissionList(state: state),
             },

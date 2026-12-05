@@ -8,6 +8,7 @@ import '../../core/network/providers.dart';
 import '../../core/network/pulse_api_client.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../car/car_cabin.dart';
 import '../interpreter/interpreter_launch.dart';
 import '../permissions/permission_models.dart';
 import 'conversation_state.dart';
@@ -20,8 +21,12 @@ import 'conversation_state.dart';
 /// validation, permission and confirmation gates cannot be routed around from
 /// the client — there is no second path to route around them *to*.
 class ConversationController extends StateNotifier<ConversationState> {
-  ConversationController(this._client, {DeviceActions? deviceActions})
-      : _deviceActions = deviceActions,
+  ConversationController(
+    this._client, {
+    DeviceActions? deviceActions,
+    bool Function(String action, Map<String, String> arguments)? onCarControl,
+  })  : _deviceActions = deviceActions,
+        _onCarControl = onCarControl,
         super(const ConversationState());
 
   final PulseApiClient _client;
@@ -29,6 +34,11 @@ class ConversationController extends StateNotifier<ConversationState> {
   /// Performs what the Brain asks of the phone (M12.2). Null where the
   /// platform has nothing to offer; the request is then reported, not hidden.
   final DeviceActions? _deviceActions;
+
+  /// Applies a car's cabin control (car mode); null when there is no cabin to
+  /// show, in which case the request is dropped.
+  final bool Function(String action, Map<String, String> arguments)?
+      _onCarControl;
 
   /// Random (v4) identities for new user turns. Never derived from the text:
   /// two messages that read the same are still two turns.
@@ -191,6 +201,8 @@ class ConversationController extends StateNotifier<ConversationState> {
       unawaited(_runClock(request));
     } else if (request.kind == DeviceActionKind.createEvent) {
       unawaited(_runEvent(request));
+    } else if (request.kind == DeviceActionKind.carControl) {
+      _onCarControl?.call(request.carAction ?? '', request.carArguments);
     } else if (request.kind == DeviceActionKind.startInterpreter) {
       // The screen opens it: a controller has no way to navigate, and the
       // launch is state the screen reacts to once.
@@ -498,5 +510,7 @@ final StateNotifierProvider<ConversationController, ConversationState>
   (Ref ref) => ConversationController(
     ref.watch(pulseApiClientProvider),
     deviceActions: ref.watch(deviceActionsProvider),
+    onCarControl: (String action, Map<String, String> arguments) =>
+        ref.read(carCabinProvider.notifier).apply(action, arguments),
   ),
 );

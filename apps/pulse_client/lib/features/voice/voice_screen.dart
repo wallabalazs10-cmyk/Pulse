@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
+import '../../core/network/car_mode.dart';
 import '../../platform/android/device_action_card.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../car/car_cabin.dart';
 import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 import 'voice_controller.dart';
@@ -106,6 +108,7 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             _StatusLine(state: state),
+            if (ref.watch(carModeProvider)) const CarPanel(),
             const SizedBox(height: 24),
             if (state.pendingAction != null)
               DeviceActionCard(

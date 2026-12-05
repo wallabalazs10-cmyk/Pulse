@@ -158,6 +158,42 @@ DEVICE_CONTACT_KIND: Final = "device.contact"
 DEVICE_NUMBER_KIND: Final = "device.number"
 DEVICE_TEXT_KIND: Final = "device.text"
 
+#: Car mode (the in-vehicle voice assistant): controls of the car's cabin. They
+#: are device actions like the rest -- the request itself is the consent -- but
+#: the extractor may propose them only when the request is marked as coming from
+#: a car (``ExecutionContext.car_mode``). The vehicle itself carries them out:
+#: Pulse's job ends at a checked, structured request.
+CAR_CLIMATE_SET_ACTION: Final = "car_climate_set"
+CAR_CLIMATE_ADJUST_ACTION: Final = "car_climate_adjust"
+CAR_FAN_ADJUST_ACTION: Final = "car_fan_adjust"
+CAR_SEAT_HEAT_ACTION: Final = "car_seat_heat"
+CAR_DEFROST_ACTION: Final = "car_defrost"
+CAR_WINDOW_ACTION: Final = "car_window"
+CAR_VOLUME_ADJUST_ACTION: Final = "car_volume_adjust"
+CAR_AC_POWER_ACTION: Final = "car_ac_power"
+CAR_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        CAR_CLIMATE_SET_ACTION,
+        CAR_CLIMATE_ADJUST_ACTION,
+        CAR_FAN_ADJUST_ACTION,
+        CAR_SEAT_HEAT_ACTION,
+        CAR_DEFROST_ACTION,
+        CAR_WINDOW_ACTION,
+        CAR_VOLUME_ADJUST_ACTION,
+        CAR_AC_POWER_ACTION,
+    }
+)
+
+#: Entity kinds of a car request: an exact temperature, a signed number of
+#: steps, which seat, which window, an on/off or open/closed state, and which
+#: glass to clear.
+DEVICE_TEMPERATURE_KIND: Final = "device.temperature"
+DEVICE_DELTA_KIND: Final = "device.delta"
+DEVICE_SEAT_KIND: Final = "device.seat"
+DEVICE_WINDOW_KIND: Final = "device.window"
+DEVICE_STATE_KIND: Final = "device.state"
+DEVICE_TARGET_KIND: Final = "device.target"
+
 
 @dataclass(frozen=True, slots=True)
 class TemporalScope:
@@ -264,6 +300,14 @@ class ExecutionContext:
     like everything else here -- it keys the turn's side effects (a memory
     saved by this turn gets an id derived from it) and the model can neither
     see nor set it.
+    """
+    car_mode: bool = False
+    """Whether the request comes from a vehicle's voice assistant.
+
+    Server-owned like everything else here: the model can neither see nor set
+    it. It decides which actions the extractor may propose -- the car's cabin
+    controls only exist in car mode -- and nothing about who the person is or
+    what they may do. Off unless the caller turns it on.
     """
 
     @property

@@ -30,12 +30,14 @@ class PulseApiClient {
     http.Client? httpClient,
     String Function()? deviceLanguage,
     DateTime Function()? now,
+    bool Function()? carMode,
   })  : _config = config,
         _tokens = tokens,
         _httpClient = BetaPauseAwareClient(httpClient ?? http.Client()),
         _deviceLanguage = deviceLanguage ??
             (() => PlatformDispatcher.instance.locale.languageCode),
-        _now = now ?? DateTime.now;
+        _now = now ?? DateTime.now,
+        _carMode = carMode ?? _never;
 
   final AppConfig _config;
   final AuthTokenProvider _tokens;
@@ -48,6 +50,12 @@ class PulseApiClient {
   /// The phone's clock, sent with every turn so the server can resolve "this
   /// afternoon" or "next Friday" against the person's own date and offset.
   final DateTime Function() _now;
+
+  /// Whether the person has turned car mode on; asked for each turn, so
+  /// switching it takes effect from the next message.
+  final bool Function() _carMode;
+
+  static bool _never() => false;
 
   static const Duration _timeout = Duration(seconds: 10);
 
@@ -69,7 +77,7 @@ class PulseApiClient {
 
       if (response.statusCode != 200) {
         throw ApiUnavailableException(
-          'Pulse API responded with status ${response.statusCode}.',
+          _statusMessage(response.statusCode),
         );
       }
 
@@ -142,6 +150,7 @@ class PulseApiClient {
           'text': text,
           'turn_id': turnId,
           'local_time': localTimeStamp(_now()),
+          if (_carMode()) 'car_mode': true,
         },
       );
 
@@ -198,7 +207,7 @@ class PulseApiClient {
 
     if (response.statusCode != 200) {
       throw ApiUnavailableException(
-        'Pulse API responded with status ${response.statusCode}.',
+        _statusMessage(response.statusCode),
       );
     }
 
@@ -427,7 +436,7 @@ class PulseApiClient {
       _guard(streamed.statusCode, body);
       if (streamed.statusCode != expected && streamed.statusCode >= 400) {
         throw ApiUnavailableException(
-          'Pulse API responded with status ${streamed.statusCode}.',
+          _statusMessage(streamed.statusCode),
         );
       }
       return body;
@@ -457,7 +466,7 @@ class PulseApiClient {
     if (statusCode != 403) {
       if (statusCode >= 400) {
         throw ApiUnavailableException(
-          'Pulse API responded with status $statusCode.',
+          _statusMessage(statusCode),
         );
       }
       return;
@@ -677,7 +686,7 @@ class PulseApiClient {
     } catch (_) {
       // The shape is best-effort; the status code is what matters then.
     }
-    return ApiUnavailableException('Pulse API responded with status $statusCode.');
+    return ApiUnavailableException(_statusMessage(statusCode));
   }
 
   // --- Permission Center (TASK 22) ---------------------------------------
@@ -867,4 +876,14 @@ class ConversationEvent {
         return null;
     }
   }
+}
+
+/// What the person reads when the server answers with an error status. The
+/// number itself means nothing to them, and a server error is not a
+/// connection problem, so the sentence says which side had the trouble.
+String _statusMessage(int statusCode) {
+  if (statusCode >= 500) {
+    return 'Pulse had a problem on its side. Try again in a moment.';
+  }
+  return 'Pulse could not complete that. Try again in a moment.';
 }

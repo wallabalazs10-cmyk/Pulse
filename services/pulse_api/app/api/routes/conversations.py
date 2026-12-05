@@ -78,6 +78,13 @@ class CreateTurnRequest(BaseModel):
     Optional, and never a reason to refuse the message: one that is missing or
     unusable simply leaves the turn without a date to work from.
     """
+    car_mode: bool = False
+    """The person is in a car and speaks to its cabin controls ("22 degrees").
+
+    Off unless the client says so. It only changes how this one request is read
+    (the cabin controls become possible); the model cannot set it, and what comes
+    back is still a request to the phone, which decides what to do with it.
+    """
     turn_id: UUID | None = None
 
 
@@ -241,6 +248,7 @@ async def create_turn(
                 text=payload.text,
                 language=payload.language,
                 local_time=parse_local_time(payload.local_time),
+                car_mode=payload.car_mode,
                 turn_id=payload.turn_id,
             ),
             request_id=request_id,
@@ -290,6 +298,7 @@ async def stream_turn(
         text=payload.text,
         language=payload.language,
         local_time=parse_local_time(payload.local_time),
+        car_mode=payload.car_mode,
         turn_id=payload.turn_id,
     )
 

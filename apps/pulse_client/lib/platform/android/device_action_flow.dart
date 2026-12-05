@@ -262,6 +262,10 @@ class DeviceActionFlow {
         return const DeviceActionResult.failed(
           'Reading the calendar is answered by the conversation, not here.',
         );
+      case DeviceActionKind.carControl:
+        return const DeviceActionResult.failed(
+          'A cabin control needs no confirmation.',
+        );
     }
   }
 }

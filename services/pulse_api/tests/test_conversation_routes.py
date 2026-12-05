@@ -269,6 +269,38 @@ def test_a_supplied_turn_id_reaches_the_service(
     assert service.turn_requests[-1].turn_id == turn_id
 
 
+def test_a_turn_is_not_in_car_mode_unless_the_client_says_so(
+    client: tuple[TestClient, FastAPI],
+) -> None:
+    http, app = client
+
+    http.post(f"/v1/conversations/{CONVERSATION}/turns", json={"text": "hi"})
+
+    service = app.dependency_overrides[dependencies.get_conversation_service]()
+    assert service.turn_requests[-1].car_mode is False
+
+
+def test_car_mode_reaches_the_service_on_both_turn_endpoints(
+    client: tuple[TestClient, FastAPI],
+) -> None:
+    http, app = client
+    service = app.dependency_overrides[dependencies.get_conversation_service]()
+
+    http.post(
+        f"/v1/conversations/{CONVERSATION}/turns",
+        json={"text": "hi", "car_mode": True},
+    )
+    assert service.turn_requests[-1].car_mode is True
+
+    with http.stream(
+        "POST",
+        f"/v1/conversations/{CONVERSATION}/turns/stream",
+        json={"text": "hi", "car_mode": True},
+    ) as response:
+        "".join(response.iter_text())
+    assert service.turn_requests[-1].car_mode is True
+
+
 # ---------------------------------------------------------------------------
 # Streaming
 # ---------------------------------------------------------------------------

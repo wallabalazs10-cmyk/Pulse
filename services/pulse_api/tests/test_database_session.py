@@ -135,3 +135,25 @@ def test_authenticated_role_is_not_the_table_owner_role() -> None:
     """RLS is skipped for the owner, so the assumed role must be distinct."""
     assert AUTHENTICATED_ROLE == "authenticated"
     assert AUTHENTICATED_ROLE not in {"postgres", "supabase_admin", "service_role"}
+
+
+async def test_pool_disables_the_prepared_statement_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Behind a transaction-mode pooler a cached prepared statement fails.
+
+    Regression: Memory, Permissions and Documents returned HTTP 500 with
+    ``prepared statement "__asyncpg_stmt_N__" already exists``.
+    """
+    import asyncpg
+
+    captured: dict[str, object] = {}
+
+    async def fake_create_pool(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(asyncpg, "create_pool", fake_create_pool)
+    settings = Settings(_env_file=None, database_url="postgresql://u:p@localhost:6543/db")
+    await Database(settings).connect()
+    assert captured["statement_cache_size"] == 0

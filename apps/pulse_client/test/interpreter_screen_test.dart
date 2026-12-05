@@ -47,7 +47,7 @@ void main() {
 
     expect(find.text('Start interpreting'), findsOneWidget);
     expect(find.text('Magyar'), findsOneWidget);
-    expect(find.text('Detect automatically'), findsOneWidget);
+    expect(find.text('Auto-detect'), findsOneWidget);
     expect(find.text('Read translations aloud'), findsOneWidget);
     expect(find.text('Ready'), findsOneWidget);
   });

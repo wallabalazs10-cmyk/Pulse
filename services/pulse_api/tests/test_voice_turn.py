@@ -777,3 +777,26 @@ async def test_a_spoken_turn_without_a_clock_has_no_local_time() -> None:
         pass
 
     assert conversations.requests[0].local_time is None
+
+
+# ---------------------------------------------------------------------------
+# Car mode
+# ---------------------------------------------------------------------------
+async def test_a_spoken_turn_is_not_in_car_mode_unless_the_phone_asked() -> None:
+    conversations = FakeConversations(*completed_stream())
+    turn = VoiceTurn(conversations, FakeTTS(), USER)  # type: ignore[arg-type]
+
+    async for _ in turn.respond(SPOKEN, language="en"):
+        pass
+
+    assert conversations.requests[0].car_mode is False
+
+
+async def test_a_spoken_turn_carries_car_mode_when_the_phone_asked() -> None:
+    conversations = FakeConversations(*completed_stream())
+    turn = VoiceTurn(conversations, FakeTTS(), USER, car_mode=True)  # type: ignore[arg-type]
+
+    async for _ in turn.respond(SPOKEN, language="en"):
+        pass
+
+    assert conversations.requests[0].car_mode is True

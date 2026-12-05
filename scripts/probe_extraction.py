@@ -4,11 +4,12 @@ Two small tools, both run from ``services\\pulse_api`` with the project venv
 and the API's own ``.env`` (the key is read the same way the API reads it and
 is never printed):
 
-    .venv\\Scripts\\python.exe ..\\..\\scripts\\probe_extraction.py raw [--times N] "Hívd fel a főnökömet"
+    .venv\\Scripts\\python.exe ..\\..\\scripts\\probe_extraction.py raw [--car-mode] [--times N] "Hívd fel a főnökömet"
         Shows what the model itself returned for each sentence (its structured
         answer, first attempt only, no retry) and what Pulse made of it. For
         finding out *why* a sentence was misunderstood. One model call per
-        sentence and repetition.
+        sentence and repetition. ``--car-mode`` asks as car mode does (the car
+        prompt and schema) and reads the answer the same way.
 
     .venv\\Scripts\\python.exe ..\\..\\scripts\\probe_extraction.py baseline [eval options]
         Runs the normal command evaluation with the extraction as it was before
@@ -54,18 +55,20 @@ def baseline_prompt(current: str) -> str:
     return text
 
 
-async def show_raw(sentences: list[str], times: int = 1) -> int:
+async def show_raw(sentences: list[str], times: int = 1, car_mode: bool = False) -> int:
     gateway = build_gateway(get_settings())
     for text in (s for s in sentences for _ in range(times)):
         request = ModelRequest(
             messages=(Message(role="user", content=text),),
-            system=extraction.EXTRACTION_PROMPT,
+            system=extraction.EXTRACTION_PROMPT
+            + (extraction.CAR_PROMPT_ADDENDUM if car_mode else ""),
             max_tokens=extraction.MAX_EXTRACTION_TOKENS,
             requires_structured_output=True,
         )
         print(f"Mondat: {text}")
+        schema = extraction.INTENT_SCHEMA_CAR if car_mode else extraction.INTENT_SCHEMA
         try:
-            document = await gateway.structured_output(request, extraction.INTENT_SCHEMA)
+            document = await gateway.structured_output(request, schema)
         except Exception as error:  # the message must never carry a secret
             print(f"  A modell nem válaszolt: {type(error).__name__}\n")
             continue
@@ -77,7 +80,9 @@ async def show_raw(sentences: list[str], times: int = 1) -> int:
             print("  Pulse ebből: használhatatlan válasz, ilyenkor újrakérdezné a modellt\n")
             continue
         wrapped = "  (kibontva a beágyazásból)" if classification is not document else ""
-        intent = extraction._intent_from(classification, extraction.default_intent(text))
+        intent = extraction._intent_from(
+            classification, extraction.default_intent(text), car_mode=car_mode
+        )
         kinds = [str(t) for t in intent.request_types]
         entities = [(e.kind, e.value) for e in intent.entities]
         print(f"  Pulse ebből: {kinds} {entities}{wrapped}\n")
@@ -88,9 +93,12 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[0] == "raw":
         rest = argv[1:]
         times = 1
-        if rest[0] == "--times" and len(rest) >= 3 and rest[1].isdigit():
+        car_mode = False
+        if rest and rest[0] == "--car-mode":
+            car_mode, rest = True, rest[1:]
+        if rest and rest[0] == "--times" and len(rest) >= 3 and rest[1].isdigit():
             times, rest = max(1, int(rest[1])), rest[2:]
-        return asyncio.run(show_raw(rest, times))
+        return asyncio.run(show_raw(rest, times, car_mode))
     if argv and argv[0] == "baseline":
         extraction.EXTRACTION_PROMPT = baseline_prompt(extraction.EXTRACTION_PROMPT)
         extraction._names_only_a_pronoun = lambda raw: False

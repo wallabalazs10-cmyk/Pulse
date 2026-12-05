@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/router.dart';
+import '../../core/network/car_mode.dart';
 import '../../platform/android/device_action_card.dart';
 import '../../platform/android/device_action_flow.dart';
 import '../../platform/android/device_actions.dart';
+import '../car/car_cabin.dart';
 import '../interpreter/interpreter_launch.dart';
 import '../orb/orb_state.dart';
 import '../orb/orb_view.dart';
@@ -108,6 +110,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen> {
         child: Column(
           children: <Widget>[
             _OrbHeader(state: state),
+            if (ref.watch(carModeProvider)) const CarPanel(),
             Expanded(
               child: state.turns.isEmpty
                   ? const _EmptyState()

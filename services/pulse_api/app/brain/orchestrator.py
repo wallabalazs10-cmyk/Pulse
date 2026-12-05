@@ -57,12 +57,22 @@ from app.brain.events import (
 )
 from app.brain.intent import (
     CALL_ACTION,
+    CAR_ACTIONS,
+    CAR_AC_POWER_ACTION,
+    CAR_CLIMATE_ADJUST_ACTION,
+    CAR_CLIMATE_SET_ACTION,
+    CAR_DEFROST_ACTION,
+    CAR_FAN_ADJUST_ACTION,
+    CAR_SEAT_HEAT_ACTION,
+    CAR_VOLUME_ADJUST_ACTION,
+    CAR_WINDOW_ACTION,
     CREATE_EVENT_ACTION,
     CREATE_REMINDER_ACTION,
     DEVICE_ACTION_KIND,
     DEVICE_APP_KIND,
     DEVICE_CONTACT_KIND,
     DEVICE_DATE_KIND,
+    DEVICE_DELTA_KIND,
     DEVICE_DURATION_KIND,
     DEVICE_FROM_DATE_KIND,
     DEVICE_HOUR_KIND,
@@ -71,10 +81,15 @@ from app.brain.intent import (
     DEVICE_PARTNER_LANGUAGE_KIND,
     DEVICE_PLACE_KIND,
     DEVICE_SECONDS_KIND,
+    DEVICE_SEAT_KIND,
     DEVICE_SELF_LANGUAGE_KIND,
+    DEVICE_STATE_KIND,
+    DEVICE_TARGET_KIND,
+    DEVICE_TEMPERATURE_KIND,
     DEVICE_TEXT_KIND,
     DEVICE_TITLE_KIND,
     DEVICE_TO_DATE_KIND,
+    DEVICE_WINDOW_KIND,
     OPEN_APP_ACTION,
     READ_CALENDAR_ACTION,
     SEND_MESSAGE_ACTION,
@@ -881,6 +896,8 @@ class DeviceRequest:
     requires_confirmation: bool
 
     def reply(self, language: str | None) -> str:
+        if self.action in CAR_ACTIONS:
+            return message("car_command_done", language)
         if self.action == OPEN_APP_ACTION:
             return message("opening_app", language, app=self.arguments["app"])
         if self.action == START_INTERPRETER_ACTION:
@@ -955,6 +972,8 @@ def _device_request(
         return _calendar_request(values, context.local_time if context is not None else None)
     if action == START_INTERPRETER_ACTION:
         return _interpreter_request(values)
+    if action in CAR_ACTIONS:
+        return _car_request(action, values)
     if action not in (CALL_ACTION, SEND_MESSAGE_ACTION):
         return None
     arguments = {
@@ -1145,6 +1164,84 @@ def _clock_request(action: str, values: dict[str, str]) -> DeviceRequest | None:
     label = values.get(DEVICE_TEXT_KIND)
     if label:
         arguments["label"] = label
+    return DeviceRequest(action, arguments, requires_confirmation=False)
+
+
+#: The coolest and warmest temperature a voice command may set, in Celsius. A value
+#: outside it is dropped whole -- a question is better than 35 degrees by mistake.
+CAR_TEMPERATURE_RANGE: Final = (15.0, 32.0)
+
+#: The most steps (degrees, fan levels, volume steps) one voice command may move.
+CAR_MAX_DELTA: Final = 5
+
+
+def _car_temperature(text: str) -> str | None:
+    """``text`` as a temperature in plain digits ("22", "19.5"), or ``None``."""
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    low, high = CAR_TEMPERATURE_RANGE
+    if not low <= value <= high:  # also false for NaN
+        return None
+    return str(int(value)) if value == int(value) else f"{value:.1f}"
+
+
+def _car_delta(text: str) -> str | None:
+    """``text`` as a signed step count ("+1", "-2"), or ``None`` when unusable."""
+    digits = text.lstrip("+-")
+    if len(text) - len(digits) > 1 or not digits.isdecimal():
+        return None
+    steps = int(digits)
+    if not 1 <= steps <= CAR_MAX_DELTA:
+        return None
+    return f"{'-' if text.startswith('-') else '+'}{steps}"
+
+
+def _car_request(action: str, values: dict[str, str]) -> DeviceRequest | None:
+    """A cabin control for the car, or ``None`` when it is incomplete or out of range.
+
+    The extractor only forwards what the model wrote; every value is checked
+    here, because the vehicle is handed exactly what this builds. Needs no
+    confirmation: it is the driver's own cabin, in plain sight, and undone by
+    asking again. Safety systems have no action here at all, so no request can
+    reach them.
+    """
+    arguments: dict[str, str]
+    if action == CAR_CLIMATE_SET_ACTION:
+        temperature = _car_temperature(values.get(DEVICE_TEMPERATURE_KIND, ""))
+        if temperature is None:
+            return None
+        arguments = {"temperature": temperature}
+    elif action in (CAR_CLIMATE_ADJUST_ACTION, CAR_FAN_ADJUST_ACTION, CAR_VOLUME_ADJUST_ACTION):
+        delta = _car_delta(values.get(DEVICE_DELTA_KIND, ""))
+        if delta is None:
+            return None
+        arguments = {"delta": delta}
+    elif action == CAR_SEAT_HEAT_ACTION:
+        seat = values.get(DEVICE_SEAT_KIND, "")
+        state = values.get(DEVICE_STATE_KIND, "")
+        if seat not in ("driver", "passenger") or state not in ("on", "off"):
+            return None
+        arguments = {"seat": seat, "state": state}
+    elif action == CAR_DEFROST_ACTION:
+        target = values.get(DEVICE_TARGET_KIND, "")
+        if target not in ("windshield", "rear"):
+            return None
+        arguments = {"target": target}
+    elif action == CAR_WINDOW_ACTION:
+        window = values.get(DEVICE_WINDOW_KIND, "")
+        state = values.get(DEVICE_STATE_KIND, "")
+        if window not in ("driver", "passenger", "rear", "all") or state not in ("open", "closed"):
+            return None
+        arguments = {"window": window, "state": state}
+    elif action == CAR_AC_POWER_ACTION:
+        state = values.get(DEVICE_STATE_KIND, "")
+        if state not in ("on", "off"):
+            return None
+        arguments = {"state": state}
+    else:
+        return None
     return DeviceRequest(action, arguments, requires_confirmation=False)
 
 

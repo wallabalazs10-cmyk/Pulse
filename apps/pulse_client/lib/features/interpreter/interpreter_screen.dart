@@ -190,7 +190,7 @@ class _LanguagePicker extends StatelessWidget {
           items: <DropdownMenuItem<String?>>[
             if (allowAutomatic)
               const DropdownMenuItem<String?>(
-                child: Text('Detect automatically'),
+                child: Text('Auto-detect'),
               ),
             for (final InterpreterLanguage language in interpreterLanguages)
               if (language.code != excluded)

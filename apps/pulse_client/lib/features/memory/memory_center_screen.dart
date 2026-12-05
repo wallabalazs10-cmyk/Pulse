@@ -166,8 +166,8 @@ class _Body extends StatelessWidget {
         return const _Message(
           icon: Icons.cloud_off_outlined,
           title: "Couldn't load your memories",
-          body: 'This is a connection problem, not a sign that anything was '
-              'lost.',
+          body: 'Pulse could not load them right now. Nothing was lost, so try '
+              'again in a moment.',
         );
 
       case MemoryPhase.ready:

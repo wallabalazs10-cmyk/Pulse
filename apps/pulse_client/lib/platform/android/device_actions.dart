@@ -15,6 +15,9 @@ enum DeviceActionKind {
   createReminder,
   startInterpreter,
   readCalendar,
+
+  /// A cabin control of a car (car mode only): see [DeviceActionRequest.carAction].
+  carControl,
 }
 
 /// One `device_action` event, decoded.
@@ -43,6 +46,8 @@ class DeviceActionRequest {
     this.queryId,
     this.fromDate,
     this.toDate,
+    this.carAction,
+    this.carArguments = const <String, String>{},
     this.requiresConfirmation = false,
   });
 
@@ -79,6 +84,11 @@ class DeviceActionRequest {
   final String? queryId;
   final DateTime? fromDate;
   final DateTime? toDate;
+
+  /// For a car's cabin control: which one (`car_climate_set`, ...) and its
+  /// arguments (`temperature`, `delta`, `seat`, `state`, `target`, `window`).
+  final String? carAction;
+  final Map<String, String> carArguments;
   final bool requiresConfirmation;
 
   /// How long an entry runs when the server does not say.
@@ -262,6 +272,32 @@ class DeviceActionRequest {
                 text: text,
                 requiresConfirmation: confirm,
               );
+      case 'car_climate_set':
+      case 'car_climate_adjust':
+      case 'car_fan_adjust':
+      case 'car_seat_heat':
+      case 'car_defrost':
+      case 'car_window':
+      case 'car_volume_adjust':
+      case 'car_ac_power':
+        // Which of these the car does is decided where they are applied; here
+        // only the shape is kept: the name and the few arguments a cabin
+        // control can have.
+        return DeviceActionRequest(
+          kind: DeviceActionKind.carControl,
+          carAction: action.toString(),
+          carArguments: <String, String>{
+            for (final String key in const <String>[
+              'temperature',
+              'delta',
+              'seat',
+              'state',
+              'target',
+              'window',
+            ])
+              if (field(key) != null) key: field(key)!,
+          },
+        );
       default:
         return null;
     }
@@ -459,6 +495,7 @@ class DeviceActions {
       case DeviceActionKind.createReminder:
       case DeviceActionKind.startInterpreter:
       case DeviceActionKind.readCalendar:
+      case DeviceActionKind.carControl:
         return false;
     }
   }

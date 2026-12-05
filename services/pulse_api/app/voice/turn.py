@@ -82,6 +82,7 @@ class VoiceTurn:
 
     __slots__ = (
         "_audio_format",
+        "_car_mode",
         "_conversation_id",
         "_conversations",
         "_local_clock",
@@ -100,7 +101,9 @@ class VoiceTurn:
         audio_format: AudioFormat | None = None,
         local_clock: LocalClock | None = None,
         usage: UserUsage | None = None,
+        car_mode: bool = False,
     ) -> None:
+        self._car_mode = car_mode
         self._local_clock = local_clock
         self._usage = usage
         self._conversations = conversations
@@ -181,6 +184,7 @@ class VoiceTurn:
                     text=text,
                     language=language,
                     local_time=self._local_clock.now() if self._local_clock else None,
+                    car_mode=self._car_mode,
                 ),
                 request_id=request_id,
             ):
